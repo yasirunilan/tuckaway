@@ -1039,7 +1039,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is.
   - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
-  - **A swiped row** (USE-214) settles open or closed in 150ms.
+  - **A swiped row** (USE-214) settles open or closed in 150ms, `ease-out`: the one length and curve outside the tokens, until USE-318 gives it the 180ms `ease-arrive` of moment 13.
   - The pending spinner turns once a second.
   - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, a swiped row settles at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
@@ -1058,7 +1058,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
 * **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
-* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 gives it 8px of room on each side, without moving the label.
 * **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
 * **With reduced motion,** a press changes colour only. Nothing shrinks.
 * **A disabled or busy button** shows no press, as before.
@@ -4358,7 +4358,7 @@ Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`
 | Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
 | Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |
 | A flick | Let go while moving at 0.5px per millisecond or faster, over the last 100ms: toward the start opens the row and toward the end closes it, however much shows |
-| Settling | 150ms, ease-out. With reduced motion, at once |
+| Settling | 150ms, ease-out, until USE-318 makes it 180ms `ease-arrive` (look A's moment 13). With reduced motion, at once |
 | A second finger, or the system takes the touch | The swipe ends and the row closes |
 | A touch that became a swipe | Never opens the item, even if it ends where it started |
 | A tap (under 10px of movement) | Opens the item, as today |
@@ -4388,7 +4388,7 @@ An open row is swiped closed the same way, toward its end.
 | Content | 20px trash icon above "Delete", 4px apart, centred both ways |
 | Type | `label` (14px), weight 500 |
 | Colours | Fill `danger`. Icon and label `background`: 6.85 to 1 in light (`#FAF7F2` on `#A3271F`), 9.11 to 1 in dark (`#1A1714` on `#F2A69E`) |
-| Pressed | The fill is 88% `danger` mixed with 12% `foreground`, as **Button, danger** has it: the label is then 7.75 and 9.67 to 1 |
+| Pressed | The fill is 88% `danger` mixed with 12% `foreground`, as **Button, danger** has it: the label is then 7.75 and 9.67 to 1. It shows at once and goes at release. The Delete doesn't shrink as a button does (look A's moment 3): it is the row's own end, and a row doesn't move when pressed (moment 2) |
 | Keyboard focus | A 2px `background` outline, 4px inside its edges: 6.85 and 9.11 to 1 against the fill. The usual `accent` ring can't be seen on red (1.0 to 1) |
 | Closed | It stays at its place at the row's end, under the row's content, so a screen reader or a switch finds it there. It comes in over the content as the row opens |
 | Target | At least 88 by 64px |
@@ -4402,7 +4402,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 | Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (an image still uploading, the import row) ends with the same 56px, left empty, so every thumbnail in the list lines up and an uploaded image's thumbnail stays put when its row turns pending |
 | Size | 44 by 44px, 6px radius, in px: it does not grow with the text size |
 | Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
-| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1 |
+| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 44px a 98% shrink is under a pixel, and the dialog opens at the click |
 | Keyboard focus | The usual 2px `accent` outline with a 2px offset |
 | No swipe | A drag with a mouse drags the link, as today |
 

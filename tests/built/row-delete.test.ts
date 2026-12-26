@@ -12,8 +12,11 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - the name a screen reader is told, for a row the server drew;
 // - with a mouse or trackpad, as headless Chrome is, the 2px accent ring 2px
 //   outside a Delete that Tab reaches (docs/DESIGN.md, "The Delete with a
-//   mouse or trackpad");
-// - on a touch screen, a swiped row's slide, and none with "reduce motion".
+//   mouse or trackpad"), and its icon in `danger` while it is pressed;
+// - on a touch screen, a swiped row's slide, and none with "reduce motion",
+//   and an open Delete's own darker red while it is pressed, at once;
+// - pressed, nothing in a Delete changes size or place: it is the row's own
+//   end, and doesn't shrink as a button does (look A's moments 2 and 3).
 //
 // The server is this file's own, with the run's made-up main key, so the
 // account's items open. Needs `pnpm build`, the local stack, and Google
@@ -44,6 +47,43 @@ const WATCH_FIRST_ROW = `(() => {
   const box = row.getBoundingClientRect();
   return { x: Math.round(box.left + box.width * 0.6), y: Math.round(box.top + box.height / 2) };
 })()`;
+
+/** The first row's Delete as it is drawn: its icon's colour, its red's, whether that red fades, and every box in it. */
+const READ_DELETE = `(() => {
+  const button = document.querySelector("[data-swipe-row] [data-row-delete]");
+  const panel = button.firstElementChild;
+  // The theme's danger, as Chrome computes a colour.
+  const swatch = document.createElement("span");
+  swatch.style.color = "var(--danger)";
+  document.body.append(swatch);
+  const danger = getComputedStyle(swatch).color;
+  swatch.remove();
+  const style = getComputedStyle(panel);
+  const durations = style.transitionDuration.split(", ");
+  const fades = style.transitionProperty.split(", ").some((name, i) => ["all", "background", "background-color"].includes(name) && parseFloat(durations[i % durations.length]) > 0);
+  const boxes = [button, ...button.querySelectorAll("*")].map((box) => {
+    const r = box.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 100) / 100);
+  });
+  return { danger, icon: getComputedStyle(button.querySelector("svg")).color, fill: style.backgroundColor, fades, boxes };
+})()`;
+
+type DeleteDrawn = { danger: string; icon: string; fill: string; fades: boolean; boxes: number[][] };
+
+/** The first row's Delete as it is, then held pressed by DevTools' forced :active, as a finger, a click or a key holds it. */
+async function pressDelete(on: ChromeTab): Promise<{ rest: DeleteDrawn; held: DeleteDrawn }> {
+  await on.send("DOM.enable");
+  await on.send("CSS.enable");
+  const { root } = await on.send<{ root: { nodeId: number } }>("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await on.send<{ nodeId: number }>("DOM.querySelector", { nodeId: root.nodeId, selector: "[data-swipe-row] [data-row-delete]" });
+  const rest = (await on.run(READ_DELETE)) as DeleteDrawn;
+  await on.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["active"] });
+  // Well past a button's 100ms press.
+  await on.run(`new Promise((done) => setTimeout(() => done(true), 300))`);
+  const held = (await on.run(READ_DELETE)) as DeleteDrawn;
+  await on.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+  return { rest, held };
+}
 
 let app: BuiltApp;
 let user: SessionUser;
@@ -97,6 +137,16 @@ describe("a row's Delete in Chrome, with a mouse or trackpad", () => {
     })()`);
     expect(drawn).toEqual({ keyboardFocus: true, shown: "1", ring: { style: "solid", width: "2px", offset: "2px", accent: true } });
   });
+
+  it("turns its icon danger while it is pressed, and doesn't shrink", async () => {
+    await tab.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await tab.run(MOUSE), "headless Chrome is a mouse device").toBe(true);
+    // Pressed alone, as a key press is, without the pointer on it, which turns it danger too.
+    const { rest, held } = await pressDelete(tab);
+    expect(rest.icon, "the icon at rest").not.toBe(rest.danger);
+    expect(held.icon, "the icon while pressed").toBe(held.danger);
+    expect(held.boxes, "every box in it, while pressed").toEqual(rest.boxes);
+  });
 });
 
 describe("a row swiped open in Chrome, on a touch screen", () => {
@@ -117,5 +167,22 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
     await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
     expect(await phone.run("window.__row.slides")).toEqual(slides);
+  });
+
+  it("turns its own darker red at once while the open Delete is pressed, and nothing in it changes size", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await phone.run(MOUSE), "a touch screen is the only pointer").toBe(false);
+    const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+    await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+    await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+
+    const { rest, held } = await pressDelete(phone);
+    expect(rest.fill, "the open Delete's red").toBe(rest.danger);
+    expect(held.fill, "its own darker red while pressed").not.toBe(rest.fill);
+    expect(held.fades, "the pressed red shows at once, and goes at release").toBe(false);
+    expect(held.boxes, "every box in it, while pressed").toEqual(rest.boxes);
   });
 });
