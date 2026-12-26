@@ -1,0 +1,265 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+
+import { PAGE_SIZE } from "@/lib/items/list";
+
+import { signIn, type SessionUser } from "../db/app-session";
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedContent, sealedItem, type TestUser } from "../db/helpers";
+
+import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { startBuiltApp, type BuiltApp } from "./start-app";
+
+// A waiting row that fills in by itself never leaves the focused control
+// under the floating Save button (USE-336 with USE-297's rule; docs/DESIGN.md,
+// "Save button" and "Home's waiting rows"), in Chrome with the built app's
+// styles, on a 320 by 640 phone at 100% and 200% text:
+// - a waiting row above the focused row turns ready with a title of two
+//   lines, so it grows by a line, and pushes the focused row down;
+// - the focused row itself turns ready and grows, its last line ending under
+//   the Save button unless the page moves;
+// - on the screen for a list that couldn't be loaded, at 200% text, the
+//   focused "Saved in this visit" row turns ready and grows.
+// Each time the focused row starts 2px clear of the room the rule keeps
+// (12px above the button at 100% text, 28px at 200%), so the growth alone
+// would leave it short of that; the page then moves just enough that the
+// whole row ends inside the room, with focus still on its link. The status
+// asks are held in the page until the row has been finished as the worker
+// finishes it, so the case doesn't race the ask. These cases are apart from
+// added-above-clear.test.ts because each waits for home's own ask, about 10
+// seconds in, with a Chrome of its own (headless Chrome can stop drawing
+// about a minute in with the Mac's display asleep). Needs `pnpm build`, the
+// local stack, and Google Chrome or Chromium (README, "Checks").
+
+// The root's text size, how far above the Save button the row ends at least, and the row that waits, from 1.
+const SIZES = [
+  [100, 12, 6],
+  [200, 28, 4],
+] as const;
+// Made-up words only. The finished title fills two lines on a phone at either text size, where it is cut.
+const TWO_LINES = "Made-up finished title with words enough that it fills two lines on a phone at either text size";
+const WAITING = "Waiting note";
+const NOTE = "Made-up ready note";
+
+let app: BuiltApp;
+let listed: SessionUser;
+let failing: SessionUser;
+let chrome: Chrome | undefined;
+let base = 0;
+const made: string[] = [];
+
+/** The account's own seeded rows made old and finished, so only the case's rows wait and they lead the list. */
+async function outOfTheWay(user: TestUser) {
+  const old = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const { error } = await admin.from("items").update({ status: "ready", created_at: old }).eq("user_id", user.id);
+  if (error) throw new Error(`out of the way: ${error.message}`);
+  await parkQueuedJobs(user);
+}
+
+beforeAll(async () => {
+  // A server of its own with this run's made-up main key, so the titles sealed here are drawn.
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
+  base = Date.now();
+  const one = await createUserWithData("rows-grow");
+  await outOfTheWay(one);
+  // Two-line rows, ready and not analyzed, newest first: note 1 at the top.
+  for (let n = 1; n <= PAGE_SIZE; n++) {
+    const { error } = await admin
+      .from("items")
+      .insert(await sealedItem({ user_id: one.id, kind: "note", user_note: `${NOTE} ${n}, ${TWO_LINES}`, skip_ai: true, created_at: new Date(base - n * 1000).toISOString() }));
+    if (error) throw new Error(`note ${n}: ${error.message}`);
+  }
+  listed = await signIn(one, { secure: true });
+  // The list fails to load for this one: a row whose saved time the list can't read
+  // ("infinity") makes home's first page a failed read, and the error screen shows.
+  const two = await createUserWithData("rows-grow-error");
+  await outOfTheWay(two);
+  const broken = await sealedItem({ user_id: two.id, kind: "note", user_note: NOTE, skip_ai: true });
+  const inserted = await admin.from("items").insert(broken);
+  if (inserted.error) throw new Error(`broken: ${inserted.error.message}`);
+  const forever = await admin.from("items").update({ created_at: "infinity" }).eq("id", broken.id);
+  if (forever.error) throw new Error(`infinity: ${forever.error.message}`);
+  failing = await signIn(two, { secure: true });
+}, 120_000);
+
+afterEach(async () => {
+  await chrome?.close();
+  chrome = undefined;
+  for (const id of made.splice(0)) await admin.from("items").delete().eq("id", id);
+});
+
+afterAll(async () => {
+  app?.stop();
+  await deleteUser(listed);
+  await deleteUser(failing);
+});
+
+// The page's parts the cases read, as functions in the page.
+const PARTS = `
+  const save = () => [...document.querySelectorAll("main > button")].find((b) => b.textContent.trim() === "Save" && b.checkVisibility());
+  const sheet = () => document.querySelector('dialog[aria-labelledby="save-heading"]');
+  const field = () => document.getElementById("save-text");
+  const links = () => [...document.querySelectorAll('main li a[href^="/items/"]')].filter((a) => a.checkVisibility());
+  const linkOf = (id) => document.querySelector('main li a[href="/items/' + id + '"]');
+  const rowOf = (id) => linkOf(id).closest("li");
+`;
+
+/**
+ * `who`'s home in a new Chrome, 320 by 640, with its root text at `percent`,
+ * and the page's fetch replaced so that every status ask is held while
+ * `window.holdAsks` is set, until `letAsksGo` sends them.
+ */
+async function home(who: SessionUser, percent: number, until: string): Promise<ChromeTab> {
+  chrome = await launchChrome();
+  const tab = await chrome.newTab();
+  await tab.bringToFront();
+  await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+  await tab.setCookies(app.base, who.jar);
+  await tab.open(`${app.base}/`, { until });
+  await tab.run(`(() => {
+    window.holdAsks = true;
+    window.heldAsks = [];
+    window.asked = 0;
+    const real = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith("/api/items/status")) return real(input, init);
+      window.asked += 1;
+      if (!window.holdAsks) return real(input, init);
+      return new Promise((resolve, reject) => window.heldAsks.push(() => real(input, init).then(resolve, reject)));
+    };
+    return true;
+  })()`);
+  await tab.run(`(document.documentElement.style.fontSize = "${percent}%", document.fonts.ready.then(() => true))`);
+  await settle(tab);
+  return tab;
+}
+
+async function settle(tab: ChromeTab) {
+  await tab.run(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+}
+
+const letAsksGo = (tab: ChromeTab) => tab.run(`(() => { window.holdAsks = false; for (const send of window.heldAsks.splice(0)) send(); return true; })()`);
+
+/** A note saved for the account as from another device, waiting to be read, as row `at` of the list. Returns its id. */
+async function waitingRow(user: TestUser, at: number): Promise<string> {
+  const row = await sealedItem({ user_id: user.id, kind: "note", user_note: WAITING, skip_ai: false, created_at: new Date(base - (at - 0.5) * 1000).toISOString() });
+  const { error } = await admin.from("items").insert(row);
+  if (error) throw new Error(`waiting: ${error.message}`);
+  made.push(row.id);
+  await parkQueuedJobs(user);
+  return row.id;
+}
+
+/** The row finished as the worker finishes it: its title, sealed with the account's key, then its state. */
+async function finish(user: { id: string }, id: string) {
+  const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, title: TWO_LINES }));
+  if (content.error) throw new Error(`content: ${content.error.message}`);
+  const done = await admin.from("items").update({ status: "ready" }).eq("id", id);
+  if (done.error) throw new Error(`ready: ${done.error.message}`);
+}
+
+/** Focus on `focusId`'s link, with no scroll, then the page scrolled so that its row ends `clear` px above the Save button. */
+async function focusAt(tab: ChromeTab, focusId: string, clear: number) {
+  const placed = (await tab.run(`(() => { ${PARTS}
+    linkOf(${JSON.stringify(focusId)}).focus({ preventScroll: true });
+    const wanted = save().getBoundingClientRect().top - ${clear};
+    window.scrollTo({ top: scrollY + rowOf(${JSON.stringify(focusId)}).getBoundingClientRect().bottom - wanted, behavior: "instant" });
+    return Number((save().getBoundingClientRect().top - rowOf(${JSON.stringify(focusId)}).getBoundingClientRect().bottom).toFixed(1));
+  })()`)) as number;
+  await settle(tab);
+  // Within a pixel: the page scrolls by whole pixels, and a row may end half way through one.
+  expect(Math.abs(placed - clear), `the row placed where the case starts: ${placed} px above Save`).toBeLessThanOrEqual(1);
+}
+
+type Grown = { same: boolean; moved: number; grew: number; top: number; clear: number; clearBefore: number };
+
+/** Lets the held asks go once the row is finished, waits for it to be drawn finished, and says where the focused row is then. */
+async function grow(tab: ChromeTab, user: { id: string }, waitingId: string, focusId: string): Promise<Grown> {
+  await tab.run(`(() => { ${PARTS}
+    const row = rowOf(${JSON.stringify(focusId)});
+    window.before = { element: document.activeElement, scrollY, height: rowOf(${JSON.stringify(waitingId)}).getBoundingClientRect().height, clear: save().getBoundingClientRect().top - row.getBoundingClientRect().bottom };
+    return true;
+  })()`);
+  await finish(user, waitingId);
+  await letAsksGo(tab);
+  await tab.waitFor(`(() => { ${PARTS} return linkOf(${JSON.stringify(waitingId)})?.textContent.includes(${JSON.stringify(TWO_LINES.slice(0, 30))}); })()`, "the waiting row drawn finished");
+  await settle(tab);
+  return (await tab.run(`(() => { ${PARTS}
+    const rect = rowOf(${JSON.stringify(focusId)}).getBoundingClientRect();
+    return {
+      same: document.activeElement === window.before.element,
+      moved: Math.round(scrollY - window.before.scrollY),
+      grew: Number((rowOf(${JSON.stringify(waitingId)}).getBoundingClientRect().height - window.before.height).toFixed(1)),
+      top: Math.round(rect.top),
+      clear: Number((save().getBoundingClientRect().top - rect.bottom).toFixed(1)),
+      clearBefore: Number(window.before.clear.toFixed(1)),
+    };
+  })()`)) as Grown;
+}
+
+const LISTED = `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}`;
+
+describe("a waiting row on home that fills in by itself", () => {
+  for (const [percent, clearance, at] of SIZES) {
+    describe(`on a 320 by 640 phone at ${percent} per cent text`, () => {
+      it("above the focused row: the page moves just enough, and focus stays", async () => {
+        const waitingId = await waitingRow(listed, at);
+        const tab = await home(listed, percent, LISTED);
+        const focusId = (await tab.run(`(() => { ${PARTS} const all = links(); const i = all.indexOf(linkOf(${JSON.stringify(waitingId)})); return all[i + 1].getAttribute("href").slice(7); })()`)) as string;
+        await focusAt(tab, focusId, clearance + 2);
+        const result = await grow(tab, listed, waitingId, focusId);
+        // Without the move the growth would leave the row short of the room.
+        expect(result.grew, JSON.stringify(result)).toBeGreaterThan(4);
+        expect(result.clearBefore - result.grew).toBeLessThan(clearance - 1);
+        expect(result, JSON.stringify(result)).toMatchObject({ same: true });
+        expect(result.moved, `the page moved down: ${JSON.stringify(result)}`).toBeGreaterThan(0);
+        expect(result.top, "the row is whole on screen").toBeGreaterThanOrEqual(0);
+        expect(result.clear, `the row ends ${result.clear}px above the Save button`).toBeGreaterThanOrEqual(clearance - 1);
+      }, 60_000);
+
+      it("the focused row itself: the page moves just enough that the whole row ends inside the room, and focus stays", async () => {
+        const waitingId = await waitingRow(listed, at);
+        const tab = await home(listed, percent, LISTED);
+        await focusAt(tab, waitingId, clearance + 2);
+        const result = await grow(tab, listed, waitingId, waitingId);
+        expect(result.grew, JSON.stringify(result)).toBeGreaterThan(4);
+        expect(result.clearBefore - result.grew).toBeLessThan(clearance - 1);
+        expect(result, JSON.stringify(result)).toMatchObject({ same: true });
+        expect(result.moved, `the page moved down: ${JSON.stringify(result)}`).toBeGreaterThan(0);
+        expect(result.top, "the row is whole on screen").toBeGreaterThanOrEqual(0);
+        expect(result.clear, `the row ends ${result.clear}px above the Save button`).toBeGreaterThanOrEqual(clearance - 1);
+      }, 60_000);
+    });
+  }
+});
+
+describe("on the screen for a list that couldn't be loaded, at 200 per cent text", () => {
+  it("a focused row saved in this visit that fills in by itself: the page moves just enough, and focus stays", async () => {
+    const clearance = 28;
+    const tab = await home(failing, 200, `document.body.textContent.includes("Couldn't load your items")`);
+    // Three notes saved from this screen: the first saved is the lowest of them.
+    const ids: string[] = [];
+    for (let n = 1; n <= 3; n++) {
+      await tab.run(`(() => { ${PARTS} save().focus(); save().click(); return true; })()`);
+      await tab.waitFor(`(() => { ${PARTS} return sheet().open && document.activeElement === field(); })()`, "the add sheet open");
+      await tab.run(`(() => { for (const a of document.getAnimations()) if (a.transitionProperty) a.finish(); return true; })()`);
+      await tab.send("Input.insertText", { text: `${WAITING} ${n}` });
+      await tab.run(`(() => { ${PARTS} sheet().querySelector('button[type="submit"]').click(); return true; })()`);
+      await tab.waitFor(`(() => { ${PARTS} return !sheet().open && links().some((link) => link.textContent.includes(${JSON.stringify(`${WAITING} ${n}`)})); })()`, `saved note ${n}`);
+      await tab.run(`(() => { for (const a of document.getAnimations()) if (a.transitionProperty) a.finish(); return true; })()`);
+      const href = (await tab.run(`(() => { ${PARTS} return links().find((link) => link.textContent.includes(${JSON.stringify(`${WAITING} ${n}`)})).getAttribute("href"); })()`)) as string;
+      ids.push(href.slice(7));
+    }
+    made.push(...ids);
+    await parkQueuedJobs(failing);
+    expect(await tab.run(`document.body.textContent.includes("Saved in this visit")`)).toBe(true);
+    const lowest = ids[0];
+    expect(await tab.run(`(() => { ${PARTS} return links().at(-1) === linkOf(${JSON.stringify(lowest)}); })()`)).toBe(true);
+    await focusAt(tab, lowest, clearance + 2);
+    const result = await grow(tab, failing, lowest, lowest);
+    expect(result.grew, JSON.stringify(result)).toBeGreaterThan(4);
+    expect(result.clearBefore - result.grew).toBeLessThan(clearance - 1);
+    expect(result, JSON.stringify(result)).toMatchObject({ same: true });
+    expect(result.moved, `the page moved down: ${JSON.stringify(result)}`).toBeGreaterThan(0);
+    expect(result.top, "the row is whole on screen").toBeGreaterThanOrEqual(0);
+    expect(result.clear, `the row ends ${result.clear}px above the Save button`).toBeGreaterThanOrEqual(clearance - 1);
+  }, 60_000);
+});

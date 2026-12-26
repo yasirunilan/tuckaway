@@ -1248,6 +1248,7 @@ const FLOW_STATE_GUARD = "20261223120000_flow_state_account_exists.sql";
 const PLAIN_ADDRESS = "20261223130000_plain_address.sql";
 const REMOVE_AUTHENTICATOR = "20261223140000_remove_authenticator.sql";
 const STOP_IN_ORDER = "20261223150000_stop_in_deletion_order.sql";
+const STATUS_REQUESTS = "20261223170000_status_requests.sql";
 const SHARED_TITLE = "20261223180000_shared_title.sql";
 const SHARED_TITLE_HEADING = "### USE-209: a shared link whose page can't be read keeps the title the sharing app sent";
 
@@ -1588,8 +1589,8 @@ describe("the README's upgrade note for USE-301", () => {
 
 // USE-209's migration adds the column the new app reads, so it is pushed
 // first, from the pull request's branch, then merged, as USE-207's was. Its
-// number is the newest, just after USE-262's, so until the notes below are
-// done its push lists their migrations before its own, as USE-262's note has
+// number is the newest, just after USE-336's, so until the notes below are
+// done its push lists their migrations before its own, as USE-336's note has
 // them, with USE-242's grant check before the push and USE-262's hold while
 // the backup tells of a sign-in service release the team hasn't read.
 describe("the README's upgrade note for USE-209", () => {
@@ -1598,22 +1599,22 @@ describe("the README's upgrade note for USE-209", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note with a migration, just above USE-262's", () => {
+  it("is the newest note with a migration, just above USE-336's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-262: stopping an account completes on its first run"]);
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-336: home shows a saved item as ready by itself"]);
   });
 
-  it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
+  it("names its own migration, and USE-336's, USE-262's, USE-222's, USE-301's and USE-242's, the five before, which this checkout holds just before it", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
-    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, migration]);
+    expect(named).toEqual([migration, STATUS_REQUESTS, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, STATUS_REQUESTS, migration]);
   });
 
-  it("pushes first, from its branch, lists the four migrations before its own while their notes aren't done, each note's later steps after, and never merges first", () => {
+  it("pushes first, from its branch, lists the five migrations before its own while their notes aren't done, each note's later steps after, and never merges first", () => {
     expect(text).toContain("**Push first, from the pull request's branch, then merge**");
     expect(shellBlocks(note)[0]).toEqual(["git fetch origin && git switch --detach origin/use-209-shared-title && pnpm install && pnpm exec supabase db push --remote", "git switch main && pnpm install"]);
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-262 note's \`${STOP_IN_ORDER}\` before it if that note below isn't done yet, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before both if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all three if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all four if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-336 note's \`${STATUS_REQUESTS}\` before it if that note below isn't done yet, the USE-262 note's \`${STOP_IN_ORDER}\` before both if that note isn't done yet either, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before all three if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all four if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all five if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
     expect(text).toContain("never merge first.");
@@ -1635,6 +1636,85 @@ describe("the README's upgrade note for USE-209", () => {
   });
 });
 
+// USE-336's migration lets the request counts take the `status` kind and
+// replaces the counter, the deletion and the stop with their kind lists
+// grown by it. The app's asks are refused with 503 until the push, so it is
+// merged first and pushed from main, as USE-262's is. It sorts just after
+// USE-262's, so until that note is done, a push from main lists the two
+// together, with USE-222's, USE-301's and USE-242's before them if those
+// aren't done either. USE-262's push rests on the sign-in service's order,
+// so while USE-262's note isn't done this one holds the push the same way.
+// The functions are copied word for word but for their lists (the plan), so
+// its check reads the quoted kind, which no earlier body holds. USE-209's
+// note went above it.
+describe("the README's upgrade note for USE-336", () => {
+  const heading = "### USE-336: home shows a saved item as ready by itself";
+  const migration = STATUS_REQUESTS;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("sits just below USE-209's note, the newest, and just above USE-262's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 3)).toEqual([SHARED_TITLE_HEADING, heading, "### USE-262: stopping an account completes on its first run"]);
+  });
+
+  it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, migration]);
+  });
+
+  it("runs USE-242's grant check, and holds the push as USE-262's does while that note isn't done, says the four migrations before may be listed with its own, each note's later steps done after, and to answer no to any other", () => {
+    expect(text).toContain(
+      '2. **Push, from `main`,** in the repository\'s folder on your computer, in your own Terminal. If the USE-242 note below isn\'t done yet, run its step 2 check first. If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first. Otherwise run the first line, then the second:',
+    );
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-262 note's \`${STOP_IN_ORDER}\` before it if that note below isn't done yet, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before both if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all three if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all four if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+    expect(readme.filter((line) => line.startsWith("**The sign-in service's version.**"))).toHaveLength(1);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch, and needs no Vercel setting", () => {
+    expect(text).toContain("**Merge first, then push from `main`.**");
+    const lines = shellBlocks(note).flat();
+    expect(lines).toEqual(["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]);
+    expect(text).not.toMatch(/origin\/use-\d+/);
+    expect(text).toContain("No Vercel setting is needed: leave `REQUEST_LIMIT_STATUS` blank for the default of 6 asks a minute and 600 a day");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks the kind check and the three functions for the new kind, which only this migration's bodies hold", () => {
+    const [check] = sqlBlocks(note);
+    expect(check).toEqual([
+      "select pg_get_constraintdef(c.oid) like '%''status''%' as kind_allowed, u.prosrc like '%''status''%' as counted, d.prosrc like '%''status''%' as deletion_takes_it, s.prosrc like '%''status''%' as stop_takes_it from pg_constraint c, pg_proc u, pg_proc d, pg_proc s where c.conrelid = 'private.request_counts'::regclass and c.conname = 'request_counts_kind_check' and u.oid = 'private.count_request_units(uuid, text, integer, integer, integer)'::regprocedure and d.oid = 'private.delete_account_now(uuid)'::regprocedure and s.oid = 'private.stop_account(text)'::regprocedure;",
+    ]);
+    expect(text).toContain("gives `true` four times. Tell the team it is applied.");
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    for (const fn of ["private.count_request_units", "private.delete_account_now", "private.stop_account"]) expect(functionBody(sql, fn), fn).toContain("'status'");
+    // Before the push, none of them held it, so the check can't pass early.
+    for (const [file, fn] of [
+      ["20261220120000_review_account.sql", "private.count_request_units"],
+      ["20261223100000_delete_account_identities_first.sql", "private.delete_account_now"],
+      [STOP_IN_ORDER, "private.stop_account"],
+    ]) {
+      const before = readFileSync(path.join(root, "supabase", "migrations", file), "utf8");
+      expect(functionBody(before, fn), `${fn} in ${file}`).not.toContain("'status'");
+    }
+  });
+
+  it("says what changes, and that rolling the app back keeps the migration", () => {
+    expect(text).toContain("- **What changes now.** While home is on screen and a row waits to be read, home asks about it");
+    expect(text).toContain("- **Rolling the app back** in Vercel after the push: keep the migration. The older app never counts the `status` kind.");
+  });
+});
+
 // USE-262's migration replaces the stop and the function of the renewal's
 // trigger, which the app calls nothing new of, so it is merged first and
 // pushed from main, as USE-222's is. It sorts just after USE-222's, so until
@@ -1650,25 +1730,27 @@ describe("the README's upgrade note for USE-262", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("sits just below USE-209's note, the newest, and just above USE-222's but for notes with none", () => {
+  it("sits just below USE-336's note, and just above USE-222's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(notes[at - 1]).toBe(SHARED_TITLE_HEADING);
+    expect(at).toBeGreaterThan(0);
+    expect(notes[at - 1]).toBe("### USE-336: home shows a saved item as ready by itself");
     const next = notes.indexOf("### USE-222: you remove a lost authenticator app by typing the account's address");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
 
-  it("names its own migration, and USE-222's, USE-301's and USE-242's, the three before, which this checkout holds just before it", () => {
+  it("names its own migration, USE-222's, USE-301's and USE-242's, the three before, which this checkout holds just before it, and USE-336's, the next", () => {
     const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
-    expect(named).toEqual([migration, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(named).toEqual([migration, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD, STATUS_REQUESTS]);
     expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, migration]);
+    expect(nextToEachOther(migration, STATUS_REQUESTS)).toEqual([migration, STATUS_REQUESTS]);
   });
 
-  it("runs USE-242's grant check before the push when that note isn't done, says the three migrations before may be listed with its own, each note's later steps done after, and to answer no to any other", () => {
+  it("runs USE-242's grant check before the push when that note isn't done, says the three migrations before may be listed with its own, each note's later steps done after, to push USE-336's from its note, and to answer no to any other", () => {
     expect(text).toContain("2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal. If the USE-242 note below isn't done yet, run its step 2 check first.");
     expect(text).toContain(
-      `lists the migrations to apply: \`${migration}\`, with the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before it if that note below isn't done yet, the USE-301 note's \`${PLAIN_ADDRESS}\` before both if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+      `lists the migrations to apply: \`${migration}\`, with the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before it if that note below isn't done yet, the USE-301 note's \`${PLAIN_ADDRESS}\` before both if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all three if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's. If the USE-336 note above isn't done yet, its \`${STATUS_REQUESTS}\` is listed after this one: answer no, and do that note from its step 2 instead. Its push takes this one too.`,
     );
     expect(text).toContain("If it lists any other migration, answer no.");
   });
