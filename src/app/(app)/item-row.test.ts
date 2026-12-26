@@ -196,10 +196,13 @@ describe("a row whose reading failed", () => {
     expect(Object.keys(one)).not.toContain("readFailure");
   });
 
-  it("leaves a waiting row as it was", () => {
+  // USE-172, R1: a row being read is saved too, so it says so as a failed
+  // row does, then that it is being read.
+  it("leaves a waiting row's reading words, after its source and Saved with when", () => {
     const html = draw({ status: "pending" });
-    expect(metadata(html)).toBe("· Reading this page… · 1 hour ago");
+    expect(metadata(html)).toBe("· example.com · Saved 1 hour ago · Reading this page…");
+    expect(html).toContain('Saved <time dateTime="2026-12-05T11:00:00+00:00">1 hour ago</time>');
     expect(html).toContain("text-pending");
-    expect(html).not.toContain("Saved");
+    expect(html).not.toMatch(/couldn&#x27;t be read|Not saved/);
   });
 });
