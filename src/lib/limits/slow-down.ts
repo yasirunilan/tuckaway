@@ -11,6 +11,9 @@ import type { TimeOptions } from "./words";
 // the export wait for it and carry on by themselves, and every other place
 // asks the person to try again. A longer wait is "for the day": nothing waits
 // and nothing offers "Try again", and the words give the time it works again.
+//
+// Home's asks about its waiting rows (the `status` kind, USE-336) have no
+// words: a refused ask shows nothing, and home asks again after the wait.
 
 /** The longest wait that is still "a minute". */
 export const MINUTE_SECONDS = 60;

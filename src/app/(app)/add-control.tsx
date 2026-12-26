@@ -16,7 +16,7 @@ import { failureOf, saveImage, saveText } from "@/lib/save/client";
 import { classifyText, helperFor } from "@/lib/save/draft";
 import type { SkipAiValue } from "@/lib/settings/version";
 import { shrinkImage } from "@/lib/save/shrink";
-import { EMPTY_DRAFT, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
+import { EMPTY_DRAFT, nextSaveNumber, sheetSkipAi, sheetSkipAiNote, skipAiSetting, wireSkipAi, type ChosenImage, type Draft, type SaveError } from "@/lib/save/state";
 
 import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
@@ -222,13 +222,15 @@ export function AddControl() {
       return { status: quiet ? ("ready" as const) : ("pending" as const), skipAi: quiet };
     };
     const row = { id, skipAi: shown, createdAt: new Date().toISOString(), title: null, sourceUrl: null, note: null };
+    // Its place among this visit's saves, which the device's clock above can't give (USE-336).
+    const savedHere = nextSaveNumber();
     dispatch({ type: "clear_error", key });
     // A save is news of its own: home's "Item deleted." line goes.
     clearDeletedNotice();
 
     if (image) {
       // The row is there before the upload starts, and the sheet is gone.
-      dispatch({ type: "add", key, item: toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), announce: "Uploading…" });
+      dispatch({ type: "add", key, item: { ...toListItem({ ...row, kind: "image", status: "uploading" }, image.previewUrl), savedHere }, announce: "Uploading…" });
       dispatch({ type: "close_if", key });
       const result = await saveImage((input, init) => fetch(input, init), { id, blob: image.blob, contentType: image.contentType, note: draft.text, skipAi, small: image.small }, sheet.owner);
       if (result.outcome === "saved") {
@@ -250,7 +252,7 @@ export function AddControl() {
       dispatch({ type: "fail", key, draft, error: failureOf(result) });
       return;
     }
-    const item = toListItem({ ...row, kind: text.kind, ...settled(result.skipAi), sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null });
+    const item = { ...toListItem({ ...row, kind: text.kind, ...settled(result.skipAi), sourceUrl: text.kind === "link" ? text.url : null, note: text.kind === "note" ? text.note : null }), savedHere };
     dispatch({ type: "add", key, item, announce: "Saved." });
     dispatch({ type: "close_if", key });
   }
