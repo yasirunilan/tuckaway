@@ -30,7 +30,12 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   ready one does, so the title's new line is all the change;
 // - a waiting row above the focused row turns ready and gets shorter, at 320
 //   by 640 and 200% text: nothing on screen above it moves, the page doesn't
-//   move, and focus stays on its control, clear of the Save button.
+//   move, and focus stays on its control, clear of the Save button. It is
+//   finished with a title of one line, as its waiting title is, so only its
+//   line changes, and it gets shorter whatever the time says. With the
+//   two-line title it gets shorter at "Just now" but taller from "1 minute
+//   ago", when the ready line wraps once more (measured in Chrome with the
+//   built styles: 218.4px waiting, 189.8px or 226.2px ready).
 // Each time the focused row starts 2px clear of the room the rule keeps
 // (12px above the button at 100% text, 28px at 200%), so the growth alone
 // would leave it short of that; the page then moves just enough that the
@@ -51,6 +56,8 @@ const SIZES = [
 const TWO_LINES = "Made-up finished title with words enough that it fills two lines on a phone at either text size";
 const WAITING = "Waiting note";
 const NOTE = "Made-up ready note";
+// Made-up words that fill one line on a 320px phone at 200% text, as the waiting title does.
+const ONE_LINE = "Made-up note";
 
 let app: BuiltApp;
 let listed: SessionUser;
@@ -164,8 +171,8 @@ async function waitingRow(user: TestUser, at: number): Promise<string> {
 type Finished = "failed" | "ready";
 
 /** The row finished as the worker finishes it, by default as one it couldn't read: its title, sealed with the account's key, then its state. */
-async function finish(user: { id: string }, id: string, status: Finished = "failed") {
-  const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, title: TWO_LINES }));
+async function finish(user: { id: string }, id: string, status: Finished = "failed", title = TWO_LINES) {
+  const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, title }));
   if (content.error) throw new Error(`content: ${content.error.message}`);
   const done = await admin.from("items").update({ status }).eq("id", id);
   if (done.error) throw new Error(`${status}: ${done.error.message}`);
@@ -194,11 +201,11 @@ async function grow(tab: ChromeTab, user: { id: string }, waitingId: string, foc
 }
 
 /**
- * As `grow`, and how far the rows on screen at and above the finished one
- * moved, the most of any of them, to a tenth of a pixel, with how many there
- * were.
+ * As `grow`, with the finished row's `title`, and how far the rows on screen
+ * at and above the finished one moved, the most of any of them, to a tenth of
+ * a pixel, with how many there were.
  */
-async function finished(tab: ChromeTab, user: { id: string }, waitingId: string, focusId: string, status: Finished): Promise<Shorter> {
+async function finished(tab: ChromeTab, user: { id: string }, waitingId: string, focusId: string, status: Finished, title = TWO_LINES): Promise<Shorter> {
   await tab.run(`(() => { ${PARTS}
     const row = rowOf(${JSON.stringify(focusId)});
     const waiting = rowOf(${JSON.stringify(waitingId)}).getBoundingClientRect();
@@ -207,9 +214,9 @@ async function finished(tab: ChromeTab, user: { id: string }, waitingId: string,
     window.before = { element: document.activeElement, scrollY, height: waiting.height, clear: save().getBoundingClientRect().top - row.getBoundingClientRect().bottom, above };
     return true;
   })()`);
-  await finish(user, waitingId, status);
+  await finish(user, waitingId, status, title);
   await letAsksGo(tab);
-  await tab.waitFor(`(() => { ${PARTS} return linkOf(${JSON.stringify(waitingId)})?.textContent.includes(${JSON.stringify(TWO_LINES.slice(0, 30))}); })()`, "the waiting row drawn finished");
+  await tab.waitFor(`(() => { ${PARTS} return linkOf(${JSON.stringify(waitingId)})?.textContent.includes(${JSON.stringify(title.slice(0, 30))}); })()`, "the waiting row drawn finished");
   await settle(tab);
   return (await tab.run(`(() => { ${PARTS}
     const rect = rowOf(${JSON.stringify(focusId)}).getBoundingClientRect();
@@ -278,13 +285,13 @@ describe("a waiting row that turns ready (USE-172)", () => {
     expect(result.clear, `the row ends ${result.clear}px above the Save button`).toBeGreaterThanOrEqual(clearance - 1);
   }, 60_000);
 
-  it("on a 320 by 640 phone at 200 per cent text, above the focused row: it gets shorter, nothing on screen above it moves, the page doesn't move, and focus stays clear of Save", async () => {
+  it("on a 320 by 640 phone at 200 per cent text, above the focused row, with a title of one line: it gets shorter, nothing on screen above it moves, the page doesn't move, and focus stays clear of Save", async () => {
     const [clearance, at] = [28, 4];
     const waitingId = await waitingRow(listed, at);
     const tab = await home(listed, 200, LISTED);
     const focusId = (await tab.run(`(() => { ${PARTS} const all = links(); const i = all.indexOf(linkOf(${JSON.stringify(waitingId)})); return all[i + 1].getAttribute("href").slice(7); })()`)) as string;
     await focusAt(tab, focusId, clearance + 2);
-    const result = await finished(tab, listed, waitingId, focusId, "ready");
+    const result = await finished(tab, listed, waitingId, focusId, "ready", ONE_LINE);
     expect(result.grew, `the row got shorter: ${JSON.stringify(result)}`).toBeLessThan(-4);
     expect(result, JSON.stringify(result)).toMatchObject({ same: true, moved: 0, above: 0 });
     expect(result.rows, "the finished row and those above it on screen were measured").toBeGreaterThanOrEqual(1);

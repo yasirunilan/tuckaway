@@ -171,33 +171,56 @@ export async function saveHeld(tab: ChromeTab) {
   await settle(tab);
 }
 
-/** How many rows, from the first, end wholly on screen and at least `clearance` above the Save button, less a pixel; at least 1. */
-export const rowsClearOfSave = (tab: ChromeTab, clearance: number) =>
+/**
+ * With the page at its top, the first row, from 1, that doesn't end at least
+ * `clearance` above the Save button, less a pixel: the first the row saving
+ * has pushed out of the room. 0 for none.
+ */
+export const firstRowPastRoom = (tab: ChromeTab, clearance: number) =>
   tab.run(`(() => { ${PARTS}
+    scrollTo(0);
     const room = save().getBoundingClientRect().top - ${clearance - 1};
-    return Math.max(1, links().filter((a) => { const box = a.closest("li").getBoundingClientRect(); return box.top >= 0 && box.bottom <= room; }).length);
+    return links().findIndex((a) => a.closest("li").getBoundingClientRect().bottom > room) + 1;
   })()`) as Promise<number>;
 
-/** Whether the row still saving is wholly on screen, with its top below the top of the screen. */
-export const savingRowOnScreen = (tab: ChromeTab) =>
-  tab.run(`(() => { ${PARTS} const rect = savingRow().getBoundingClientRect(); return rect.top >= 0 && rect.bottom <= innerHeight; })()`) as Promise<boolean>;
+/**
+ * The page scrolled so that the focused row ends `clear` px above the Save
+ * button, as rows-grow.test.ts places its rows: Chrome may have centred it
+ * as Tab reached it. Then how far above the button it ends.
+ */
+export async function placeFocusedRow(tab: ChromeTab, clear: number): Promise<number> {
+  const placed = (await tab.run(`(() => { ${PARTS}
+    const row = document.activeElement.closest("li");
+    const wanted = save().getBoundingClientRect().top - ${clear};
+    scrollTo(scrollY + row.getBoundingClientRect().bottom - wanted);
+    return Number((save().getBoundingClientRect().top - row.getBoundingClientRect().bottom).toFixed(1));
+  })()`)) as number;
+  await settle(tab);
+  return placed;
+}
+
+/** Where the row still saving is drawn: its top and bottom, the screen's height, and how far the page is scrolled. */
+export const savingRowPlace = (tab: ChromeTab) =>
+  tab.run(`(() => { ${PARTS} const rect = savingRow().getBoundingClientRect(); return { top: Number(rect.top.toFixed(1)), bottom: Number(rect.bottom.toFixed(1)), screen: innerHeight, scrollY }; })()`) as Promise<{ top: number; bottom: number; screen: number; scrollY: number }>;
 
 /**
  * Answers the held save with a server error and waits until its row reads
  * "Not saved", with its reason and buttons. Then where the control that had
- * focus is, as `release` says, and how many pixels taller the row grew.
+ * focus is, as `release` says, how many pixels taller the row grew, and how
+ * far above the Save button the focused row ended before.
  */
-export async function failSave(tab: ChromeTab): Promise<Where & { grew: number }> {
+export async function failSave(tab: ChromeTab): Promise<Where & { grew: number; clearBefore: number }> {
   await tab.run(`(() => { ${PARTS}
     const element = document.activeElement;
-    window.before = { element, scrollY, top: element.getBoundingClientRect().top, height: savingRow().getBoundingClientRect().height };
+    const clearBefore = Number((save().getBoundingClientRect().top - element.closest("li").getBoundingClientRect().bottom).toFixed(1));
+    window.before = { element, scrollY, top: element.getBoundingClientRect().top, height: savingRow().getBoundingClientRect().height, clearBefore };
     for (const answer of window.saves.splice(0)) answer(new Response(null, { status: 500 }));
     return true;
   })()`);
   await tab.waitFor(`(() => { ${PARTS} return savingRow()?.textContent.includes("Not saved") && savingRow().querySelector("button") !== null; })()`, "the row turned Not saved");
   await settle(tab);
   const where = `(() => { ${WHERE} })()`;
-  return (await tab.run(`(() => { ${PARTS} return { ...${where}, grew: Math.round(savingRow().getBoundingClientRect().height - window.before.height) }; })()`)) as Where & { grew: number };
+  return (await tab.run(`(() => { ${PARTS} return { ...${where}, grew: Math.round(savingRow().getBoundingClientRect().height - window.before.height), clearBefore: window.before.clearBefore }; })()`)) as Where & { grew: number; clearBefore: number };
 }
 
 /** The answer to `call` as text, or that none came within `ms`. */
