@@ -273,22 +273,24 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // item's replies can't, so none of them turns the page back.
   const pictureUnreadable = useRef(false);
   const kept = (next: ItemDetail): ItemDetail => (pictureUnreadable.current && !next.unreadable ? { ...next, unreadable: true } : next);
-
-  // The server's answer. The router keeps this page when it is left, and a
-  // tap on its row shows it again as it was, with a new answer on its way
-  // (USE-201; S3): once in, the answer wins, in place, as A5's "A different
-  // title" says. Nothing is said and focus stays. Forward brings the same
-  // answer, which changes nothing.
-  const [answer, setAnswer] = useState(initial);
-  if (answer !== initial) {
-    setAnswer(initial);
-    setItem(() => kept(initial));
-  }
   const pictureCantBeRead = () => {
     pictureUnreadable.current = true;
     // The effect above tells the list, and the one below moves focus.
     setItem((before) => kept(before));
   };
+
+  // Replies taken, and how many there were when the page was last shown
+  // (USE-201). A tap on its row asks for the server's answer as the kept
+  // page is shown again, and the server may have read the item before a save
+  // or a check that this page has heard back from since. So the answer never
+  // undoes a reply that landed while it was on its way: never "Title saved."
+  // over the title from before, nor a ready item turned back to waiting.
+  // Answers carry no time of their own to order them by.
+  const replies = useRef(0);
+  const repliesWhenShown = useRef(0);
+  useLayoutEffect(() => {
+    repliesWhenShown.current = replies.current;
+  }, []);
 
   // An item from a reply. The list is told as it lands, not only once it is
   // drawn: a page the router has hidden runs no effects, and Back pressed
@@ -296,6 +298,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const showItem = (reply: ItemDetail) => {
     const next = kept(reply);
     noteRow(owner, next);
+    replies.current += 1;
     setItem(next);
   };
   // After a correction, a reply that carries no address for the picture
@@ -303,8 +306,21 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const takeItem = (reply: ItemDetail) => {
     const next = kept(reply);
     noteRow(owner, next);
+    replies.current += 1;
     setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
   };
+
+  // The server's answer. The router keeps this page when it is left, and a
+  // tap on its row shows it again as it was, with a new answer on its way
+  // (USE-201; S3): once in, the answer wins over what the page showed at the
+  // tap, in place, as A5's "A different title" says, but not over a reply
+  // taken since (above). Nothing is said and focus stays. Forward brings the
+  // same answer, which changes nothing.
+  const [answer, setAnswer] = useState(initial);
+  if (answer !== initial) {
+    setAnswer(initial);
+    setItem((before) => (replies.current === repliesWhenShown.current ? kept(initial) : before));
+  }
 
   const settle: Settle = (refusal) => {
     if (refusal === "account_changed") {

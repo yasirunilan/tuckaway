@@ -458,6 +458,70 @@ describe.each([
       noNavigation();
     });
 
+    it("opened again from its row with the page's empty frame in the tab, its save answered before the tap's answer, which the server read before the save was stored: the saved title stays", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+
+      const arrive = await tapRowWithFrame(view, () => createElement(ItemScreen, { owner: OWNER, initial: detail() }));
+      expect(openDialogs()).toHaveLength(1);
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(pageStatus()).toBe("Title saved.");
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+      await arrive();
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+      expect(pageStatus()).toBe("Title saved.");
+      expect(seenFor(OWNER).get(ID)?.title).toBe(NEW_TITLE);
+    });
+
+    it("opened again from its row with the page's empty frame in the tab, its save answered before the tap's answer, which says the item is gone: Page not found", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+
+      function Missing(): ReactNode {
+        throw new Error("NEXT_NOT_FOUND");
+      }
+      const arrive = await tapRowWithFrame(view, () => createElement(Missing));
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(pageStatus()).toBe("Title saved.");
+      await arrive();
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      expect(document.querySelector("article")).toBeNull();
+    });
+
+    it("opened again from its row with the page's empty frame in the tab, its save answered before the tap's answer, which is another account's: that account's page, drawn afresh as page.tsx keys it", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      const article = document.querySelector("article")!;
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+
+      const arrive = await tapRowWithFrame(view, () => createElement(ItemScreen, { key: `${OTHER_OWNER}:${ID}`, owner: OTHER_OWNER, initial: detail({ title: ELSEWHERE }) }));
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+      await arrive();
+      expect(article.isConnected).toBe(false);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${ELSEWHERE}`);
+    });
+
+    it("opened again from its row with the page's empty frame in the tab, its save answered while it was hidden and its title changed elsewhere after: the tap's answer is taken", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+
+      const arrive = await tapRowWithFrame(view, () => createElement(ItemScreen, { owner: OWNER, initial: detail({ title: ELSEWHERE }) }));
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+      await arrive();
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${ELSEWHERE}`);
+      expect(openDialogs()).toEqual([]);
+    });
+
     it("opened again from its row with the page's empty frame in the tab, its item deleted elsewhere meanwhile: the kept page shows at once, and the answer puts Page not found in its place", async () => {
       heldFetch();
       const view = open(true, ROW);

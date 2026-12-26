@@ -1663,6 +1663,36 @@ describe("a new answer for the page the router keeps", () => {
     expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
   });
 
+  it("read by the server before a check this page heard back from after it was shown again: the answer doesn't turn the ready item back to waiting", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "pending" });
+    const view = render(page("visible", initial));
+    view.rerender(page("hidden", initial));
+    view.rerender(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "ready", summary: "A made-up summary" }) }));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    view.rerender(page("visible", detail({ status: "pending" })));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+  });
+
+  it("after a reply that landed while the page was hidden: the answer to the next showing is taken", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const initial = detail({ status: "pending" });
+    const view = render(page("visible", initial));
+    await user.click(screen.getByRole("button", { name: "Check now" }));
+    view.rerender(page("hidden", initial));
+    await network.answer(reply({ owner: OWNER, item: detail({ status: "pending" }) }));
+    view.rerender(page("visible", initial));
+    view.rerender(page("visible", detail({ status: "ready", summary: "A made-up summary" })));
+    expect(screen.getByText("A made-up summary")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+  });
+
   it("with the same answer, as by Forward: what the page took since stays", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const network = heldFetch();
