@@ -112,40 +112,79 @@ jobs:
           fi
           echo "The $count version lines that were there before are unchanged."
 
-  # Every change that is not documentation only runs the code checks in one of
-  # the next two jobs: this one when the database tests are needed, the other
-  # when they are not. So `gh pr checks` and the run page say by name which
-  # ran. Each name is fixed text, because GitHub does not work out the name of
-  # a job it skips: a name made from the plan showed as the raw expression
-  # (run 47718992952).
-  #
-  # Both run the same steps. One install and one build serve all of a job's
-  # checks, and a local Supabase starts in the background while the checks
-  # that need no database run. The database tests run beside this job, in a
-  # job of their own (`database-tests`, below).
+  # Every change that is not documentation only runs lint, the type check and
+  # the unit and page tests here. When the plan asks for the database tests,
+  # the built-app tests and the database tests run beside this job, in jobs of
+  # their own (`built-app-tests-1`, `built-app-tests-2` and `database-tests`,
+  # below), and the built-app tests' jobs build the app. Otherwise this job
+  # builds it. `gh pr checks` and the run page show by name which jobs ran,
+  # and a job that didn't run shows as skipped. Each name is fixed text,
+  # because GitHub does not work out the name of a job it skips: a name made
+  # from the plan showed as the raw expression (run 47718992952).
   checks:
-    name: Code checks and built-app tests
+    name: Code checks
     needs: secrets
     # Skipped only when the plan said 'false'; a missing answer runs it.
     # !cancelled(): a failed secret scan does not hold back the other checks,
     # so one run reports every problem.
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # Under 40% of the limit. On 26 December 2026 lint, the type check and the
+    # unit and page tests took 4 to 6 minutes of a job's time, and the build
+    # under one more.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Nothing here fetches or pushes again, so the token is not kept
+          # where the pull request's own code runs.
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      # pnpm runs on this Node.js. The scripts run on the release that
+      # pnpm-lock.yaml pins (engines.runtime in package.json), which
+      # `pnpm install` downloads into node_modules.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      # Only when the built-app tests' jobs don't run: each of them builds the
+      # app against its own stack. Their condition is this one's opposite, so
+      # the app is built here or there, never neither.
+      - run: pnpm build
+        if: needs.secrets.outputs.database == 'false'
+
+  # USE-345: the built-app tests, in two jobs beside the code checks and the
+  # database tests, each with half of the test files. In one job with the code
+  # checks they took it to 20 to 27 minutes of its 45 on 26 December 2026, and
+  # pnpm test:built alone took 17.5 to 20 of them, so one job of their own
+  # would still have been over 40% of the most a job may have. Each job starts
+  # a local Supabase of its own, builds the app against it and runs its part:
+  # `--shard` splits the files by size (tests/built-shards.mjs), which put 587
+  # and 581 seconds of that day's tests in the two parts. They run whenever
+  # `database-tests` runs, and none of the three waits for another.
+  #
+  # The two jobs run the same steps. One install and one build serve the job's
+  # tests, and the local stack starts in the background while it installs.
+  built-app-tests-1:
+    name: Built-app tests (1 of 2)
+    needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # 45 minutes, the most that scripts/ci-plan.test.ts allows. On 26 December
-    # 2026 the job took 20 to 25 minutes on a pull request, most of it
-    # pnpm test:built, and two runs were cancelled at the old 25-minute limit
-    # with no test failed. 25 minutes is 56% of 45: under the 60% at which
-    # CONTRIBUTING.md ("What CI runs") says to raise a limit or split a job,
-    # but not under its 40%. USE-345 splits the job to bring it back under.
-    timeout-minutes: 45
-    steps: &checks
+    # Under 40% of the limit: about 12 minutes each, by the times above.
+    timeout-minutes: 40
+    env:
+      BUILT_PART: 1/2
+    steps: &built-app-tests
       # First, so that nothing in this job holds one of the ports yet. Docker
       # binds the local stack's ports (supabase/config.toml) as it starts, in
-      # the background, while install, lint and unit tests open connections
-      # and test servers on ports that Linux picks from its local range
-      # (32768-60999). One that took a stack port stopped the start (run
-      # 47781232696). Linux never picks a reserved port, and Docker asks for
-      # its ports by number, so it still gets them.
+      # the background, while install opens connections on ports that Linux
+      # picks from its local range (32768-60999). One that took a stack port
+      # stopped the start (run 47781232696). Linux never picks a reserved
+      # port, and Docker asks for its ports by number, so it still gets them.
       - name: Reserve the local stack's ports
         if: needs.secrets.outputs.database != 'false'
         run: |
@@ -221,9 +260,6 @@ jobs:
         timeout-minutes: 10
         run: node scripts/db-start.mjs --exclude imgproxy,realtime,studio,postgres-meta,edge-runtime,logflare,vector,supavisor
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
       # Fails here if the start failed. Returns at once when there was none.
       - name: Wait for local Supabase
         wait-all:
@@ -250,27 +286,29 @@ jobs:
         if: needs.secrets.outputs.database != 'false'
         run: pnpm content-key:new --made-up --out .env.local
       - run: pnpm build
-      - run: pnpm test:built
+      # This job's part of the files, which BUILT_PART names.
+      - run: pnpm test:built --shard="$BUILT_PART"
         if: needs.secrets.outputs.database != 'false'
 
-  checks-without-database:
-    name: Code checks (no database tests)
+  built-app-tests-2:
+    name: Built-app tests (2 of 2)
     needs: secrets
-    # Only when the plan said 'false' for the database tests and not for the
-    # code checks.
-    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database == 'false' }}
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # The same steps. Those for the local stack skip themselves.
-    steps: *checks
+    timeout-minutes: 40
+    env:
+      BUILT_PART: 2/2
+    # The same steps. Only the part differs.
+    steps: *built-app-tests
 
   # USE-294: the database tests, on a runner of their own beside the code
   # checks. In one job with them they took 13 to more than 20 minutes, and two
   # runs were cancelled at that job's 20-minute limit with no test failed.
-  # They run whenever the job `checks` runs, and neither waits for the other.
+  # They run whenever the built-app tests' jobs run, and none of the jobs
+  # waits for another.
   #
-  # The steps before test:db start the local stack as those of `checks` do,
-  # and their comments are there. They are copies rather than YAML aliases,
+  # The steps before test:db start the local stack as those of the built-app
+  # tests' jobs do, and their comments are there. They are copies rather than YAML aliases,
   # because the tests that read this file find each step by its first line;
   # scripts/ci-plan.test.ts fails when a copy differs from the step it copies.
   database-tests:

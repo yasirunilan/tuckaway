@@ -1,6 +1,10 @@
+import { statSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 
+import { shardBySize } from "./tests/built-shards.mjs";
 import { FAR_ZONES, farZoneTests, literalGlob } from "./tests/far-zones.mjs";
 
 const alias = {
@@ -53,9 +57,23 @@ const page = {
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
+/**
+ * Vitest's own order, and for `--shard=<index>/<count>` a split by file size
+ * (tests/built-shards.mjs), which CI's built-app jobs use (USE-345). No other
+ * run names a part, so this changes nothing else.
+ */
+export class SizeShards extends BaseSequencer {
+  async shard(files: TestSpecification[]) {
+    const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
+    const kept = new Set(shardBySize(files.map((spec) => ({ id: path.relative(root, spec.moduleId), size: statSync(spec.moduleId).size })), index, count));
+    return files.filter((spec) => kept.has(path.relative(root, spec.moduleId)));
+  }
+}
+
 export default defineConfig({
   resolve: { alias },
   test: {
+    sequence: { sequencer: SizeShards },
     projects: [
       { resolve: { alias }, test: unit },
       { resolve: { alias }, test: page },
