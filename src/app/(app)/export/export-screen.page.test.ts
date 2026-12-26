@@ -370,6 +370,7 @@ describe("counting while Tuckaway is busy (USE-226)", () => {
     const line = screen.getByText(BUSY_EXPORT_COUNT_TEXT).closest("p")!;
     expect(line.className).toContain("text-pending");
     expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
     expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
     // Announced once, from the page's alert region, as the count's other failures are.
     await until(() => alert().textContent !== "");

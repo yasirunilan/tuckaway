@@ -16,11 +16,12 @@ type Props = {
  * that place's errors are red. The 16px clock, top-aligned with the first
  * line, and the words are both `pending` (docs/DESIGN.md, "Tuckaway is busy
  * in the other places (USE-226)", section 1). Laid out as the error line is,
- * so it takes that line's place without moving anything.
+ * so it takes that line's place without moving anything, and it fades in as
+ * that line does (look A's moment 14, USE-312).
  */
 export function BusyLine({ children, className = "", ref, tabIndex }: Props) {
   return (
-    <p ref={ref} tabIndex={tabIndex} className={`flex items-start gap-2 text-label text-pending ${tabIndex === undefined ? "" : "outline-none"} ${className}`}>
+    <p ref={ref} tabIndex={tabIndex} data-fade-in className={`flex items-start gap-2 text-label text-pending ${tabIndex === undefined ? "" : "outline-none"} ${className}`}>
       <ClockIcon className="mt-0.5" />
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>

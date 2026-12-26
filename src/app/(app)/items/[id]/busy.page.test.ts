@@ -78,6 +78,8 @@ function busyLine(words: string): HTMLElement {
   const line = screen.getByText(words).closest("p")!;
   expect(line.className).toContain("text-pending");
   expect(line.className).not.toContain("text-danger");
+  // It fades in as the failure line in its place does (look A's moment 14).
+  expect(line.hasAttribute("data-fade-in")).toBe(true);
   expect(line.querySelector("svg path")?.getAttribute("d")).toBe(CLOCK_HANDS);
   expect(line.closest('[role="alert"]')).not.toBeNull();
   return line;

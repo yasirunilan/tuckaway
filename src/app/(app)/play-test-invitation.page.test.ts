@@ -348,6 +348,7 @@ describe("the invitation to the Play test", () => {
     expect(line).not.toBe(done);
     expect(line.className).toContain("text-pending");
     expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
     expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
   });
 

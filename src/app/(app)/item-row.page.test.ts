@@ -3,6 +3,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { PICTURE_FADE } from "@/components/motion";
 import { observe, requestSent, resetSpell } from "@/lib/auth/busy-spell";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { itemPath, noteDeleted, noteLeftBy, noteOpened, resetOpened } from "@/lib/items/opened";
@@ -286,6 +287,25 @@ describe("a thumbnail that failed, when a busy spell ends", () => {
     // The next spell doesn't take it away again.
     await answer(busy());
     expect(pictures()).toHaveLength(1);
+  });
+
+  // Look A's moment 8 (USE-312): the try arrives while its box is on screen,
+  // so it fades in, even when the first picture failed before the page's
+  // script ran, as this one does.
+  it("fades its picture in as that try arrives, as a picture arriving on screen does", async () => {
+    await showHome(home([PICTURE]));
+    expect(pictures()).toHaveLength(0);
+    const classes = () => pictures()[0].getAttribute("class")?.split(" ") ?? [];
+    const loading = vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    try {
+      await answer(clear());
+      expect(classes()).toContain("opacity-0");
+      await act(async () => void pictures()[0].dispatchEvent(new Event("load")));
+      expect(classes()).not.toContain("opacity-0");
+      expect(classes()).toEqual(expect.arrayContaining(PICTURE_FADE.split(" ")));
+    } finally {
+      loading.mockRestore();
+    }
   });
 
   it("doesn't try again for a spell seen only before its one more try failed", async () => {

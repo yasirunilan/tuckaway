@@ -186,6 +186,7 @@ describe("the first view", () => {
     expect(line.closest('[role="alert"]')).not.toBeNull();
     expect(line.className).toContain("text-pending");
     expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
     expect(sent).toEqual(["/api/session"]);
 
     sessionReply = () => Response.json({ error: "unavailable" }, { status: 503 });
@@ -205,6 +206,7 @@ describe("the first view", () => {
     expect(line.closest('[role="alert"]')).not.toBeNull();
     expect(line.className).toContain("text-pending");
     expect(line.className).not.toContain("text-danger");
+    expect(line.hasAttribute("data-fade-in")).toBe(true);
     expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
     expect(otpBodies).toHaveLength(1);
   });

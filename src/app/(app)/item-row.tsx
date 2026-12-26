@@ -285,11 +285,12 @@ function Thumbnail({ item }: { item: ListItem }) {
   }, []);
 
   // Before the first paint of a row drawn here, so its picture is never seen
-  // drawn and then hidden.
+  // drawn and then hidden. Again when a failed picture is drawn for its one
+  // more try (USE-226): that try arrives while its box is on screen.
   useLayoutEffect(() => {
     const element = image.current;
     if (element && !element.complete) setArrival("waiting");
-  }, []);
+  }, [broken]);
 
   return (
     // Sized in px: a thumbnail does not grow with the text size.
