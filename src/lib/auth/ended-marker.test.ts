@@ -231,7 +231,7 @@ describe("takeSignInNotice", () => {
     const { replaced, doc } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=stopped`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("stopped");
-    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true });
+    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true, signedOut: false });
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(replaced).toEqual([]);
     expect(signInNoticeOnce()).toBe("stopped");
@@ -240,7 +240,7 @@ describe("takeSignInNotice", () => {
   it("reports no ended marker, and no line, for a marker of any other value", async () => {
     page("", `${SESSION_ENDED_COOKIE}=other`);
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: null, ended: false });
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false });
   });
 
   it("reports no ended marker when there is none", async () => {
@@ -268,7 +268,7 @@ describe("takeSignInNotice", () => {
   it("in production, deletes the __Host- marker's stopped value the same way", async () => {
     const { doc } = page("", "__Host-tuckaway-session-ended=stopped");
     const { takeSignInNotice } = await markerIn("production");
-    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true });
+    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true, signedOut: false });
     expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
   });
 
