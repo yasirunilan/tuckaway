@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { CheckCircleIcon, ClockIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon } from "@/components/icons";
+import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
 import {
   clearDeletedNotice,
   deletedFor,
@@ -228,7 +229,7 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
         {mode === "announced" ? "Item deleted." : ""}
       </p>
       {notice ? (
-        <p ref={line} tabIndex={-1} className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${className}`}>
+        <p ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${className}`}>
           <CheckCircleIcon className="mt-0.5" />
           <span>Item deleted.</span>
         </p>
@@ -242,6 +243,11 @@ const KIND_ICON = { link: LinkIcon, image: ImageIcon, note: NoteIcon } as const;
 function Thumbnail({ item }: { item: ListItem }) {
   const [broken, setBroken] = useState(false);
   const image = useRef<HTMLImageElement>(null);
+  // Look A's moment 8 (docs/DESIGN.md, A6): a picture that arrives while its
+  // box is on screen fades in over the placeholder. One the browser already
+  // has when the box is drawn, as on a Back, shows at once. "waiting" hides a
+  // picture not yet drawn, at once, and "arriving" shows it with the fade.
+  const [arrival, setArrival] = useState<"drawn" | "waiting" | "arriving">("drawn");
   // While the image allowance is reached (USE-166), a picture's placeholder
   // reads "on hold", not "missing". The picture is still asked for, and one
   // the browser already holds is drawn over it. A row with no picture to ask
@@ -257,6 +263,13 @@ function Thumbnail({ item }: { item: ListItem }) {
     // is not `complete`, and is left to its own events.
     const element = image.current;
     if (element?.complete && element.naturalWidth === 0) setBroken(true);
+  }, []);
+
+  // Before the first paint of a row drawn here, so its picture is never seen
+  // drawn and then hidden.
+  useLayoutEffect(() => {
+    const element = image.current;
+    if (element && !element.complete) setArrival("waiting");
   }, []);
 
   return (
@@ -275,18 +288,22 @@ function Thumbnail({ item }: { item: ListItem }) {
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
+          onLoad={() => setArrival((now) => (now === "waiting" ? "arriving" : now))}
           onError={() => setBroken(true)}
           // The `after:` layer covers a picture that failed before the
           // effect above can run, in CSS alone (USE-148): Chromium draws an
           // image's ::after only once the image has failed, so the plain
           // `sunken` box shows rather than the browser's broken-image icon
           // and border. A picture loading or loaded is drawn as before.
-          className="absolute inset-0 size-full object-cover after:absolute after:inset-0 after:bg-sunken"
+          className={`absolute inset-0 size-full object-cover after:absolute after:inset-0 after:bg-sunken ${PICTURE_ARRIVAL[arrival]}`}
         />
       ) : null}
     </span>
   );
 }
+
+/** How a picture is drawn as it arrives: at once, hidden until it is drawn, or fading in. */
+const PICTURE_ARRIVAL = { drawn: "", waiting: "opacity-0", arriving: PICTURE_FADE } as const;
 
 /**
  * One part of the metadata line. Each part carries the " · " that comes
@@ -312,12 +329,49 @@ type ItemRowProps = {
   timeZone: string | undefined;
   /** In search results: why the row matched, in the app's own fixed words. Never text from the item or the query. */
   reason?: string | null;
+  /** Whether the row has just arrived at the top of home (`arrivalsOf`): it then starts on the tint. Read as the row is first drawn. */
+  arrived?: boolean;
   /**
    * A tap opens the item page at once, with the heading this row carries
    * (USE-313): home and search. The share page's row doesn't.
    */
   firstFrame?: boolean;
 };
+
+/**
+ * Look A's moment 6 (docs/DESIGN.md, A6): a row that has just arrived at the
+ * top of home starts on `accent-tint`, which fades to nothing over 600ms
+ * (`.arrive-tint` in src/app/globals.css). The fade is started from script
+ * as the row is put in, once: the router keeps home, hidden, and showing it
+ * again on Back restarts a fade written in CSS, but not this one. The tint
+ * goes when its fade has run, or when the row is gone. Returns the row's
+ * class and what to attach to it.
+ */
+function useArrivalTint(id: string, arrived: boolean): readonly [string, ((row: HTMLLIElement | null) => void) | undefined] {
+  const [tinted, setTinted] = useState(() => arrived && canAnimate());
+  const attach = useCallback(
+    (row: HTMLLIElement | null) => {
+      // React takes the row away and gives the same element back as it hides
+      // and shows the page, and twice in Strict Mode: one fade per row.
+      if (!row || TINTED_ROWS.has(row)) return;
+      TINTED_ROWS.add(row);
+      // An item's row drawn again, as when a search is cleared, has not just arrived.
+      if (TINTED_ITEMS.has(id)) {
+        setTinted(false);
+        return;
+      }
+      TINTED_ITEMS.add(id);
+      const end = () => setTinted(false);
+      row.animate([{ opacity: 1, offset: 0 }], { duration: MOTION_SAVED_MS, easing: "linear", pseudoElement: "::before" }).finished.then(end, end);
+    },
+    [id],
+  );
+  return tinted ? ["arrive-tint", attach] : ["", undefined];
+}
+
+/** The rows whose tint has started, each let go with its row, and the items whose rows have had it in this visit. */
+const TINTED_ROWS = new WeakSet<Element>();
+const TINTED_ITEMS = new Set<string>();
 
 /**
  * What a row's link does for the item page's first frame (USE-313), when
@@ -338,15 +392,26 @@ function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean)
 // its own edges when its link has keyboard focus.
 const ROW_LINK = "press-row hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
 
-export function ItemRow({ item, now, timeZone, reason, firstFrame = false }: ItemRowProps) {
+export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFrame = false }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);
+  const [tintClass, tintRow] = useArrivalTint(item.id, arrived);
   // Where the row leads: the item's own page, by an id of the fixed shape and
   // nothing else from the item. An image still on its way has no page yet.
   const href = item.status === "uploading" ? null : itemPath(item.id);
   const opens = useFirstFrame(item, href, firstFrame);
-  // Called, not drawn as its own component: a row that turns "can't be
-  // shown" by itself keeps its `li` and its link, and so focus (USE-336).
-  if (item.unreadable) return unreadableRow({ item, now, timeZone, opens });
+  // Its text is called, not drawn as its own component: a row that turns
+  // "can't be shown" by itself keeps its `li` and its link, and so focus (USE-336).
+  if (item.unreadable) {
+    // Its own page even while it uploads, as this row has always had.
+    const page = itemPath(item.id);
+    return (
+      <li ref={tintRow} className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${page ? ROW_LINK : ""} ${tintClass}`}>
+        {unreadableText({ item, page, now, timeZone, opens })}
+        {/* The kind's placeholder, never the picture. */}
+        {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
+      </li>
+    );
+  }
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
@@ -369,7 +434,7 @@ export function ItemRow({ item, now, timeZone, reason, firstFrame = false }: Ite
   // a class name, a style or an address. Saved text sits in <bdi>, so the
   // direction of its letters cannot reorder the text around it.
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
+    <li ref={tintRow} className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""} ${tintClass}`}>
       <div className="min-w-0 flex-1">
         <p className={`${href ? "" : "line-clamp-2 "}font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           {href ? (
@@ -452,15 +517,15 @@ export function ItemRow({ item, now, timeZone, reason, firstFrame = false }: Ite
  * They are never cut: at large text sizes they wrap whole and the row grows.
  *
  * Its elements are the other rows' in the same places (the `li`, then the
- * text's `div`, its `p` and the link), and it uses no hooks, so `ItemRow`
- * calls it as a plain function, with what its link does for the first frame
- * from `ItemRow`'s own `useFirstFrame`.
+ * text's `div`, its `p` and the link). `ItemRow` draws its `li`, with the
+ * arrival tint from `ItemRow`'s own `useArrivalTint`, and calls this for its
+ * text as a plain function, which uses no hooks, with what its link does for
+ * the first frame from `ItemRow`'s own `useFirstFrame`.
  */
-function unreadableRow({ item, now, timeZone, opens }: Pick<ItemRowProps, "item" | "now" | "timeZone"> & { opens: ReturnType<typeof useFirstFrame> }) {
+function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps, "item" | "now" | "timeZone"> & { page: string | null; opens: ReturnType<typeof useFirstFrame> }) {
   const Icon = KIND_ICON[item.kind];
   const kindLabel = rowView(item).kindLabel;
   const time = relativeTime(item.createdAt, now, timeZone);
-  const href = itemPath(item.id);
   const title = (
     <>
       <span className="sr-only">{kindLabel}: </span>
@@ -468,34 +533,30 @@ function unreadableRow({ item, now, timeZone, opens }: Pick<ItemRowProps, "item"
     </>
   );
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${href ? ROW_LINK : ""}`}>
-      <div className="min-w-0 flex-1">
-        <p className="text-body-sm font-medium text-muted">
-          {href ? (
-            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
-              {title}
-            </Link>
-          ) : (
-            title
-          )}
-        </p>
-        <p className="mt-1 overflow-hidden text-meta text-muted">
-          <span className="-ml-4 flex flex-wrap items-center">
+    <div className="min-w-0 flex-1">
+      <p className="text-body-sm font-medium text-muted">
+        {page ? (
+          <Link ref={focusShowsWholeRow} href={page} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
+            {title}
+          </Link>
+        ) : (
+          title
+        )}
+      </p>
+      <p className="mt-1 overflow-hidden text-meta text-muted">
+        <span className="-ml-4 flex flex-wrap items-center">
+          <MetaPart>
+            <Icon />
+            {kindLabel}
+          </MetaPart>
+          {time ? (
             <MetaPart>
-              <Icon />
-              {kindLabel}
+              <time dateTime={item.createdAt}>{time}</time>
             </MetaPart>
-            {time ? (
-              <MetaPart>
-                <time dateTime={item.createdAt}>{time}</time>
-              </MetaPart>
-            ) : null}
-          </span>
-        </p>
-      </div>
-      {/* The kind's placeholder, never the picture. */}
-      {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
-    </li>
+          ) : null}
+        </span>
+      </p>
+    </div>
   );
 }
 

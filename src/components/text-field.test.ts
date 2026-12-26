@@ -23,7 +23,7 @@ const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few
 describe("TextField", () => {
   it("shows a notice with a clock in the pending colour, and leaves the field valid with its usual border", () => {
     const html = draw({ notice: BUSY, helper: "A helper" });
-    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-pending">');
+    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-pending">');
     expect(html).toContain("Sign-in is busy right now, so your code wasn&#x27;t checked.");
     // The clock's hands.
     expect(html).toContain('<path d="M10 6v4l2.5 1.5"></path>');
@@ -37,7 +37,7 @@ describe("TextField", () => {
 
   it("shows a refusal with the error's icon and colour, but leaves the field valid with its usual border (USE-116)", () => {
     const html = draw({ refusal: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." });
-    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("This account can&#x27;t sign in.");
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("border-danger");
@@ -58,7 +58,7 @@ describe("TextField", () => {
   it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
     const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
     expect(html).toContain(
-      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
     );
     // 16px, and hidden from screen readers: the words carry the meaning.
     expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);
@@ -74,7 +74,7 @@ describe("TextField", () => {
     const html = draw({ error: "That code is wrong or has expired.", notice: BUSY });
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain("border-2 border-danger");
-    expect(html).toContain('<p class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">');
     expect(html).not.toContain("busy");
     expect(html).not.toContain("text-pending");
   });

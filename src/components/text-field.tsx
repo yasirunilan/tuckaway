@@ -93,17 +93,17 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
         {refused ? (
-          <p className="flex items-start gap-2 text-label text-danger">
+          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
             <span className="min-w-0 wrap-break-word">{withAddressBreaks(refused)}</span>
           </p>
         ) : notice ? (
-          <p className="flex items-start gap-2 text-label text-pending">
+          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
             <ClockIcon className="mt-0.5" />
             <span className="min-w-0 wrap-break-word">{withAddressBreaks(notice)}</span>
           </p>
         ) : info ? (
-          <p className="flex items-start gap-2 text-label text-foreground">
+          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
             <InfoIcon className="mt-0.5" />
             <span className="min-w-0 wrap-break-word">{withAddressBreaks(info)}</span>
           </p>

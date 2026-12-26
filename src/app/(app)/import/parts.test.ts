@@ -22,7 +22,8 @@ const HOSTILE = [
 ];
 
 const TAGS = new Set(["section", "h2", "ul", "li", "p", "span", "bdi", "svg", "path", "circle", "button", "div", "dl", "dt", "dd"]);
-const ATTRIBUTES = new Set(["class", "id", "aria-labelledby", "aria-hidden", "focusable", "type", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r"]);
+// data-fade-in marks a message that fades in as it is put in (look A's moment 14). Always "true".
+const ATTRIBUTES = new Set(["class", "id", "data-fade-in", "aria-labelledby", "aria-hidden", "focusable", "type", "width", "height", "viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r"]);
 
 function expectOnlyOwnMarkup(html: string) {
   const tags = [...html.matchAll(/<\/?([^\s>/]+)([^>]*)>/g)];
