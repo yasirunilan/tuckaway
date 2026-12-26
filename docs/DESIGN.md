@@ -7332,7 +7332,7 @@ USE-162 tells people that Tuckaway is busy on the busy page, in search, in "Show
 | Focus | Where that place's failure puts it today. Each section of this file already says where |
 | The control | Stays where it is, enabled, with the label it has after any failure. A press sends the same request again |
 | What stays | Everything on screen: what was typed in a sheet, chosen images, a switch's held state, the code in a code field |
-| Cleared | By that place's next answer, as its failure is |
+| Cleared | When that place's failure is: at the press in most places, and by the next answer for B16 and B22 |
 
 ### 2. The places
 
@@ -7389,11 +7389,12 @@ USE-162 tells people that Tuckaway is busy on the busy page, in search, in "Show
 
 ### 5. Phone, 320px, 200% text, desktop and dark
 
-* **320px, 200% text,** checked in the mock: nothing scrolls sideways. Each line wraps beside its 16px clock, which stays top-aligned with the first line:
-  * B16, B17, B19, B20, B25 to B29 and B34: five lines each;
-  * B18, B21, B23, B24, B30, B32, B35 and B36: six;
-  * B22 and B31: seven;
-  * B33: thirteen, about as long as today's two-code notice.
+* **320px, 200% text,** measured in the built pages (des207's review of PR #208): nothing scrolls sideways. Each line wraps beside its 16px clock, which stays top-aligned with the first line. The page's side margins and the clock's gap are set in rem, so at 200% they double, and the words get a 224px column. Each place's failure line wraps the same way.
+  * B25 to B27 and B34: five lines each;
+  * B16, B17, B19, B20, B28 to B30 and B36: six;
+  * B18, B21, B31, B32 and B35: seven;
+  * B22, B23 and B24: eight;
+  * B33: seventeen, about as long as today's two-code notice in the same place.
 * **At the default text size,** at 320px: two lines for B25 to B27, three for most, four for B22, and seven for B33.
 * **Desktop.** Each line sits where its place's failures sit on desktop. Sheets become their 480px dialogs, as today.
 * **Dark.** Tokens only: `pending` `#E0B565` on `#1A1714`, 9.3 to 1.

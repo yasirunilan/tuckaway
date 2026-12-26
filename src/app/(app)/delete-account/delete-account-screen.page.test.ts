@@ -193,6 +193,21 @@ describe("the first view", () => {
     expect(screen.getByRole("alert").textContent).toContain("Couldn't send a code. Nothing was deleted. Something went wrong on our side. Try again.");
   });
 
+  // USE-226, B32 after "Send a new code" (qa206s's note 3 on #208): the same notice, in the code view's own area.
+  it("Send a new code while busy: B32 as a notice with the clock, and sends no code", async () => {
+    const user = await toCodeView();
+    expect(otpBodies).toHaveLength(1);
+    sessionReply = () => sessionBusyResponse();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    await user.click(await screen.findByRole("button", { name: "Send a new code" }));
+    const line = (await screen.findByText(BUSY_SEND_CODE_TEXT)).closest("p")!;
+    expect(line.closest('[role="alert"]')).not.toBeNull();
+    expect(line.className).toContain("text-pending");
+    expect(line.className).not.toContain("text-danger");
+    expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
+    expect(otpBodies).toHaveLength(1);
+  });
+
   it("offers Sign in again that comes back here, when signed out", async () => {
     sessionReply = () => new Response("{}", { status: 401 });
     const user = userEvent.setup();

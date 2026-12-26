@@ -15,6 +15,7 @@ import {
   BUSY_TOKENS_TEXT,
 } from "@/lib/auth/busy-words";
 import { APP_CODE_BUSY_MESSAGE } from "@/lib/auth/second-step-state";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { SecondStepStatus } from "@/lib/auth/second-step-state";
 import type { MyLimits } from "@/lib/limits/limits";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
@@ -271,5 +272,85 @@ describe("Settings while Tuckaway is busy (USE-226)", () => {
     await press(within(sheet).getByRole("button", { name: "Sign out everywhere" }));
     expect(screen.queryByText(BUSY_SIGN_OUT_EVERYWHERE_TEXT)).toBeNull();
     errorLine("Couldn't sign out everywhere. Nothing changed: you're still signed in on every device. Check your connection and try again.");
+  });
+});
+
+// The authenticator app's code steps (Done when 1 and 4), from qa206s's
+// review of #208: "Turn on" with the busy answer and then a plain 503, "Turn
+// off" with a plain 503, and the uncertain case. That is another failure
+// whose session check meets busy. The code may have been checked then, so
+// the page says it isn't known, never the code field's busy notice.
+describe("the authenticator app's code steps while Tuckaway is busy (USE-226)", () => {
+  const SETUP = { ok: true, factorId: "00000000-0000-4000-8000-0000000000f1", key: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", qrSvg: "<svg xmlns='http://www.w3.org/2000/svg'/>", link: null, replacedUnfinished: false };
+  const TURN_ON_OFFLINE = "Couldn't turn on the authenticator app. Nothing changed. Check your connection, then try the newest code from your app.";
+  const TURN_ON_UNKNOWN = "Couldn't reach Tuckaway, so it isn't known whether the authenticator app was turned on. When you're back online, reload this page to see.";
+  const TURN_OFF_OFFLINE = "Couldn't turn off the authenticator app: it's still on. Your other devices may have been signed out. Check your connection, then try the newest code from your app.";
+
+  /** The setup sheet draws its key's picture from an object URL, which the simulated page lacks. */
+  function stubObjectUrls() {
+    if (!URL.createObjectURL) vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:made-up", revokeObjectURL: () => {} }));
+  }
+
+  async function toCodeStep() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    draw();
+    await user.click(screen.getByRole("button", { name: "Turn on authenticator app" }));
+    server.startSecondStep.mockResolvedValue(SETUP);
+    await press(screen.getByRole("button", { name: "Continue" }));
+    await press(screen.getByRole("button", { name: "Next" }));
+    const field = screen.getByRole("textbox", { name: "6-digit code" }) as HTMLInputElement;
+    await user.type(field, "123456");
+    return field;
+  }
+
+  it("Turn on: the busy answer gives the code field's busy notice with the code kept and no session check; a plain 503 doesn't", async () => {
+    stubObjectUrls();
+    const check = sessionLive();
+    const field = await toCodeStep();
+    const sheet = field.closest("dialog")!;
+    server.confirmSecondStep.mockImplementation(busyAnswer);
+    await press(within(sheet).getByRole("button", { name: "Turn on" }));
+    expect(screen.getByText(APP_CODE_BUSY_MESSAGE)).toBeTruthy();
+    expect(field.value).toBe("123456");
+    expect(check).not.toHaveBeenCalled();
+    expect(server.readSecondStep).not.toHaveBeenCalled();
+
+    server.confirmSecondStep.mockImplementation(plainAnswer);
+    server.readSecondStep.mockResolvedValue({ ok: true, status: { on: false, since: null } });
+    await press(within(sheet).getByRole("button", { name: "Turn on" }));
+    expect(screen.queryByText(APP_CODE_BUSY_MESSAGE)).toBeNull();
+    expect(screen.getByText(TURN_ON_OFFLINE)).toBeTruthy();
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("Turn on, another failure whose session check meets busy: not known, never the busy notice or anything about the session", async () => {
+    stubObjectUrls();
+    const check = vi.fn<typeof fetch>(async () => sessionBusyResponse());
+    vi.stubGlobal("fetch", check);
+    const field = await toCodeStep();
+    const sheet = field.closest("dialog")!;
+    server.confirmSecondStep.mockImplementation(plainAnswer);
+    server.readSecondStep.mockImplementation(busyAnswer);
+    await press(within(sheet).getByRole("button", { name: "Turn on" }));
+    expect(screen.queryByText(APP_CODE_BUSY_MESSAGE)).toBeNull();
+    expect(screen.getByText(TURN_ON_UNKNOWN)).toBeTruthy();
+    expect(sheet.textContent).not.toMatch(/signed in|signed out|sign in again/i);
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  it("Turn off: a plain 503 gives today's words, never the busy notice", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    draw({ secondStep: { on: true, since: "2026-12-01T09:00:00Z" } });
+    const check = sessionLive();
+    await user.click(screen.getByRole("button", { name: "Turn off authenticator app" }));
+    const field = screen.getByRole("textbox", { name: "6-digit code" }) as HTMLInputElement;
+    await user.type(field, "123456");
+    server.turnOffSecondStep.mockImplementation(plainAnswer);
+    server.readSecondStep.mockResolvedValue({ ok: true, status: { on: true, since: "2026-12-01T09:00:00Z" } });
+    const sheet = field.closest("dialog")!;
+    await press(within(sheet).getByRole("button", { name: "Turn off" }));
+    expect(screen.queryByText(APP_CODE_BUSY_MESSAGE)).toBeNull();
+    expect(screen.getByText(TURN_OFF_OFFLINE)).toBeTruthy();
+    expect(check).toHaveBeenCalledTimes(1);
   });
 });
