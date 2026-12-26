@@ -5,9 +5,12 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import { RequestCountError, RequestKindUnknownError, type RequestVerdict } from "@/lib/limits/requests";
 import { recordRequests } from "@/lib/limits/requests-testing";
 
+import { MAX_URL_LENGTH, parseCapture } from "@/lib/capture/schema";
 import { bytesForDatabase, newWrappedCandidate, openAccountKey, sealText } from "@/lib/crypto";
 
+import { toItem } from "./client";
 import { ItemsBackendError, listItems, readRows, type ItemStatusRow } from "./list";
+import { askStatus } from "./live";
 import type { SeenRow } from "./opened";
 import { handleStatus, type StatusDeps } from "./status-handler";
 
@@ -360,5 +363,56 @@ describe("readRows (USE-336)", () => {
     const { supabase, seen } = client([]);
     await expect(readRows(supabase, A, ids)).rejects.toBeInstanceOf(ItemsBackendError);
     expect(seen.tables).toEqual([]);
+  });
+});
+
+// --- The largest rows, from the database to what the page draws ------------
+
+/** The longest link capture keeps: an http address whose host fills its 2,048 characters, in 63-letter labels. */
+const LONGEST_HOST = [...Array.from({ length: 31 }, (_, n) => String.fromCharCode(97 + (n % 26)).repeat(63)), "z".repeat(56)].join(".");
+const longestLink = (() => {
+  const parsed = parseCapture({ kind: "link", url: `http://${LONGEST_HOST}` });
+  if (!parsed.ok || parsed.value.kind !== "link") throw new Error("capture refused the longest link");
+  return parsed.value.url;
+})();
+/** Letters outside the Basic Multilingual Plane, two UTF-16 units each: the most units a title's code points can take. */
+const wide = (count: number) => String.fromCodePoint(0x1d400).repeat(count);
+const codePoints = (text: string | null) => (text === null ? null : Array.from(text).length);
+
+describe("the largest finished rows, from the database to what the page draws (USE-336)", () => {
+  it("starts from the longest link capture keeps", () => {
+    expect(longestLink).toBe(`http://${LONGEST_HOST}/`);
+    expect(longestLink).toHaveLength(MAX_URL_LENGTH);
+    expect(parseCapture({ kind: "link", url: `http://a${LONGEST_HOST}` })).toEqual({ ok: false, code: "url_too_long" });
+  });
+
+  const n = 9;
+  const address = () => seal("items.source_url", id(n), longestLink);
+  // What each row shows at its largest: [site, title's code points, heading's code points].
+  it.each([
+    ["an untitled link with the longest host", storedRow(n, { source_url_sealed: address() }), [2040, 301, null]],
+    ["that link, titled at the title's cap", storedRow(n, { source_url_sealed: address() }, { title_sealed: seal("item_content.title", id(n), wide(300)), owner_title_sealed: null }), [2040, 300, 300]],
+    ["that link, titled far past the cap", storedRow(n, { source_url_sealed: address() }, { title_sealed: seal("item_content.title", id(n), wide(5000)), owner_title_sealed: null }), [2040, 301, null]],
+    ["that link, titled by its owner at the cap", storedRow(n, { source_url_sealed: address() }, { title_sealed: seal("item_content.title", id(n), wide(5000)), owner_title_sealed: seal("item_content.owner_title", id(n), wide(300)) }), [2040, 300, 300]],
+    ["that link, not analyzed", storedRow(n, { skip_ai: true, source_url_sealed: address() }, { title_sealed: seal("item_content.title", id(n), wide(5000)), owner_title_sealed: null }), [2040, 301, null]],
+    ["that link, failed", storedRow(n, { status: "failed", source_url_sealed: address() }), [2040, 301, null]],
+    ["a note at its longest", storedRow(n, { kind: "note", user_note_sealed: seal("items.user_note", id(n), wide(10_000)) }), [null, 301, 4]],
+  ] as const)("%s turns, drawn as a load of home draws it", async (_what, row, [site, title, heading]) => {
+    const [answer] = await readRows(client([row]).supabase, A, [id(n)]);
+    const [listed] = (await listItems(client([row]).supabase, A, null, 30, () => {})).items;
+    // Each as the page reads it: the answer through its own check, the list's row through the list's.
+    const read = await askStatus(async () => Response.json({ items: [answer], now: new Date(NOW).toISOString(), owner: A }), [id(n)], A);
+    const drawn = toItem(JSON.parse(JSON.stringify(listed)));
+    expect(read).not.toBe("failed");
+    expect(drawn).not.toBeNull();
+    if (read === "failed" || typeof read === "string" || !("items" in read) || !drawn) return;
+    const [seen] = read.items;
+    expect(seen).toMatchObject({ id: id(n), status: row.status });
+    if (!("row" in seen)) throw new Error("the answer has no row");
+    const shown = seen.row;
+    // Where the title came from isn't drawn: the list's row doesn't carry it.
+    expect(shown).toEqual({ status: drawn.status, title: drawn.title, titleFrom: shown.titleFrom, site: drawn.site, notAnalyzed: drawn.notAnalyzed, unreadable: drawn.unreadable, heading: drawn.heading });
+    // At their largest: the whole host, and the title and heading at their caps.
+    expect([shown.site?.length ?? null, codePoints(shown.title), codePoints(shown.heading)]).toEqual([site, title, heading]);
   });
 });
