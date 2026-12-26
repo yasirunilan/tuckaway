@@ -80,8 +80,26 @@ describe("fetchSearch", () => {
     const result = await fetchSearch(fetcher, QUERY, ALICE, never);
     expect(result).toEqual({
       more: false,
-      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, titleFrom: "link", match: { in: ["link"], meaning: true } }],
+      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "example.com", titleFrom: "link", match: { in: ["link"], meaning: true } }],
     });
+  });
+
+  // USE-313: the same rule as home's rows, for a tap on a result.
+  it("takes a result's heading only as words within a title's bound, and as none otherwise", async () => {
+    for (const [sent, kept] of [
+      ["A heading", "A heading"],
+      ["a".repeat(300), "a".repeat(300)],
+      ["a".repeat(301), null],
+      ["", null],
+      [7, null],
+      [undefined, null],
+    ] as const) {
+      const result = await fetchSearch(replying(200, { items: [good({ heading: sent })], more: false, owner: ALICE }), QUERY, ALICE, never);
+      expect(result, JSON.stringify(sent)).toMatchObject({ items: [{ heading: kept }] });
+    }
+    // A result that can't be read has the fixed words, whatever the reply says.
+    const unreadable = await fetchSearch(replying(200, { items: [good({ unreadable: true, heading: "made-up words" })], more: false, owner: ALICE }), QUERY, ALICE, never);
+    expect(unreadable).toMatchObject({ items: [{ unreadable: true, heading: "This item can't be shown" }] });
   });
 
   it("reports the end of the session, and the session having become another account's", async () => {
@@ -117,19 +135,26 @@ describe("fetchSearch", () => {
     expect(await fetchSearch(fetcher as Fetcher, QUERY, ALICE, never)).toBeNull();
   });
 
-  it("keeps only reasons it knows, a picture address only when it is the row's own image route, and no markup anywhere", async () => {
+  it("keeps only reasons it knows, a picture address only when it is the row's own small copy's route, and no markup anywhere", async () => {
     const reply = {
       owner: ALICE,
       more: "yes",
-      items: [good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }), good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image` }), good({ kind: "image", thumbUrl: "http://storage.test/sign/a.webp?token=t" })],
+      items: [
+        good({ kind: "image", thumbUrl: "https://evil.example/x.png", match: { in: ["link", "<img>", "note", 5], meaning: "true" } }),
+        good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image?size=small` }),
+        good({ kind: "image", thumbUrl: "http://storage.test/sign/a.webp?token=t" }),
+        // The original's own route: a row shows only its small copy (USE-115).
+        good({ id: PICTURE, kind: "image", thumbUrl: `/api/items/${PICTURE}/image` }),
+      ],
     };
     const result = await fetchSearch(replying(200, reply), QUERY, ALICE, never);
     if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
     expect(result.more).toBe(false);
     expect(result.items[0].thumbUrl).toBeNull();
     expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
-    expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image`);
+    expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image?size=small`);
     expect(result.items[2].thumbUrl).toBeNull();
+    expect(result.items[3].thumbUrl).toBeNull();
   });
 
   it("reports a search that was given up as such, not as a failure", async () => {

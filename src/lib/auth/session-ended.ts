@@ -2,20 +2,23 @@ import { UNAUTHORIZED_BODY } from "./routes";
 
 // A session can stop reaching data while its access token is still within its
 // hour: "Sign out" in another tab, "Sign out everywhere" on another device, or
-// the account deleted end it (USE-48); and once the account has an
-// authenticator app, a session that has given only the email code reaches
-// nothing until it gives a code from the app (USE-49). The database then
-// refuses the token (the migrations 20261206230000_session_liveness.sql and
-// 20261207060000_second_step.sql): the Data API answers 401 with one of the
-// codes below, and storage acts as if the files were not there. The proxy
-// turns such a request away before it reaches a page or an endpoint; this is
-// the backstop for one that got past it, so the answer is "signed out" and
-// never a server error.
+// the account deleted end it (USE-48); once the account has an authenticator
+// app, a session that has given only the email code reaches nothing until it
+// gives a code from the app (USE-49); and a stopped account's sessions reach
+// nothing (USE-265). The database then refuses the token (the migrations
+// 20261206230000_session_liveness.sql, 20261207060000_second_step.sql and
+// 20261223060000_stopped_account_checks.sql): the Data API answers 401 with
+// one of the codes below, and storage acts as if the files were not there.
+// The proxy turns such a request away before it reaches a page or an
+// endpoint; this is the backstop for one that got past it, so the answer is
+// "signed out" and never a server error.
 
 /** The code PostgREST answers with when the request's session has ended. */
 export const SESSION_ENDED_CODE = "session_ended";
 /** The code PostgREST answers with when the session has given only the email code on an account with an authenticator app. */
 export const SECOND_FACTOR_REQUIRED_CODE = "second_factor_required";
+/** The code PostgREST answers with when the request's account is stopped, whatever its session (USE-265). First of the three. */
+export const ACCOUNT_STOPPED_CODE = "account_stopped";
 
 function codeOf(error: unknown): unknown {
   return typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
@@ -31,14 +34,26 @@ export function isSecondFactorRequired(error: unknown): boolean {
   return codeOf(error) === SECOND_FACTOR_REQUIRED_CODE;
 }
 
+/** Whether a database error is the refusal of a stopped account's session. */
+export function isAccountStopped(error: unknown): boolean {
+  return codeOf(error) === ACCOUNT_STOPPED_CODE;
+}
+
+/** Whether a database error is any of the three refusals of the session above, each of them signed out to the app. */
+export function isSessionRefused(error: unknown): boolean {
+  return isSessionEnded(error) || isSecondFactorRequired(error) || isAccountStopped(error);
+}
+
 /**
  * What the database says about the request's session.
  * - `live`: it reaches the account's data.
  * - `ended`: it has ended.
  * - `second_factor_required`: it has given only the email code, and the
  *   account has an authenticator app.
+ * - `stopped`: the owner has stopped the account (USE-265), whatever the
+ *   session. The database answers it before the other two.
  */
-export type SessionState = "live" | "ended" | "second_factor_required";
+export type SessionState = "live" | "ended" | "second_factor_required" | "stopped";
 
 type ProbeAnswer = { data: unknown; error: unknown };
 
@@ -54,7 +69,7 @@ export type ProbeClient = { rpc(name: "session_state"): PromiseLike<ProbeAnswer>
  */
 export const PROBE_TIMEOUT_MS = 1_500;
 
-const STATES: readonly unknown[] = ["live", "ended", "second_factor_required"] satisfies SessionState[];
+const STATES: readonly unknown[] = ["live", "ended", "second_factor_required", "stopped"] satisfies SessionState[];
 
 /**
  * The database's answer for the session this client carries, from
@@ -83,6 +98,7 @@ export async function sessionState(client: ProbeClient, timeoutMs = PROBE_TIMEOU
     if (answer === null) return null;
     const { data, error } = answer;
     if (error) {
+      if (isAccountStopped(error)) return "stopped";
       if (isSessionEnded(error)) return "ended";
       if (isSecondFactorRequired(error)) return "second_factor_required";
       return null;
@@ -96,13 +112,20 @@ export async function sessionState(client: ProbeClient, timeoutMs = PROBE_TIMEOU
 }
 
 /**
+ * Whether an answer of `sessionState` refuses the session: every answer but
+ * `live`. Each is "signed out" to the app. No usable answer (`null`) is not.
+ */
+export function isRefusedState(state: SessionState | null): state is Exclude<SessionState, "live"> {
+  return state !== null && state !== "live";
+}
+
+/**
  * True only when the database says the session cannot reach the account's
- * data: it has ended, or it has not given its app code. Both are "signed out"
- * to the app. No usable answer is false.
+ * data: it has ended, it has not given its app code, or its account is
+ * stopped. Each is "signed out" to the app. No usable answer is false.
  */
 export async function sessionEnded(client: ProbeClient): Promise<boolean> {
-  const state = await sessionState(client);
-  return state === "ended" || state === "second_factor_required";
+  return isRefusedState(await sessionState(client));
 }
 
 const NO_STORE = { "cache-control": "private, no-store" };

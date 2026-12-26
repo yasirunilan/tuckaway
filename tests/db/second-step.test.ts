@@ -18,6 +18,7 @@ import { runWorker } from "@/lib/worker/run";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type Jar, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
+import { mailAfter } from "./mail";
 import { getJobForItem, makeDue, NO_CORRECTION, NOTES_ONLY } from "./queue-helpers";
 import { SEALED_LABEL } from "./sealed-files";
 import { totp, wrongCode } from "./totp";
@@ -276,6 +277,18 @@ async function account(name: string): Promise<TestUser> {
   await parkQueuedJobs(user);
   extra.push(user);
   return user;
+}
+
+/** The account's address, as the owner types it into the README's step. */
+async function addressOf(user: { id: string }): Promise<string> {
+  const [row] = await sql`select email from auth.users where id = ${user.id}`;
+  return row.email as string;
+}
+
+/** README, "If you lose your authenticator app", step 1, as the SQL Editor runs it (as postgres): the function's answer. */
+async function removeByAddress(address: string | null): Promise<string> {
+  const [row] = await sql`select private.remove_authenticator(${address}) as answer`;
+  return row.answer as string;
 }
 
 describe("a session that has given only the email code (A1)", () => {
@@ -703,7 +716,7 @@ describe("removing the authenticator app", () => {
     expect((await withToken(sessionOf(fresh.jar).access_token).from("items").select("id")).data?.length).toBe(2);
   });
 
-  it("is refused through the secret key's delete-factor call, works with the README's SQL as postgres, and lets the account be deleted", async () => {
+  it("is refused through the secret key's delete-factor call, works with the owner's private.remove_authenticator as postgres, and lets the account be deleted", async () => {
     const hank = await account("hank");
     const on = await turnOn(await signIn(hank));
     const bBefore = await counts(b.id);
@@ -713,11 +726,8 @@ describe("removing the authenticator app", () => {
     expect(viaKey.error).not.toBeNull();
     expect(await counts(hank.id)).toMatchObject({ verified: 1 });
 
-    // README, "If you lose your authenticator app", in the SQL Editor (which runs as postgres).
-    await sql.begin(async (tx) => {
-      await tx`delete from auth.mfa_factors where user_id = ${hank.id}`;
-      await tx`delete from auth.sessions where user_id = ${hank.id}`;
-    });
+    // README, "If you lose your authenticator app", step 1, in the SQL Editor (which runs as postgres).
+    expect(await removeByAddress(await addressOf(hank))).toBe("removed");
     expect(await counts(hank.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
     expect(await counts(b.id)).toEqual(bBefore);
     // An email code is then enough.
@@ -807,7 +817,7 @@ describe("the worker and capture tokens with the authenticator app on", () => {
 });
 
 describe("one account's authenticator and the other account", () => {
-  it("leaves the other account's sessions and authenticators alone through enrol, verify, removal and the SQL recovery", async () => {
+  it("leaves the other account's sessions and authenticators alone through enrol, verify, removal and the owner's removal by address", async () => {
     const kim = await account("kim");
     const lee = await account("lee");
     const leeSignedIn = await signIn(lee);
@@ -823,10 +833,11 @@ describe("one account's authenticator and the other account", () => {
     expect(await counts(lee.id)).toEqual(leeBefore);
     expect(await withJar(kimSignedIn.jar, () => second.turnOffSecondStep(kim.id, totp(started.key)))).toEqual({ ok: true });
     expect(await counts(lee.id)).toEqual(leeBefore);
-    await sql.begin(async (tx) => {
-      await tx`delete from auth.mfa_factors where user_id = ${kim.id}`;
-      await tx`delete from auth.sessions where user_id = ${kim.id}`;
-    });
+    // On again, then removed by the owner, by Kim's address.
+    await turnOn(await signIn(kim));
+    expect(await counts(lee.id)).toEqual(leeBefore);
+    expect(await removeByAddress(await addressOf(kim))).toBe("removed");
+    expect(await counts(kim.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
     expect(await counts(lee.id)).toEqual(leeBefore);
     // Lee's complete session still reaches Lee's items, and Kim's code never reaches Lee's authenticator.
     expect((await withToken(leeToken).from("items").select("id")).data?.length).toBe(2);
@@ -837,5 +848,232 @@ describe("one account's authenticator and the other account", () => {
     // Nor can Kim remove it.
     expect((await kimClient.auth.mfa.unenroll({ factorId: leeOn.factorId })).error).not.toBeNull();
     expect(await counts(lee.id)).toEqual(leeBefore);
+  });
+});
+
+// USE-222 (decision 231): the owner removes a lost authenticator app by typing
+// the account's address into private.remove_authenticator in the SQL Editor,
+// in place of copying its id into two statements. It removes the apps and
+// ends the sessions of exactly one account, through no API and with nothing
+// sent, and changes nothing, saying why, for any other address. Run here as
+// postgres, as the SQL Editor runs it, against accounts set up through the
+// app's real server functions and the real sign-in service.
+describe("the owner's removal by address, private.remove_authenticator (USE-222)", () => {
+  /** The rows of the sign-in service's tables that hold the account's apps and sessions: ids and states, never a token. */
+  async function signInRows(userId: string): Promise<{ sessions: unknown[]; factors: unknown[]; refresh_tokens: unknown[]; claims: unknown[] }> {
+    const [row] = await sql`
+      select (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'aal', s.aal) order by s.id), '[]') from auth.sessions s where s.user_id = ${userId}) as sessions,
+             (select coalesce(jsonb_agg(jsonb_build_object('id', f.id, 'status', f.status) order by f.id), '[]') from auth.mfa_factors f where f.user_id = ${userId}) as factors,
+             (select coalesce(jsonb_agg(jsonb_build_object('id', r.id, 'revoked', r.revoked) order by r.id), '[]') from auth.refresh_tokens r where r.user_id = ${userId}) as refresh_tokens,
+             (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'method', c.authentication_method) order by c.id), '[]')
+                from auth.mfa_amr_claims c join auth.sessions s on s.id = c.session_id where s.user_id = ${userId}) as claims`;
+    return { sessions: row.sessions, factors: row.factors, refresh_tokens: row.refresh_tokens, claims: row.claims };
+  }
+
+  /**
+   * What the removal must leave as it was: the account's own row, its capture
+   * token's revocation, its sign-in email records, the sign-in log's entries
+   * that name it, and the mail sent to its address, after giving a stray
+   * message `waitMs` to arrive.
+   */
+  async function untouched(
+    user: TestUser,
+    waitMs: number,
+  ): Promise<{ account: unknown; token_revoked_at: unknown; sign_in_emails: number; log_entries: number; mail: number }> {
+    const [row] = await sql`
+      select (select to_jsonb(u) from auth.users u where u.id = ${user.id}) as account,
+             (select revoked_at from public.capture_tokens where id = ${user.tokenId}) as token_revoked_at,
+             (select count(*)::int from private.sign_in_emails where user_id = ${user.id}) as sign_in_emails,
+             (select count(*)::int from auth.audit_log_entries a
+               where a.payload ->> 'actor_id' = ${user.id} or a.payload -> 'traits' ->> 'user_id' = ${user.id}) as log_entries`;
+    return {
+      account: row.account,
+      token_revoked_at: row.token_revoked_at,
+      sign_in_emails: row.sign_in_emails,
+      log_entries: row.log_entries,
+      mail: (await mailAfter(await addressOf(user), waitMs)).length,
+    };
+  }
+
+  /** What a renewal with this refresh token answers: "session", or its error's code; never the session itself. */
+  async function renewal(refreshToken: string): Promise<string> {
+    const { data, error } = await createClient(local.url, local.anonKey, options).auth.refreshSession({ refresh_token: refreshToken });
+    return error ? `error:${error.code ?? "none"}` : data.session ? "session" : "no session";
+  }
+
+  it("removes exactly one account's app and ends every session it has, given its address in capitals with spaces at either end, and sends nothing", async () => {
+    // X: the app on, a second session that has given only the email code, and a capture token.
+    const x = await account("remove-x");
+    const xOn = await turnOn(await signIn(x));
+    const xEmailOnly = await signIn(x);
+    // Y: the app on, with a complete session and an email-code-only one.
+    const y = await account("remove-y");
+    const yOn = await turnOn(await signIn(y));
+    const yEmailOnly = await signIn(y);
+    // Z: no app, with sessions.
+    const z = await account("remove-z");
+    await signIn(z);
+    expect(await counts(x.id)).toEqual({ sessions: 2, factors: 1, verified: 1 });
+    expect(await counts(y.id)).toEqual({ sessions: 2, factors: 1, verified: 1 });
+    expect(await counts(z.id)).toEqual({ sessions: 2, factors: 0, verified: 0 });
+
+    const xSessions = [sessionOf(xOn.jar), sessionOf(xEmailOnly.jar)];
+    const before = {
+      x: { rows: await rows(x.id), untouched: await untouched(x, 0) },
+      y: { rows: await rows(y.id), signIn: await signInRows(y.id) },
+      z: { rows: await rows(z.id), signIn: await signInRows(z.id) },
+    };
+    expect(before.x.untouched).toMatchObject({ token_revoked_at: null });
+    expect(before.x.untouched.account).not.toBeNull();
+
+    expect(await removeByAddress(`  ${(await addressOf(x)).toUpperCase()} `)).toBe("removed");
+
+    // X: no app and no session left, and nothing else of X's changed. The
+    // service was never called, so it sent nothing and logged nothing.
+    expect(await counts(x.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
+    expect(await signInRows(x.id)).toEqual({ sessions: [], factors: [], refresh_tokens: [], claims: [] });
+    expect(await rows(x.id)).toEqual(before.x.rows);
+    expect(await untouched(x, 1_500)).toEqual(before.x.untouched);
+    for (const session of xSessions) expect((await withToken(session.access_token).from("items").select("id")).error?.code).toBe("session_ended");
+    for (const session of xSessions) expect(await renewal(session.refresh_token)).toMatch(/^error:/);
+
+    // Y and Z: as they were. Y's complete session still reaches its items,
+    // and its email-code-only session still needs the app.
+    expect(await rows(y.id)).toEqual(before.y.rows);
+    expect(await signInRows(y.id)).toEqual(before.y.signIn);
+    expect((await withToken(sessionOf(yOn.jar).access_token).from("items").select("id")).data?.length).toBe(2);
+    expect((await withToken(sessionOf(yEmailOnly.jar).access_token).from("items").select("id")).error?.code).toBe(REFUSED);
+    expect(await rows(z.id)).toEqual(before.z.rows);
+    expect(await signInRows(z.id)).toEqual(before.z.signIn);
+
+    // X signs in with an email code alone, reaches its items, and can turn the app on again.
+    const back = await signIn(x);
+    expect((await withToken(sessionOf(back.jar).access_token).from("items").select("id")).data?.length).toBe(2);
+    await turnOn(back);
+    expect(await counts(x.id)).toEqual({ sessions: 1, factors: 1, verified: 1 });
+  });
+
+  it("changes nothing, and says why, for an unknown address, one that isn't plain, one more than one account has, and an account with no app", async () => {
+    // X: the app on, with two sessions.
+    const x = await account("remove-keep");
+    await turnOn(await signIn(x));
+    await signIn(x);
+    const address = await addressOf(x);
+    // P: the app on, stored with an address that isn't plain (an apostrophe).
+    const p = await account("remove-not-plain");
+    await turnOn(await signIn(p));
+    const notPlain = `apos'trophe-${randomUUID()}@example.test`;
+    await sql`update auth.users set email = ${notPlain} where id = ${p.id}`;
+    // Z: no app. J: only a setup started and never finished.
+    const z = await account("remove-none");
+    const j = await account("remove-unverified");
+    const enrolled = await (await signedInClient(j)).auth.mfa.enroll({ factorType: "totp", friendlyName: "Authenticator app", issuer: "Tuckaway" });
+    if (enrolled.error) throw new Error(`enroll: ${enrolled.error.code}`);
+    expect(await counts(j.id)).toMatchObject({ factors: 1, verified: 0 });
+
+    const everyone = [x, p, z, j];
+    const state = async () => Promise.all(everyone.map(async (user) => ({ rows: await rows(user.id), signIn: await signInRows(user.id) })));
+    const before = await state();
+    expect(before[0].signIn.factors).toEqual([expect.objectContaining({ status: "verified" })]);
+    expect(before[1].signIn.factors).toEqual([expect.objectContaining({ status: "verified" })]);
+
+    const answers: [string | null, string][] = [
+      [`remove-nobody-${randomUUID()}@example.test`, "not_found"],
+      // Since USE-301 these are refused before any lookup: an id has no @.
+      [x.id, "not_plain"],
+      [null, "not_plain"],
+      ["", "not_plain"],
+      [notPlain, "not_plain"],
+      [`ren${String.fromCodePoint(0xe9)}e-${randomUUID()}@example.test`, "not_plain"],
+      [`zero${String.fromCodePoint(0x200b)}width-${randomUUID()}@example.test`, "not_plain"],
+      [`two@at@${randomUUID()}.example.test`, "not_plain"],
+      [`inner space-${randomUUID()} @example.test`, "not_plain"],
+      [`\tleading-tab-${randomUUID()}@example.test`, "not_plain"],
+      [`trailing-newline-${randomUUID()}@example.test\n`, "not_plain"],
+      [`no-at-${randomUUID()}.example.test`, "not_plain"],
+      [await addressOf(z), "no_authenticator"],
+      // An app set up and never confirmed is never asked for, so it counts as none, and stays.
+      [await addressOf(j), "no_authenticator"],
+    ];
+    for (const [given, answer] of answers) expect(await removeByAddress(given), JSON.stringify(given)).toBe(answer);
+    expect(await state()).toEqual(before);
+
+    // A second account row with X's address, as single sign-on would make one.
+    const twin = randomUUID();
+    await sql`insert into auth.users (instance_id, id, aud, role, email, is_sso_user, created_at, updated_at)
+              values ('00000000-0000-0000-0000-000000000000', ${twin}, 'authenticated', 'authenticated', ${address}, true, now(), now())`;
+    try {
+      expect(await removeByAddress(address)).toBe("ambiguous");
+    } finally {
+      await sql`delete from auth.users where id = ${twin}`;
+    }
+    expect(await state()).toEqual(before);
+
+    // Positive case: X alone, then again, which finds nothing to remove.
+    expect(await removeByAddress(address)).toBe("removed");
+    expect(await counts(x.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
+    expect(await removeByAddress(address)).toBe("no_authenticator");
+    expect((await state()).slice(1)).toEqual(before.slice(1));
+  });
+
+  it("runs only as the database owner: through no API, with no key or session, and for no API role, the service's own role or the backup's", async () => {
+    const [fn] = await sql`
+      select p.prosecdef as definer, p.proconfig::text[] as config,
+             exists (select 1 from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) acl where acl.grantee = 0) as everyone
+        from pg_proc p where p.oid = 'private.remove_authenticator(text)'::regprocedure`;
+    expect({ ...fn }).toEqual({ definer: false, config: ['search_path=""'], everyone: false });
+    const named = await sql`
+      select r.rolname, has_function_privilege(r.oid, p.oid, 'execute') as allowed, pg_has_role(r.oid, p.proowner, 'usage') as owners_rights
+        from pg_roles r, pg_proc p
+       where p.oid = 'private.remove_authenticator(text)'::regprocedure
+         and r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin', 'authenticator', 'tuckaway_backup')
+       order by 1`;
+    expect(named.map((row) => ({ ...row }))).toEqual(
+      ["anon", "authenticated", "authenticator", "service_role", "supabase_auth_admin", "tuckaway_backup"].map((rolname) => ({ rolname, allowed: false, owners_rights: false })),
+    );
+    // No other role but a superuser, or one that holds the owner's own rights.
+    const others = await sql`
+      select r.rolname from pg_roles r, pg_proc p
+       where p.oid = 'private.remove_authenticator(text)'::regprocedure
+         and has_function_privilege(r.oid, p.oid, 'execute') and not r.rolsuper and not pg_has_role(r.oid, p.proowner, 'usage')`;
+    expect(others.map((row) => row.rolname)).toEqual([]);
+
+    // X and Y with the app on: every caller of the Data API is refused, and nothing changes.
+    const x = await account("remove-api");
+    const xOn = await turnOn(await signIn(x));
+    const y = await account("remove-api-other");
+    const yOn = await turnOn(await signIn(y));
+    const address = await addressOf(x);
+    const before = { x: await signInRows(x.id), y: await signInRows(y.id) };
+    const callers: Record<string, SupabaseClient> = {
+      "the publishable key": createClient(local.url, local.anonKey, options),
+      "X's own session": withToken(sessionOf(xOn.jar).access_token),
+      "Y's session": withToken(sessionOf(yOn.jar).access_token),
+      "the secret key": admin,
+    };
+    for (const [who, client] of Object.entries(callers)) {
+      const viaPublic = await client.rpc("remove_authenticator", { p_email: address });
+      expect(viaPublic.error, who).not.toBeNull();
+      expect(viaPublic.data, who).toBeNull();
+      const viaPrivate = await client.schema("private").rpc("remove_authenticator", { p_email: address });
+      expect(viaPrivate.error, who).not.toBeNull();
+      expect(viaPrivate.data, who).toBeNull();
+    }
+    expect({ x: await signInRows(x.id), y: await signInRows(y.id) }).toEqual(before);
+
+    // In SQL, as each API role: refused. Unprepared, and different text for
+    // each role, so no plan made for one role answers for another.
+    const as = (role: string) =>
+      sql.begin(async (tx) => {
+        await tx.unsafe(`set local role ${role}`);
+        const [row] = await tx.unsafe(`select private.remove_authenticator('${address}') as answer -- as ${role}`);
+        return row.answer as string;
+      });
+    for (const role of ["anon", "authenticated", "service_role"]) await expect(as(role), role).rejects.toMatchObject({ code: "42501" });
+    expect({ x: await signInRows(x.id), y: await signInRows(y.id) }).toEqual(before);
+    // Positive case: as the database owner, it runs.
+    expect(await as("postgres")).toBe("removed");
+    expect(await counts(x.id)).toEqual({ sessions: 0, factors: 0, verified: 0 });
+    expect(await signInRows(y.id)).toEqual(before.y);
   });
 });

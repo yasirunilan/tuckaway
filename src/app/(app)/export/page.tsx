@@ -7,6 +7,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { requireUser } from "@/lib/auth/session";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
+import { PageChange } from "../page-change";
 import { ExportTopBar } from "../top-bar";
 import { ExportIntro, ExportScreen } from "./export-screen";
 
@@ -16,12 +17,14 @@ export default function ExportPage() {
   return (
     <>
       <ExportTopBar />
-      <main className="mx-auto w-full md:w-[640px]">
-        {/* Reading the session needs the request, so the page sits inside a boundary. */}
-        <Suspense fallback={<ExportIntro counting />}>
-          <Export />
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full grow md:w-[640px]">
+          {/* Reading the session needs the request, so the page sits inside a boundary. */}
+          <Suspense fallback={<ExportIntro counting />}>
+            <Export />
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }

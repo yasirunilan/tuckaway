@@ -7,6 +7,8 @@ import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveResult } from "@/lib/share/save";
 
+import { defaultLocale } from "../../../../tests/default-locale";
+
 import { ShareScreen } from "./share-screen";
 
 // The share page's preview on a page that is left and shown again (USE-149),
@@ -141,7 +143,13 @@ describe("the share page's preview, left and shown again", () => {
 // USE-166: an image saved while the account's image allowance is reached
 // (docs/DESIGN.md, "Image allowance (USE-166)", section 7).
 describe("the share page's saved image while the image allowance is reached", () => {
-  const LINE = /^Your image allowance for this month is reached, so this image is read after .+ on 24 December\.$/;
+  // The time comes with the save's reply, in the browser's own clock style: a browser in en-GB.
+  defaultLocale("en-GB");
+
+  // 00:00 UTC on 24 December, which the browser writes in its own zone, here
+  // the machine's: the 24th in UTC and east of it, the 23rd west of it (USE-231).
+  const WAITS_UNTIL = "2026-12-24T00:00:00.000Z";
+  const LINE = new RegExp(`^Your image allowance for this month is reached, so this image is read after .+ on ${new Date(WAITS_UNTIL).getDate()} December\\.$`);
   const saved = async (result: ShareSaveResult) => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     await drawn();
@@ -152,7 +160,7 @@ describe("the share page's saved image while the image allowance is reached", ()
   };
 
   it("says when it will be read, under the privacy line, and stops the row's spinner", async () => {
-    await saved({ outcome: "saved", skipAi: false, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    await saved({ outcome: "saved", skipAi: false, imageWaitsUntil: WAITS_UNTIL });
     const line = screen.getByText(LINE);
     const privacy = screen.getByText(/It will be sent to an AI provider/);
     expect(privacy.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -169,7 +177,7 @@ describe("the share page's saved image while the image allowance is reached", ()
   });
 
   it("says nothing for an image stored as not analyzed, whatever the reply says", async () => {
-    await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: "2026-12-24T00:00:00.000Z" });
+    await saved({ outcome: "saved", skipAi: true, imageWaitsUntil: WAITS_UNTIL });
     expect(screen.queryByText(/image allowance/)).toBeNull();
   });
 });

@@ -3,8 +3,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { ACCOUNT_TABLES, type CopyBlock, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
+import { accountStates, ACCOUNT_TABLES, type CopyBlock, DumpError, EXCLUDED_TABLES, ITEM_TABLES, openBackupDatabase, type BackupDatabase } from "@/lib/worker/backup/dump";
 import { payloadText } from "@/lib/worker/backup/objects";
+import { EXPECTED_TRIGGERS, triggerAlarms, triggersField } from "@/lib/worker/backup/triggers";
 
 import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
 import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type TestUser } from "./helpers";
@@ -17,8 +18,9 @@ import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type Te
 // rows back as they were.
 //
 // Runs alone (tests/db/stack-alone.json): it adds to the cycle's one count,
-// lists every account on the stack, and gives the backup role a login while
-// it runs.
+// lists every account on the stack, gives the backup role a login while it
+// runs, and drops, changes and turns off real triggers on the sign-in
+// service's identities and storage's multipart uploads (USE-246).
 
 const local = inject("supabase");
 const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
@@ -341,10 +343,74 @@ describe("as the backup role", () => {
 
   it("lists every account, with when a run last finished it", async () => {
     const accounts = await reader!.accounts();
-    expect(accounts).toContainEqual({ userId: a!.id, departed: false, checkedAt: null });
-    expect(accounts).toContainEqual({ userId: b!.id, departed: false, checkedAt: null });
+    expect(accounts).toContainEqual({ userId: a!.id, departed: false, checkedAt: null, deletedAt: null });
+    expect(accounts).toContainEqual({ userId: b!.id, departed: false, checkedAt: null, deletedAt: null });
     const [{ users }] = await sql`select count(*)::int as users from auth.users`;
     expect(accounts.filter((account) => !account.departed)).toHaveLength(users);
+  });
+
+  it("lists, with each live account, when one of its own items was last deleted (USE-178, cross-account)", async () => {
+    const deletionOf = async (user: TestUser) => (await reader!.accounts()).find((account) => account.userId === user.id)!.deletedAt;
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    try {
+      await sql`insert into public.item_deletions (item_id, user_id, deleted_at)
+                values (${ids[0]}, ${a!.id}, '2026-12-18 01:00:00+00'), (${ids[1]}, ${a!.id}, '2026-12-18 05:00:00+00')`;
+      expect(await deletionOf(a!)).toBe(Date.parse("2026-12-18T05:00:00Z"));
+      expect(await deletionOf(b!)).toBeNull();
+
+      // A later deletion of B's changes B's only.
+      await sql`insert into public.item_deletions (item_id, user_id, deleted_at) values (${ids[2]}, ${b!.id}, '2026-12-18 09:00:00+00')`;
+      expect(await deletionOf(a!)).toBe(Date.parse("2026-12-18T05:00:00Z"));
+      expect(await deletionOf(b!)).toBe(Date.parse("2026-12-18T09:00:00Z"));
+    } finally {
+      await sql`delete from public.item_deletions where item_id = any (${ids}::uuid[])`;
+    }
+    expect(await deletionOf(a!)).toBeNull();
+  });
+
+  it("reads the account list from before USE-178's migration too, as no deletion, even on a connection that read the other shape", async () => {
+    const rollback = new Error("rollback");
+    let compared = false;
+    await expect(
+      sql.begin(async (tx) => {
+        // Prepared, as a tagged query is by default: the connection now holds
+        // a plan with the four columns, as a run's has after its first read.
+        const after = accountStates(await tx`select * from backup.accounts()`);
+        // The function as 20261220100000_backups.sql made it.
+        await tx`drop function backup.accounts()`;
+        await tx`
+          create function backup.accounts()
+          returns table (user_id uuid, departed boolean, checked_at timestamptz)
+          language sql stable security definer set search_path = ''
+          as $$
+            select a.user_id, a.departed, a.checked_at
+              from (
+                select u.id as user_id, false as departed, b.checked_at
+                  from auth.users u
+                  left join private.backup_objects b on b.user_id = u.id and b.kind = 'account'
+                union all
+                select o.user_id, true, null::timestamptz
+                  from private.backup_objects o
+                 where not exists (select 1 from auth.users u where u.id = o.user_id)
+                 group by o.user_id
+              ) a
+             order by a.departed desc, a.checked_at nulls first, a.user_id
+          $$`;
+        // Prepared again, the read is refused: the columns changed under the plan.
+        await expect(tx.savepoint((inner) => inner`select * from backup.accounts()`)).rejects.toMatchObject({ code: "0A000" });
+        // dump.ts's read, unprepared (its source check pins the form), gets the other shape.
+        const rows = await tx<Record<string, unknown>[]>`select * from backup.accounts()`.simple();
+        expect(Object.keys(rows[0]).sort()).toEqual(["checked_at", "departed", "user_id"]);
+        expect(accountStates(rows)).toEqual(after.map((account) => ({ ...account, deletedAt: null })));
+        expect(after.length).toBeGreaterThan(1);
+        compared = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(compared).toBe(true);
+    // Rolled back: the function has its four columns again.
+    const [{ result }] = await sql`select pg_get_function_result('backup.accounts()'::regprocedure) as result`;
+    expect(result).toBe("TABLE(user_id uuid, departed boolean, checked_at timestamp with time zone, deleted_at timestamp with time zone)");
   });
 
   it("reads one account's rows only, with no code or link that worked and only its verified authenticator", async () => {
@@ -488,7 +554,7 @@ describe("as the backup role", () => {
     expect(await record(gone.id, kept, [], true)).toBeNull();
     await deleteAccount(gone.id);
 
-    expect(await reader!.accounts()).toContainEqual({ userId: gone.id, departed: true, checkedAt: null });
+    expect(await reader!.accounts()).toContainEqual({ userId: gone.id, departed: true, checkedAt: null, deletedAt: null });
     // The record outlives the account, as it was.
     expect((await rowsOf(gone.id)).map((row) => row.name).sort()).toEqual(kept.map((row) => row.name).sort());
     // Nothing of it is read: the account is gone.
@@ -584,6 +650,63 @@ describe("as the backup role", () => {
     expect((await sql`select count(*)::int as n from auth.mfa_factors where user_id = ${a!.id}`)[0].n).toBe(2);
   });
 
+  it("adds a tombstone for an item left out as deleted after the snapshot, so a save with its id is refused (USE-178, threat 115)", async () => {
+    const prepared = await prepare(a!);
+    const account = prepared.accounts[0];
+    const gone = a!.itemId;
+    const goneAt = "2026-12-18T07:20:00.000Z";
+    const kept = account.items.filter((item) => item.id !== gone);
+    expect(kept.length).toBe(account.items.length - 1);
+    // As the tool prepares it when the later snapshot no longer names the item.
+    const leftOut = { ...prepared, accounts: [{ ...account, items: kept, deleted: 0, gone: [gone] }], accountsGone: 0, goneAt };
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        const [{ row }] = await tx`select to_jsonb(i) as row from public.items i where i.id = ${gone}`;
+        await remove(tx, a!.id);
+        await loadRows(within(tx), leftOut, await columnsOf(tx));
+
+        expect((await tx`select user_id, deleted_at from public.item_deletions where item_id = ${gone}`).map((found) => ({ ...found }))).toEqual([{ user_id: a!.id, deleted_at: new Date(goneAt) }]);
+        expect((await tx`select id from public.items where user_id = ${a!.id} order by id`).map((found) => found.id)).toEqual(kept.map((item) => item.id).sort());
+
+        // The load's triggers were off for its transaction; on again, as after it commits, the item can't come back.
+        await tx`set local session_replication_role = origin`;
+        const columns = (await columnsOf(tx)).get("public.items")!.map((column) => `"${column}"`).join(", ");
+        const again = (inner: postgres.TransactionSql) => inner.unsafe(`insert into public.items (${columns}) select ${columns} from jsonb_populate_record(null::public.items, $1::jsonb)`, [row]);
+        await expect(tx.savepoint(again)).rejects.toMatchObject({ code: "23505", message: "this item id cannot be used" });
+        // A positive case: without the tombstone the same row goes in.
+        await tx`delete from public.item_deletions where item_id = ${gone}`;
+        await tx.savepoint(again);
+        expect((await tx`select count(*)::int as n from public.items where id = ${gone}`)[0].n).toBe(1);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+    expect((await sql`select count(*)::int as n from public.item_deletions where item_id = ${gone}`)[0].n).toBe(0);
+  });
+
+  it("rolls the whole load back, naming the key, when a tombstone it adds names no account it loaded (USE-178)", async () => {
+    const stray = { accounts: [{ user: randomUUID(), name: "o/made-up", blocks: [], items: [], deleted: 0, gone: [randomUUID()] }], bad: [], accountsGone: 0, goneAt: "2026-12-18T07:20:00.000Z" };
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        await expect(loadRows(within(tx), stray, await columnsOf(tx))).rejects.toMatchObject({
+          code: "snapshot_rejected",
+          message: "snapshot_rejected: public.item_deletions, foreign key item_deletions_user_id_fkey: a row points at no row. The load was rolled back, so nothing was loaded.",
+        });
+        expect((await tx`select count(*)::int as n from public.item_deletions where user_id = ${stray.accounts[0].user}`)[0].n).toBe(0);
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+  });
+
   it("rolls the whole load back, naming the key, when a row points at another account's item (decision 163)", async () => {
     const prepared = await prepare(a!);
     // A's content row moved onto B's picture item, which has none: no item of A's has that id.
@@ -661,6 +784,43 @@ describe("as the backup role", () => {
       }),
     ).rejects.toBe(rollback);
     expect(checked).toBe(true);
+  });
+
+  it("loads a picture's small copy as none, the rest of its row as backed up, which the real shape check takes either way (USE-115)", async () => {
+    const prepared = await prepare(a!);
+    const picture = prepared.accounts[0].items.find((item) => item.id === a!.imageItemId)!;
+    const items = picture.blocks.find((block) => block.table === "public.items")!;
+    // The run reads every column, so a snapshot from USE-115 on records the name.
+    const at = items.columns.indexOf("small_file_path");
+    expect(at).toBeGreaterThan(-1);
+    const small = `${a!.id}/${a!.imageItemId}.small.webp`;
+    items.rows[0][at] = small;
+    expect(brokenRule(prepared.accounts[0])).toBeNull();
+
+    const rollback = new Error("rollback");
+    let checked = false;
+    await expect(
+      sql.begin(async (tx) => {
+        const [before] = await tx`select file_path, updated_at from public.items where id = ${a!.imageItemId}`;
+        await remove(tx, a!.id);
+        await loadRows(within(tx), prepared, await columnsOf(tx));
+
+        const [after] = await tx`select small_file_path, file_path, updated_at from public.items where id = ${a!.imageItemId}`;
+        expect(after.small_file_path).toBeNull();
+        expect(after.file_path).toBe(before.file_path);
+        expect(after.updated_at).toEqual(before.updated_at);
+        // The name itself is one items_small_file_path_shape takes: none is the tool's doing, not the check's.
+        await tx.savepoint(async (inner) => {
+          await inner`update public.items set small_file_path = ${small} where id = ${a!.imageItemId}`;
+          expect((await inner`select small_file_path from public.items where id = ${a!.imageItemId}`)[0].small_file_path).toBe(small);
+        });
+        checked = true;
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+    expect(checked).toBe(true);
+    // Rolled back: the picture is as it was.
+    expect((await sql`select small_file_path from public.items where id = ${a!.imageItemId}`)[0].small_file_path).toBeNull();
   });
 
   // Last here: a read cut off ends the reader's connection.
@@ -817,5 +977,159 @@ describe("what the backup reads, in the egress estimate", () => {
       expect(error?.code).toBe(code);
     }
     expect(await counted()).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+// USE-246 (decision 217): each backup run reads back the app's triggers on
+// the sign-in service's and storage's tables, as the backup role, which has
+// no right on either schema. Each change below is made as the table's owner,
+// the service's own role, as an upgrade of the service would make it, and
+// put back in a `finally` from the definition read before it. A run that
+// crashes in between leaves its stack failing the list check in
+// tests/db/catalog.test.ts until the stack is reset.
+describe("the trigger check, as the backup role", () => {
+  const GOOGLE = "google_identity_allowed";
+  const MULTIPART = "items_no_multipart";
+  let reader: BackupDatabase | undefined;
+  /** A connection as one of Supabase's own roles, with the local stack's credentials: the database owner may not switch to them. */
+  const asRole = (username: string) => {
+    const url = new URL(local.dbUrl);
+    url.username = username;
+    return postgres(url.href, { max: 1, onnotice: () => {} });
+  };
+  // The sign-in service's own role, which owns auth.identities.
+  const authOwner = asRole("supabase_auth_admin");
+  // Storage's own role, which owns storage.s3_multipart_uploads.
+  const storageOwner = asRole("supabase_storage_admin");
+  const before = new Map<string, string>();
+
+  /** The field the run would report, from what the role reads now. */
+  const field = async () => triggersField(triggerAlarms(await reader!.triggers()));
+
+  beforeAll(async () => {
+    // Read as the check reads them, so every name in them is written in full.
+    const rows = await sql.begin(async (tx) => {
+      await tx`set local search_path = ''`;
+      return tx`
+        select t.tgname as name, pg_catalog.pg_get_triggerdef(t.oid) as definition from pg_catalog.pg_trigger t
+         where t.tgrelid in ('auth.identities'::regclass, 'storage.s3_multipart_uploads'::regclass) and t.tgname in (${GOOGLE}, ${MULTIPART})`;
+    });
+    for (const row of rows) before.set(row.name as string, row.definition as string);
+    await sql.unsafe(`alter role ${ROLE} login password '${password}'`);
+    reader = openBackupDatabase({ status: "ok", host, port, database, username: ROLE, password, ca: null });
+  });
+
+  afterAll(async () => {
+    await reader?.close();
+    await authOwner.end({ timeout: 5 });
+    await storageOwner.end({ timeout: 5 });
+    await sql.unsafe(`alter role ${ROLE} nologin password null`);
+  });
+
+  /** The Google trigger as it was read before: made again if it is gone, replaced if not, and on. */
+  async function putGoogleBack() {
+    await authOwner.unsafe(before.get(GOOGLE)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER "));
+    await authOwner.unsafe(`alter table auth.identities enable trigger ${GOOGLE}`);
+  }
+
+  it("reports ok on a fresh stack, reading all fourteen as listed, with no right on auth or storage", async () => {
+    for (const name of [GOOGLE, MULTIPART]) expect(before.get(name), name).toBe(EXPECTED_TRIGGERS.find((trigger) => trigger.name === name)!.definition);
+    const rows = await reader!.triggers();
+    // A positive case: the check reads the real rows, all fourteen.
+    expect(rows.map((row) => `${row.schema}.${row.table}.${row.name}`).sort()).toEqual(EXPECTED_TRIGGERS.map((trigger) => `${trigger.schema}.${trigger.table}.${trigger.name}`).sort());
+    expect(triggersField(triggerAlarms(rows))).toBe("ok");
+    const [rights] = await sql`
+      select has_schema_privilege(${ROLE}, 'auth', 'usage') as auth, has_schema_privilege(${ROLE}, 'storage', 'usage') as storage,
+             has_table_privilege(${ROLE}, 'auth.identities', 'select') as identities, has_table_privilege(${ROLE}, 'storage.objects', 'select') as objects`;
+    expect({ ...rights }).toEqual({ auth: false, storage: false, identities: false, objects: false });
+  });
+
+  it("reports the Google trigger missing when it is dropped", async () => {
+    try {
+      await authOwner.unsafe(`drop trigger ${GOOGLE} on auth.identities`);
+      expect(await field()).toBe(`missing:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports the Google trigger changed when it calls another function", async () => {
+    await sql.unsafe("create function private.use246_test_probe() returns trigger language plpgsql as $$ begin return new; end $$");
+    try {
+      await sql.unsafe("grant execute on function private.use246_test_probe() to supabase_auth_admin");
+      const other = before.get(GOOGLE)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER ").replace(`private.${GOOGLE}()`, "private.use246_test_probe()");
+      expect(other).toContain("EXECUTE FUNCTION private.use246_test_probe()");
+      await authOwner.unsafe(other);
+      const rows = await reader!.triggers();
+      expect(rows.find((row) => row.name === GOOGLE)).toMatchObject({ enabled: "O", definition: expect.stringContaining("private.use246_test_probe()") });
+      expect(triggersField(triggerAlarms(rows))).toBe(`changed:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+      await sql.unsafe("drop function if exists private.use246_test_probe()");
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports the Google trigger changed when it is turned off, though its definition is the same", async () => {
+    try {
+      await authOwner.unsafe(`alter table auth.identities disable trigger ${GOOGLE}`);
+      const rows = await reader!.triggers();
+      expect(rows.find((row) => row.name === GOOGLE)).toMatchObject({ definition: before.get(GOOGLE), enabled: "D" });
+      expect(triggersField(triggerAlarms(rows))).toBe(`changed:${GOOGLE}`);
+    } finally {
+      await putGoogleBack();
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("reports a storage trigger missing when it is dropped", async () => {
+    try {
+      await storageOwner.unsafe(`drop trigger ${MULTIPART} on storage.s3_multipart_uploads`);
+      expect(await field()).toBe(`missing:${MULTIPART}`);
+    } finally {
+      // Made again as its migration made it, by the database owner.
+      await sql.unsafe(before.get(MULTIPART)!.replace(/^CREATE TRIGGER /, "CREATE OR REPLACE TRIGGER "));
+    }
+    expect(await field()).toBe("ok");
+  });
+
+  it("leaves the run's one connection open when its own time runs out, so the backup goes on", async () => {
+    // Another session holds the items table, so an account read waits on the reader's one connection, and the check queues behind it.
+    const locker = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      let locked = () => {};
+      const isLocked = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const holding = locker.begin(async (tx) => {
+        await tx`lock table public.items in access exclusive mode`;
+        locked();
+        await released;
+      });
+      await isLocked;
+      const reading = reader!.readAccount(a!.id, (found) => ({ account: false, items: [...found.items.keys()] }));
+      await expect.poll(async () => (await sql`select count(*)::int as n from pg_stat_activity where usename = ${ROLE} and wait_event_type = 'Lock'`)[0].n).toBe(1);
+
+      const cutOff = await reader!.triggers(300).catch((error: unknown) => error);
+      expect(cutOff).toBeInstanceOf(DumpError);
+      expect((cutOff as DumpError).code).toBe("deadline");
+
+      release();
+      await holding;
+      // Had the cut-off ended the connection, this read would fail with it.
+      const read = await reading;
+      expect([...read.items.keys()].sort()).toEqual([a!.itemId, a!.imageItemId].sort());
+      expect(await field()).toBe("ok");
+    } finally {
+      release();
+      await locker.end({ timeout: 5 });
+    }
   });
 });

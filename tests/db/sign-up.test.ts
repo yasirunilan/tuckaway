@@ -9,7 +9,8 @@ import { readSignUpSettings, type SignUpSettings } from "@/lib/auth/sign-up-sett
 import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
+import { linkGoogle, returnAccount, returnIdentity, returnReads, returnSteps, serviceRole, startGoogle, WORKSPACE, type GoogleAccount } from "./google-return";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
 import { codeIn, mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
 
@@ -36,7 +37,7 @@ const { requestCode } = await import("@/lib/auth/request-code");
 
 const VERSION = "2026-12-01";
 const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "sec-fetch-site": "same-origin" });
+const SAME_ORIGIN = new Headers({ origin: "http://app.example.test", host: "app.example.test", "x-forwarded-proto": "http", "sec-fetch-site": "same-origin" });
 
 const made: string[] = [];
 let limits: { items_max: number; items_per_day: number; files_bytes_max: string; accounts_max: number };
@@ -682,4 +683,356 @@ describe("sign-ups nobody claimed", () => {
   it("refuses limits outside 1 to 50", async () => {
     for (const limit of [0, 51, null]) expect((await admin.rpc("unclaimed_sign_ups", { p_limit: limit })).error).not.toBeNull();
   });
+});
+
+// Threat 92 (USE-245; the architect's plan 888076dc on USE-243, section 10):
+// the scheduled removal keeps taking the sign-up's row first, then takes its
+// identities without waiting. A Google sign-in's return for an account
+// already linked updates the identity (411) and keeps it while it waits for
+// the account's row (414), so the removal keeps a sign-up whose identity is
+// held that run, instead of meeting the return in a deadlock. A deletion
+// makes the account's request counts first, whose foreign key locks the
+// account's row, so the removal meets it there, before either holds an
+// identity. The return is the stand-in of tests/db/google-return.ts, run as
+// the sign-in service's role.
+describe("removing a sign-up nobody claimed while a Google sign-in comes back for it (USE-245, threat 92)", () => {
+  const ROUNDS = 25;
+  /** The USE-245 block, exactly as the migration writes it: the control takes it out. */
+  const SKIP_HELD = "  begin\n    perform 1 from auth.identities i where i.user_id = v_id order by i.id for update nowait;\n  exception when lock_not_available then\n    return false;\n  end;\n";
+  const GONE = { account: 0, identities: 0, flows: 0, log: 0 };
+
+  type Claimable = GoogleAccount & { flow: string; earlier: string };
+  type Step = (tx: postgres.TransactionSql) => Promise<string>;
+  type Control = { sql: string; fn: string };
+
+  const mine: Claimable[] = [];
+  const service = serviceRole(local.dbUrl);
+  // A connection for each side, so that a side that waits holds only its own.
+  const [sweeper, deleter, holder] = [0, 1, 2].map(() => postgres(local.dbUrl, { max: 1, onnotice: () => {} }));
+
+  beforeAll(async () => {
+    await roomForAll();
+  });
+
+  afterAll(async () => {
+    try {
+      // A control whose removal was the side aborted, or a case that failed, leaves its sign-up; the deletion clears its sign-in records after it.
+      for (const a of mine) await sql`select private.delete_account_now(${a.id}::uuid)`;
+      // What a control's return wrote, or a case that failed, and Google sign-ins never finished.
+      for (const a of mine) await sql`select private.forget_sign_in_records(${a.id}::uuid, ${a.email})`;
+      await sql`delete from auth.flow_state where id = any(${mine.flatMap((a) => [a.flow, a.earlier])}::uuid[])`;
+    } finally {
+      await Promise.all([service, sweeper, deleter, holder].map((conn) => conn.end()));
+    }
+  });
+
+  /**
+   * A sign-up nobody claimed, more than an hour old, at the made-up
+   * Workspace domain, with a Google identity linked, as a Google attempt
+   * turned away for want of room can leave one, and that attempt's
+   * flow-state row naming it, which the removal forgets. Then a Google
+   * sign-in in progress: the return's own flow-state row.
+   */
+  async function claimable(): Promise<Claimable> {
+    const email = `signup-google-${randomUUID()}@${WORKSPACE}`;
+    expect(await makeSignUpAccount(email, VERSION, admin)).toBe("created");
+    const id = (await idOf(email))!;
+    await sql`update auth.users set created_at = now() - interval '61 minutes' where id = ${id}`;
+    const a: Claimable = { id, email, identityId: "", flow: "", earlier: randomUUID() };
+    mine.push(a);
+    a.identityId = await linkGoogle(service, id, email);
+    await service`
+      insert into auth.flow_state (id, user_id, provider_type, authentication_method, auth_code, code_challenge_method, code_challenge, created_at, updated_at)
+      values (${a.earlier}, ${id}, 'google', 'oauth', ${randomUUID()}, 's256', ${randomUUID()}, now(), now())`;
+    a.flow = await startGoogle(service);
+    return a;
+  }
+
+  /** What the removal would delete of the sign-up: its row, its identities, and the sign-in records it forgets, matched as forget_sign_in_records matches them. */
+  async function rowsOf(a: Claimable) {
+    const [row] = await sql`
+      select (select count(*)::int from auth.users where id = ${a.id}) as account,
+             (select count(*)::int from auth.identities where user_id = ${a.id}) as identities,
+             (select count(*)::int from auth.flow_state where user_id = ${a.id}) as flows,
+             (select count(*)::int from auth.audit_log_entries l
+               where l.payload ->> 'actor_id' = ${a.id} or l.payload -> 'traits' ->> 'user_id' = ${a.id}
+                  or lower(l.payload ->> 'actor_username') = ${a.email} or lower(l.payload -> 'traits' ->> 'user_email') = ${a.email}) as log`;
+    return { ...row } as typeof GONE;
+  }
+
+  /** A call's answer, or its error code. */
+  const outcome = (run: Promise<string>) => run.catch((error: { code?: string }) => `error:${error.code ?? "unknown"}`);
+
+  /**
+   * Start `run` on `conn`, in a transaction of its own, after `before` (a
+   * control's temporary function, made on the connection that runs it).
+   * Resolves with the transaction's process id once `run` is sent; `answer`
+   * is its answer or its error code.
+   */
+  async function startOn(conn: postgres.Sql, run: Step, before?: string) {
+    let started!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => (started = resolve));
+    const answer = outcome(
+      conn.begin(async (tx) => {
+        // A cycle is found after deadlock_timeout (1 s); this only keeps anything else from hanging.
+        await tx`set local lock_timeout = '20s'`;
+        if (before) await tx.unsafe(before);
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        started(pid as number);
+        return run(tx);
+      }),
+    );
+    const pid = await Promise.race([ready, answer]);
+    if (typeof pid === "string") throw new Error(`the call ended before it was sent: ${pid}`);
+    return { pid, answer };
+  }
+
+  /**
+   * Run `first` in a transaction on `conn` and keep it open: `finish` runs
+   * `second` and commits, and resolves with its answer or its error code.
+   * Resolves once `first` has run, with the transaction's process id.
+   */
+  async function holdSteps(conn: postgres.Sql, first: (tx: postgres.TransactionSql) => Promise<unknown>, second: Step) {
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let held!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => (held = resolve));
+    const done = outcome(
+      conn.begin(async (tx) => {
+        await tx`set local lock_timeout = '20s'`;
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+        await first(tx);
+        held(pid as number);
+        await gate;
+        return second(tx);
+      }),
+    );
+    const pid = await Promise.race([ready, done]);
+    if (typeof pid === "string") throw new Error(`the held call ended before its second step: ${pid}`);
+    return { pid, finish: () => (go(), done) };
+  }
+
+  /** A lock held on `holder` until `finish` is called. */
+  const holdLock = (lock: (tx: postgres.TransactionSql) => Promise<unknown>) => holdSteps(holder, lock, async () => "released");
+
+  /** The worker's call for the sign-up, on `sweeper` as the owner, whose rights it runs with either way, or the control's temporary copy: "true", "false", or its error code. */
+  const startSweep = (a: Claimable, control?: Control) =>
+    startOn(
+      sweeper,
+      async (tx) => {
+        const [row] = await tx.unsafe(`select ${control?.fn ?? "public.remove_unclaimed_sign_up"}($1::uuid) as removed`, [a.id]);
+        return String(row.removed);
+      },
+      control?.sql,
+    );
+
+  /** The account's deletion on `deleter`, as the app's server function and the owner's SQL Editor run it: "deleted", "not_found", or its error code. */
+  const startDeletion = (a: Claimable) =>
+    startOn(deleter, async (tx) => {
+      const [row] = await tx`select private.delete_account_now(${a.id}::uuid) as answer`;
+      return row.answer as string;
+    });
+
+  /** The return, whole, on the service's role: "committed", or its error code. */
+  const startReturn = (a: Claimable) => startOn(service, (tx) => returnSteps(tx, a, a.flow));
+
+  /** The return held just after its identity's update (411), whose row it keeps: `finish` sends it on to the account (414) and commits. */
+  const returnAtIdentity = (a: Claimable) =>
+    holdSteps(
+      service,
+      async (tx) => {
+        await returnReads(tx, a);
+        await returnIdentity(tx, a);
+      },
+      (tx) => returnAccount(tx, a, a.flow),
+    );
+
+  /**
+   * remove_unclaimed_sign_up as it is now without the USE-245 block, in
+   * main's order, as a temporary function with the caller's rights: here the
+   * owner's. On a stack without the migration there is no block to take out.
+   */
+  async function sweepAsOnMain(): Promise<Control> {
+    const [row] = await sql`select prosrc from pg_proc where oid = 'public.remove_unclaimed_sign_up(uuid)'::regprocedure`;
+    const old = (row.prosrc as string).split(SKIP_HELD).join("");
+    expect(old).not.toMatch(/\bnowait\b/);
+    expect(old).not.toContain("$old$");
+    return {
+      sql: `create or replace function pg_temp.remove_unclaimed_sign_up_on_main(p_user_id uuid) returns boolean language plpgsql set search_path = '' as $old$${old}$old$`,
+      fn: "pg_temp.remove_unclaimed_sign_up_on_main",
+    };
+  }
+
+  /** The tables outside the catalog that the backend `pid` holds a lock on, asked on `sql`. */
+  async function tablesLockedBy(pid: number): Promise<string[]> {
+    const rows = await sql`
+      select distinct l.relation::regclass::text as name from pg_locks l join pg_class c on c.oid = l.relation join pg_namespace n on n.oid = c.relnamespace
+       where l.pid = ${pid} and l.locktype = 'relation' and l.granted and c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema')
+       order by 1`;
+    return rows.map((row) => row.name as string);
+  }
+
+  /** The database's count of deadlocks, read once the statistics have settled, as tests/db/delete-account.test.ts reads it. */
+  async function settledDeadlocks(): Promise<number> {
+    await new Promise((resolve) => setTimeout(resolve, 11_000));
+    const [row] = await sql`select deadlocks::int as n from pg_stat_database where datname = current_database()`;
+    return row.n as number;
+  }
+
+  /**
+   * The answer of a call that must never wait for the backend `holder`:
+   * resolves with it, and fails the moment the backend `pid` waits for a
+   * lock `holder` holds. Asked every 25 ms on `sql`. The answer alone can't
+   * tell: a removal that waited for the identity would still answer false
+   * once startOn's lock_timeout (20 s) raised the same lock_not_available
+   * the block catches (QA, comment c0ea3b08 on USE-245). Whether it waited
+   * is read from the database, not from a clock, so a slow machine can't
+   * fail it and a wait of any length can't pass.
+   */
+  async function answerWithoutWaitingFor(pid: number, holder: number, answer: Promise<string>): Promise<string> {
+    let settled: string | undefined;
+    void answer.then((value) => (settled = value));
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      if (settled !== undefined) return settled;
+      const [row] = await sql`select ${holder}::int = any(pg_blocking_pids(${pid}::int)) as blocked`;
+      if (row.blocked) throw new Error("the removal waited for a lock the return holds");
+      if (settled !== undefined) return settled;
+      if (Date.now() > deadline) throw new Error("the removal neither answered nor waited for the return");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+
+  it("H1. keeps a sign-up whose identity a Google sign-in's return (stand-in) holds after its identity's update: false at once, nothing changed, and the return then finishes; the next run removes it", async () => {
+    const a = await claimable();
+    const before = await rowsOf(a);
+    expect(before).toMatchObject({ account: 1, flows: 1 });
+    expect(before.identities).toBeGreaterThan(0);
+    expect(before.log).toBeGreaterThan(0);
+    const r = await returnAtIdentity(a);
+    try {
+      // Answered while the return still holds the identity, and never waiting for it on the way.
+      const sweeping = await startSweep(a);
+      expect(await answerWithoutWaitingFor(sweeping.pid, r.pid, sweeping.answer)).toBe("false");
+      expect(await rowsOf(a)).toEqual(before);
+      expect(await r.finish()).toBe("committed");
+    } finally {
+      await r.finish();
+    }
+    // The return's account steps: its log row, and its flow-state row filled with the sign-up.
+    expect(await rowsOf(a)).toEqual({ ...before, flows: before.flows + 1, log: before.log + 1 });
+    // The next run decides again, by the same rules.
+    expect(await (await startSweep(a)).answer).toBe("true");
+    expect(await rowsOf(a)).toEqual(GONE);
+  }, 60_000);
+
+  it("H1 with the removal as on main: it takes the sign-up's row and waits for the identity the return holds, the return waits for the row, and Postgres aborts one side", async () => {
+    const a = await claimable();
+    const r = await returnAtIdentity(a);
+    try {
+      const sweeping = await startSweep(a, await sweepAsOnMain());
+      // In its delete's cascade, at the identity.
+      await blockedBy(sql, sweeping.pid, r.pid, sweeping.answer, { what: "the removal" });
+      const [returned, swept] = await Promise.all([r.finish(), sweeping.answer]);
+      if (swept === "error:40P01") expect(returned).toBe("committed");
+      else expect([returned, swept]).toEqual(["error:40P01", "true"]);
+    } finally {
+      await r.finish();
+    }
+  }, 60_000);
+
+  it("D1. a deletion first, held at its lock on the identities: the removal waits at the sign-up's row, the deletion ends `deleted`, and the removal answers false", async () => {
+    const a = await claimable();
+    const h = await holdLock((tx) => tx`select 1 from auth.identities where user_id = ${a.id} for update`);
+    try {
+      const deleting = await startDeletion(a);
+      // At its USE-243 lock, holding the key share its request counts took on the sign-up's row.
+      await blockedBy(sql, deleting.pid, h.pid, deleting.answer, { what: "the deletion" });
+      const sweeping = await startSweep(a);
+      // At the sign-up's row, for that key share, holding nothing.
+      await blockedBy(sql, sweeping.pid, deleting.pid, sweeping.answer, { what: "the removal" });
+      expect(await h.finish()).toBe("released");
+      expect(await Promise.all([deleting.answer, sweeping.answer])).toEqual(["deleted", "false"]);
+    } finally {
+      await h.finish();
+    }
+    expect(await rowsOf(a)).toEqual(GONE);
+  }, 60_000);
+
+  it("S1. the removal first, held at a sign-in record it forgets: a deletion waits at its first statement, then the removal answers true and the deletion `not_found`", async () => {
+    const a = await claimable();
+    // The earlier attempt's flow-state row, which the removal deletes once it holds the sign-up's row and its identities.
+    const h = await holdLock((tx) => tx`select 1 from auth.flow_state where id = ${a.earlier} for update`);
+    try {
+      const sweeping = await startSweep(a);
+      await blockedBy(sql, sweeping.pid, h.pid, sweeping.answer, { what: "the removal" });
+      // It holds the identities.
+      expect(await outcome(sql`select 1 from auth.identities where user_id = ${a.id} for key share nowait`.then(() => "locked"))).toBe("error:55P03");
+      const deleting = await startDeletion(a);
+      await blockedBy(sql, deleting.pid, sweeping.pid, deleting.answer, { what: "the deletion" });
+      // At its first statement, the request counts it makes, whose foreign key waits for the sign-up's row; it has locked none of its capture tokens (step 1).
+      const locked = await tablesLockedBy(deleting.pid);
+      expect(locked).toContain("private.request_counts");
+      expect(locked).not.toContain("public.capture_tokens");
+      expect(await h.finish()).toBe("released");
+      expect(await Promise.all([sweeping.answer, deleting.answer])).toEqual(["true", "not_found"]);
+    } finally {
+      await h.finish();
+    }
+    expect(await rowsOf(a)).toEqual(GONE);
+  }, 60_000);
+
+  // USE-242's Done when, line 6. The return reads the sign-up and takes
+  // nothing, so the removal goes first and clears the sign-in records; the
+  // return's writes come after it, and the service's database library
+  // doesn't check that they found a row. Its flow-state row is then refused,
+  // so the service sends the browser back with an error and not a code, and
+  // the app shows its ordinary Google "failed" notice
+  // (src/lib/auth/google-flow.test.ts).
+  it("L6. a Google sign-in's return (stand-in) that read the sign-up just before the removal and writes just after it: the removal answers true without waiting, the return is refused at its flow-state row, nothing names the sign-up, and the return's own row gets no account and no code", async () => {
+    const a = await claimable();
+    const r = await holdSteps(
+      service,
+      (tx) => returnReads(tx, a),
+      async (tx) => {
+        await returnIdentity(tx, a);
+        return returnAccount(tx, a, a.flow);
+      },
+    );
+    try {
+      const sweeping = await startSweep(a);
+      expect(await answerWithoutWaitingFor(sweeping.pid, r.pid, sweeping.answer)).toBe("true");
+      expect(await r.finish()).toBe("error:23503");
+    } finally {
+      await r.finish();
+    }
+    expect(await rowsOf(a)).toEqual(GONE);
+    const [flow] = await sql`select user_id, auth_code_issued_at from auth.flow_state where id = ${a.flow}`;
+    expect({ ...flow }).toEqual({ user_id: null, auth_code_issued_at: null });
+  }, 60_000);
+
+  it("R1. a removal and the sign-up's deletion at the same moment, 25 times: exactly one of them removes it, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const a = await claimable();
+      const [swept, deleted] = await Promise.all([startSweep(a).then((s) => s.answer), startDeletion(a).then((d) => d.answer)]);
+      expect(["true not_found", "false deleted"]).toContain(`${swept} ${deleted}`);
+      expect(await rowsOf(a)).toEqual(GONE);
+    }
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
+
+  it("R2. a removal and a Google sign-in's return (stand-in) for the sign-up at the same moment, 25 times: the return finishes, or is refused once the removal has gone first, the removal removes or keeps the sign-up, and no deadlock", async () => {
+    const before = await settledDeadlocks();
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const a = await claimable();
+      const [swept, returned] = await Promise.all([startSweep(a).then((s) => s.answer), startReturn(a).then((r) => r.answer)]);
+      // Since USE-242 a return that comes after the removal is refused at its flow-state row (threat 233).
+      expect(["true committed", "false committed", "true error:23503"]).toContain(`${swept} ${returned}`);
+      // A removed sign-up leaves nothing, whichever came first.
+      if (swept === "true") expect(await rowsOf(a)).toEqual(GONE);
+      else expect((await rowsOf(a)).account).toBe(1);
+    }
+    expect(await settledDeadlocks()).toBe(before);
+  }, 180_000);
 });

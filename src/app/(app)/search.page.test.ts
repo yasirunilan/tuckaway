@@ -1,18 +1,25 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement, type ComponentProps } from "react";
+import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { toListItem } from "@/lib/items/summary";
 import { DEFAULT_REQUEST_LIMITS } from "@/lib/limits/requests";
 import { runHomeAction } from "@/lib/search/home-action";
-import { forgetRefusals } from "@/lib/search/refusal";
-import { startSearch, type SearchState } from "@/lib/search/state";
+import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
+import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
+import type { SearchItem } from "@/lib/search/types";
 
 import { SaveProvider } from "./save-provider";
 import { SearchArea } from "./search";
 
 // Where focus goes in search on a simulated page (USE-35): "Try again" puts
 // it in the box at once, and every way of clearing ends with it in the box.
+
+// A plain link, as the router's Link draws it: results are rows of home.
+vi.mock("next/link", () => ({
+  default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
+}));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 
@@ -29,6 +36,31 @@ function draw(initial?: SearchState) {
   render(createElement(SaveProvider, null, createElement(SearchArea, props)));
   return screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" });
 }
+
+// USE-185 (docs/DESIGN.md, Search box, "Placeholder"): at 320px the
+// placeholder showed "Search everything you've save". It is set a size below
+// the typed text, and ends in an ellipsis where it still doesn't fit, as at
+// 200% text. While the box has focus, where Chrome draws no ellipsis, a
+// placeholder that doesn't fit isn't shown. happy-dom draws nothing and has no
+// container queries, so the classes are what is checked here;
+// tests/built/field-fit.test.ts measures them in Chrome.
+describe("the search box's placeholder", () => {
+  it("keeps the words, a size below the typed text, and ends in an ellipsis rather than being cut", () => {
+    const box = draw();
+    expect(box.placeholder).toBe("Search everything you've saved");
+    const classes = box.className.split(/\s+/);
+    expect(classes).toEqual(expect.arrayContaining(["placeholder:text-body-sm", "text-ellipsis", "placeholder:text-muted", "text-body"]));
+    // What is typed stays `body`, so a phone doesn't zoom in when the box takes focus.
+    expect(classes.filter((name) => /^text-(body|body-sm|label|meta)$/.test(name))).toEqual(["text-body"]);
+  });
+
+  it("isn't shown while the box has focus and is narrower than the placeholder's 13.5rem, plus 66px of padding and border and 2px to spare", () => {
+    const box = draw();
+    expect(box.className.split(/\s+/)).toContain("@max-[calc(13.5rem+68px)]:focus:placeholder:text-transparent");
+    // The box's wrapper is the container that the query measures.
+    expect(box.parentElement!.className.split(/\s+/)).toEqual(expect.arrayContaining(["relative", "@container"]));
+  });
+});
 
 describe('"Try again" after a search failed', () => {
   it("moves focus to the search box at once, before any answer", async () => {
@@ -267,3 +299,121 @@ describe("a refusal that arrives after the next key (USE-116, fix round 2 of PR 
   });
 });
 
+
+// USE-249: a kept home gives its search up when it is hidden, so that it
+// comes back as home made again brings it back (home-again.page.test.ts):
+// nothing is drawn from an answer that came meanwhile but a refusal, and
+// nothing is sent by itself, but once a minute's refusal is over.
+describe("a kept home's search, hidden and shown again by Back (USE-249)", () => {
+  const NOW = Date.parse("2026-12-05T12:00:00Z");
+  const found = (n: number): SearchItem => ({
+    ...toListItem({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", sourceUrl: null, note: null, skipAi: true, createdAt: "2026-12-05T11:00:00+00:00", title: `Result ${n}` }),
+    titleFrom: "title",
+    match: { in: ["title"], meaning: false },
+  });
+  const CAT: SearchState = { ...startSearch(OWNER), text: "cat", view: { kind: "results", query: "cat", items: [found(1), found(2)], more: false } };
+  const minute = (retryAfter: number) => ({ retryAfter, forTheDay: false, resetsAt: "2026-12-06T00:00:00.000Z", at: NOW });
+
+  /** Home as the router keeps it: hidden while another page is open, and shown again by Back. */
+  function kept(mode: "visible" | "hidden", initial?: SearchState) {
+    const props: ComponentProps<typeof SearchArea> = { owner: OWNER, now: NOW, timeZone: "UTC", initial, children: () => createElement("p", null, "The list") };
+    return createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement(SearchArea, props)));
+  }
+  const flush = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  const box = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Search everything you've saved" });
+  const rows = () => [...document.querySelectorAll("li a")].map((link) => link.textContent?.replace("Note: ", ""));
+
+  /** Searches held until a test answers them. */
+  function searches() {
+    const open: ((response: Response) => void)[] = [];
+    const stub = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => open.push(resolve)));
+    vi.stubGlobal("fetch", stub);
+    return {
+      sent: () => stub.mock.calls.length,
+      async answer(response: Response) {
+        open.shift()?.(response);
+        await flush();
+      },
+    };
+  }
+  /** "cats" typed over the matches for "cat", and sent; then a result is opened, so home is hidden. */
+  async function typedAndHidden() {
+    const network = searches();
+    const view = render(kept("visible", CAT));
+    fireEvent.change(box(), { target: { value: "cats" } });
+    await flush(SEARCH_PAUSE_MS + SEARCHING_LABEL_MS);
+    expect(network.sent()).toBe(1);
+    expect(screen.getByText(SEARCHING_LABEL)).toBeTruthy();
+    view.rerender(kept("hidden"));
+    await flush();
+    return { network, view };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    forgetRefusals();
+  });
+
+  it("shows the earlier matches on Back, not the answer that came while home was hidden, and Enter sends one", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const { network, view } = await typedAndHidden();
+    await network.answer(Response.json({ items: [found(3)], more: false, owner: OWNER }));
+    view.rerender(kept("visible"));
+    await flush();
+    expect(box().value).toBe("cats");
+    expect(rows()).toEqual(["Result 1", "Result 2"]);
+    expect(screen.getByText("2 matches")).toBeTruthy();
+    expect(screen.queryByText(SEARCHING_LABEL)).toBeNull();
+    expect(document.querySelector("[aria-busy]")).toBeNull();
+    await flush(3 * SEARCH_PAUSE_MS);
+    expect(network.sent()).toBe(1);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(network.sent()).toBe(2);
+  });
+
+  it("shows a refusal that came while home was hidden, for the text in the box, and sends nothing", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const { network, view } = await typedAndHidden();
+    await network.answer(Response.json({ error: "slow_down", message: "m", retryAfter: 60 }, { status: 429, headers: { "retry-after": "60" } }));
+    view.rerender(kept("visible"));
+    await flush();
+    expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+    expect(box().value).toBe("cats");
+    await flush(3 * SEARCH_PAUSE_MS);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(network.sent()).toBe(1);
+  });
+
+  it("sends nothing on Back for text typed less than 400 ms before home was hidden", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const network = searches();
+    const view = render(kept("visible"));
+    fireEvent.change(box(), { target: { value: "harb" } });
+    await flush(SEARCH_PAUSE_MS - 100);
+    view.rerender(kept("hidden"));
+    await flush(1000);
+    view.rerender(kept("visible"));
+    await flush(3 * SEARCH_PAUSE_MS);
+    expect(network.sent()).toBe(0);
+    expect(box().value).toBe("harb");
+    expect(screen.getByText("The list")).toBeTruthy();
+  });
+
+  it("searches the text once, 400 ms after Back, when a minute's refusal ended while home was hidden", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const network = searches();
+    noteRefusal(OWNER, minute(30));
+    const view = render(kept("visible", { ...startSearch(OWNER), text: "pricing", view: { kind: "error", query: "pricing", slowDown: minute(30) }, slowed: minute(30) }));
+    await flush();
+    view.rerender(kept("hidden"));
+    await flush(31_000);
+    view.rerender(kept("visible"));
+    await flush();
+    await flush(SEARCH_PAUSE_MS - 1);
+    expect(network.sent()).toBe(0);
+    await flush(1);
+    expect(network.sent()).toBe(1);
+    await flush(10 * SEARCH_PAUSE_MS);
+    expect(network.sent()).toBe(1);
+  });
+});

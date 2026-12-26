@@ -20,7 +20,7 @@ import { DeleteSheet } from "./items/[id]/delete-item";
 // Nothing saved goes into an attribute or an announcement. The Delete's name
 // is "Delete" and the row's title as text inside it, as "Remove baking" is.
 
-/** Marks what takes the focus when a deleted row leaves nothing to focus: the empty state's heading or "No matches". */
+/** Marks what takes the focus when a row that is gone leaves no row to focus: the empty state's heading or "No matches". */
 export const RETURN_FOCUS_FALLBACK = "data-return-focus";
 
 /** A mouse or trackpad: no swipe, and the Delete is an icon that shows under the pointer. Everything else is a touch screen. */
@@ -270,8 +270,8 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
 
 /** Filled on hover and outlined just inside its own edges when its link has keyboard focus. */
 const ROW_LINK = "hover:bg-sunken has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-accent";
-/** Filled while pressed, except while it is swiped or open. */
-const ROW_PRESS = "active:bg-sunken";
+/** Filled at once while pressed, fading after release (USE-309), except while it is swiped or open. */
+const ROW_PRESS = "press-row";
 
 type SwipeRowProps = {
   item: ListItem;

@@ -13,7 +13,7 @@ import { saveShare, type Saveable } from "./save";
 const ROOT = process.cwd();
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 const OWNER = "11111111-1111-4111-8111-111111111111";
-const SHRUNK: ShrunkImage = { blob: new Blob(["pixels"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10 };
+const SHRUNK: ShrunkImage = { blob: new Blob(["pixels"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null };
 
 type Call = { url: string; body: unknown };
 
@@ -144,5 +144,24 @@ describe("the share page", () => {
     expect(source).toContain("await saveShare(");
     expect(source).not.toMatch(/\bsave(Text|Image)\b/);
     expect(source).not.toMatch(/skipAi\s*:\s*(true|false)/);
+  });
+});
+
+describe("a share's small copy (USE-115)", () => {
+  const SMALL = { blob: new Blob(["small"], { type: "image/webp" }), contentType: "image/webp" as const };
+  const withSmall: () => Promise<PreparedImage> = async () => ({ ok: true, image: { ...SHRUNK, small: SMALL } });
+
+  it("is sent once the picture is saved, before the share answers Saved, and its answer changes nothing", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), saved(), Response.json({ error: "storage_full" }, { status: 429 })]);
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    expect(result.outcome).toBe("saved");
+    expect(calls.map((call) => call.url)).toEqual([`/api/capture/upload?id=${ID}`, "/api/capture", `/api/items/${ID}/small-image`]);
+    expect(calls[2].body).toBe(SMALL.blob);
+  });
+
+  it("is not sent when the save was refused", async () => {
+    const { fetcher, calls } = fakeFetch([uploaded(), Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 })]);
+    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    expect(calls).toHaveLength(2);
   });
 });

@@ -3,6 +3,7 @@ import { io } from "next/cache";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { readContactEmail } from "@/lib/auth/contact-email";
 import { safeNextPath, signInPathFor } from "@/lib/auth/routes";
 import { appCodeTimedOut } from "@/lib/auth/second-step-state";
 import { createClient } from "@/lib/supabase/server";
@@ -44,5 +45,6 @@ async function Step({ searchParams }: Pick<PageProps<"/sign-in/app-code">, "sear
   // The address that was just typed and confirmed with its code, and nothing
   // else about the account. The time limit is read once, as the page loads.
   const email = typeof claims.email === "string" && claims.email.length > 0 ? claims.email : null;
-  return <AppCodeForm next={leadsTo} email={email} timedOut={appCodeTimedOut(claims.amr)} />;
+  // This Tuckaway's contact address, for "Lost your authenticator app?" (USE-221): a deployment setting, read with the request.
+  return <AppCodeForm next={leadsTo} email={email} timedOut={appCodeTimedOut(claims.amr)} contactEmail={readContactEmail()} />;
 }

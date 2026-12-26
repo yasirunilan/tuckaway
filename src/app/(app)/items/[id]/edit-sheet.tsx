@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { Button, FOCUS, TEXT_LINK } from "@/components/button";
+import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import {
@@ -21,6 +21,8 @@ import {
 } from "@/lib/items/correct-state";
 import type { ItemDetail } from "@/lib/items/detail";
 import { correctItem, type Fetcher } from "@/lib/items/detail-client";
+
+import { useLeavingSheet } from "../../sheet-leaving";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
 // docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
@@ -193,19 +195,23 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
     }
   }
 
-  const busy = sheet?.busy ?? false;
-  const titleMessage = sheet?.titleMessage ? titleMessageText(sheet.titleMessage) : null;
-  const tagMessage = sheet?.tagMessage ? tagMessageParts(sheet.tagMessage) : null;
+  // What is drawn: the sheet as it is, and while it slides out, as it was at its last moment open (USE-332).
+  const view = useLeavingSheet(dialog, open, { sheet })?.sheet ?? null;
+  const busy = view?.busy ?? false;
+  const titleMessage = view?.titleMessage ? titleMessageText(view.titleMessage) : null;
+  const tagMessage = view?.tagMessage ? tagMessageParts(view.tagMessage) : null;
 
   return (
     <>
-      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 py-3 text-left text-label font-medium text-accent hover:text-accent-hover active:text-accent-hover ${FOCUS}`}>
+      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 rounded-control py-3 text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
         <PencilIcon className="mt-0.5" />
         <span>Edit title and tags</span>
       </button>
 
       <dialog
         ref={dialog}
+        // While it slides out, nothing in it can be reached (USE-332).
+        inert={(!open && view !== null) || undefined}
         aria-labelledby={ids.heading}
         onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
           if (event.key !== "Escape") return;
@@ -222,6 +228,10 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
           // runs no effects, so opened again it would stay modal over the
           // page shown next, and nothing there could be used (USE-187).
           if (hidden.current) return;
+          // A close event comes at the next frame. One from a close before,
+          // arriving once the sheet has been opened again, is about that close:
+          // the sheet stays open (USE-332).
+          if (event.currentTarget.open) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
@@ -230,15 +240,15 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
         onClick={(event) => {
           if (event.target === event.currentTarget) close();
         }}
-        className="fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim max-md:motion-safe:open:animate-sheet-up md:m-auto md:w-[480px] md:rounded-sheet md:border"
+        className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
-        {sheet ? (
+        {view ? (
           <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
             <div className="flex items-center justify-between gap-3">
               <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
                 Edit title and tags
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${FOCUS}`}>
+              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
                 <CloseIcon size={20} />
               </button>
             </div>
@@ -257,7 +267,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 autoComplete="off"
                 spellCheck
                 enterKeyHint="next"
-                value={sheet.title}
+                value={view.title}
                 readOnly={busy}
                 aria-invalid={titleMessage ? true : undefined}
                 aria-describedby={titleMessage ? ids.titleNote : undefined}
@@ -280,11 +290,11 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
               <legend id={ids.tags} className="text-label font-medium">
                 Tags
               </legend>
-              {sheet.tags.length === 0 ? (
+              {view.tags.length === 0 ? (
                 <p className="mt-2 text-body-sm text-muted">No tags.</p>
               ) : (
                 <ul aria-labelledby={ids.tags} className="mt-2 flex flex-wrap text-body-sm">
-                  {sheet.tags.map((tag, index) => (
+                  {view.tags.map((tag, index) => (
                     <li key={`${index}:${tag}`} className="flex max-w-full items-start">
                       <bdi className="py-3 wrap-anywhere">{tag}</bdi>
                       <button
@@ -294,7 +304,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                         type="button"
                         onClick={() => setSheet((now) => (now ? removeTag(now, index) : now))}
                         aria-disabled={busy || undefined}
-                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:bg-sunken active:text-foreground ${FOCUS}`}
+                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:text-foreground ${PRESS} ${FOCUS}`}
                       >
                         <span className="sr-only">
                           Remove <bdi>{tag}</bdi>
@@ -318,7 +328,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   autoCapitalize="none"
                   autoComplete="off"
                   spellCheck
-                  value={sheet.add}
+                  value={view.add}
                   readOnly={busy}
                   aria-invalid={tagMessage ? true : undefined}
                   aria-describedby={ids.addNote}
@@ -360,7 +370,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                     {tagMessage.after ?? null}
                   </ErrorLine>
                 ) : (
-                  <p className="text-meta text-muted">{sheet.repeat ? "Already a tag." : HELPER}</p>
+                  <p className="text-meta text-muted">{view.repeat ? "Already a tag." : HELPER}</p>
                 )}
               </div>
             </fieldset>
@@ -373,7 +383,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {sheet.problem === "signed_out" ? (
+                {view.problem === "signed_out" ? (
                   <>
                     <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
                     {/* A plain link, so the sign-in page loads as a new document. */}
@@ -381,8 +391,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                       Sign in again
                     </a>
                   </>
-                ) : sheet.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[sheet.problem]}</ErrorLine>
+                ) : view.problem ? (
+                  <ErrorLine>{PROBLEM_TEXT[view.problem]}</ErrorLine>
                 ) : null}
               </div>
               <Button ref={save} variant="primary" onClick={() => void saveIt()} aria-disabled={busy || undefined} className={BUSY}>
@@ -395,7 +405,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             {/* The sheet's own status region, inside the dialog so it is heard while the dialog is modal. Fixed words only. */}
             <p role="status" className="sr-only">
               {/* Every second time the same words end in a no-break space, so they are read out again. */}
-              {sheet.said ? (sheet.said.times % 2 === 1 ? `${sheet.said.text}\u00a0` : sheet.said.text) : null}
+              {view.said ? (view.said.times % 2 === 1 ? `${view.said.text}\u00a0` : view.said.text) : null}
             </p>
           </div>
         ) : null}

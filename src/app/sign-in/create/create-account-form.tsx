@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
 import { Checkbox } from "@/components/checkbox";
@@ -151,6 +151,15 @@ export function CreateAccountForm({
   const emailField = useRef<HTMLInputElement>(null);
   const agreeBox = useRef<HTMLInputElement>(null);
   const closedHeading = useRef<HTMLHeadingElement>(null);
+  // Set at the press, before React draws "Sending…". The button is only
+  // marked busy, so a click on it or Enter in the field would still send the
+  // form: this stops each of them until the answer (USE-278).
+  const pressed = useRef(false);
+
+  // Before the answer is painted, so a press as soon as it shows is heard.
+  useLayoutEffect(() => {
+    if (!sending) pressed.current = false;
+  }, [sending, state]);
 
   const fromShare = leadsToShare(next);
   const signIn = signInPathFor(safeNextPath(next));
@@ -213,7 +222,8 @@ export function CreateAccountForm({
         action={action}
         onSubmit={(event) => {
           // Busy: a second press sends nothing.
-          if (sending) return event.preventDefault();
+          if (pressed.current || sending) return event.preventDefault();
+          pressed.current = true;
           setAnswerGone(state);
         }}
         noValidate

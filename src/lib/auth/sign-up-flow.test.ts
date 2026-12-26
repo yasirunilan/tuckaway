@@ -12,7 +12,8 @@ import { SIGN_UP_HOLD_MS } from "./sign-up-state";
 const EMAIL = "new-person@example.com";
 const VERSION = "2026-12-01";
 const OPEN: SignUpSettings = { open: true, termsUrl: "https://example.com/terms", privacyUrl: "https://example.com/privacy", termsVersion: VERSION };
-const SAME_ORIGIN = { origin: "https://app.example.com", host: "app.example.com", "sec-fetch-site": "same-origin" };
+// As the deployed app receives a request from its own page: Vercel names the scheme (USE-182).
+const SAME_ORIGIN = { origin: "https://app.example.com", host: "app.example.com", "x-forwarded-proto": "https", "sec-fetch-site": "same-origin" };
 
 type Calls = string[];
 

@@ -72,6 +72,28 @@ describe("the plan", () => {
     });
   });
 
+  it("takes only the originals: the small copies beside them are left out of the export and its size (USE-115)", () => {
+    const plan = buildPlan(
+      USER,
+      [
+        { id: id(1), kind: "image", filePath: `${USER}/${id(1)}.webp` },
+        { id: id(2), kind: "image", filePath: `${USER}/${id(2)}.jpg` }, // its original is gone, its small copy is not
+      ],
+      [
+        { path: `${USER}/${id(1)}.webp`, bytes: 300_000 },
+        { path: `${USER}/${id(1)}.small.webp`, bytes: 30_029 },
+        { path: `${USER}/${id(2)}.small.jpg`, bytes: 25_029 },
+      ],
+    );
+    expect(plan).toEqual({
+      items: 2,
+      images: 1,
+      missingIds: [id(2)],
+      bytes: 300_000,
+      parts: [{ number: 1, bytes: 300_000, images: [{ id: id(1), bytes: 300_000 }] }],
+    });
+  });
+
   it("never looks up a path outside the owner's folder", () => {
     const plan = buildPlan(USER, [{ id: id(1), kind: "image", filePath: `${OTHER}/${id(1)}.png` }], [{ path: `${OTHER}/${id(1)}.png`, bytes: 10 }]);
     expect(plan.images).toBe(0);

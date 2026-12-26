@@ -497,6 +497,8 @@ describe("the swipe, on a touch screen", () => {
 
   it("moves the Delete with the finger, up to its full width, and the row's pressed fill goes", () => {
     home([A]);
+    // The press fill of look A (USE-309), until the touch becomes a swipe.
+    expect(rowOf(A).className.split(" ")).toContain("press-row");
     const at = (clock += 1_000);
     pointer(rowOf(A), "pointerdown", 500, 100, { at });
     pointer(rowOf(A), "pointermove", 490, 100, { at: at + 20 });
@@ -504,11 +506,11 @@ describe("the swipe, on a touch screen", () => {
     pointer(rowOf(A), "pointermove", 300, 100, { at: at + 60 });
     // 88px is the Delete's narrowest, which the simulated page can't measure past.
     expect(followed(A)).toBe("calc(100% - 88px) 0");
-    expect(rowOf(A).className).not.toContain("active:bg-sunken");
+    expect(rowOf(A).className.split(" ")).not.toContain("press-row");
     // The floating Save button is not shown while any part of a Delete is.
     expect(isOpen(A)).toBe(true);
     pointer(rowOf(A), "pointerup", 300, 100, { at: at + 400 });
-    expect(rowOf(A).className).not.toContain("active:bg-sunken");
+    expect(rowOf(A).className.split(" ")).not.toContain("press-row");
   });
 
   it("never opens the item from a touch that became a swipe, but a tap still does", () => {

@@ -216,7 +216,8 @@ describe("search_sealed_items (USE-136, USE-143)", () => {
       const byId = Object.fromEntries(data.map((row: { id: string }) => [row.id, row]));
       expect(byId[note.id]).toMatchObject({ user_note_sealed: asBytea(big), title_sealed: asBytea(shaped(60)), matched: ["meaning"] });
       expect(byId[link.id]).toMatchObject({ source_url_sealed: asBytea(shaped(50)), user_note_sealed: null });
-      expect(Object.keys(byId[note.id])).toEqual(["id", "kind", "status", "skip_ai", "created_at", "file_path", "matched", "source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"]);
+      // small_file_path (USE-115): the small copy's name, derived from the ids, never content.
+      expect(Object.keys(byId[note.id])).toEqual(["id", "kind", "status", "skip_ai", "created_at", "file_path", "small_file_path", "matched", "source_url_sealed", "user_note_sealed", "owner_title_sealed", "title_sealed"]);
       // A sealed value has no words to be found by: nothing readable to match.
       const words = await client.rpc("search_sealed_items", { ...wordArgs(owner, "ab"), p_embedding: null, p_embedding_model: null, p_min_similarity: 0.3, p_strong_similarity: null, p_limit: 51 });
       expect(words).toMatchObject({ error: null, data: [] });

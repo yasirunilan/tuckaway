@@ -8,6 +8,7 @@ import {
   clearDeletedNotice,
   deletedFor,
   deletedNoticeFor,
+  isItemPath,
   itemPath,
   noteOpened,
   noticeShown,
@@ -24,7 +25,9 @@ import { midSentence, relativeTime } from "@/lib/items/time";
 
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
+import { AskForItemFrame } from "./item-frame-ask";
 import { RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
+import { focusShowsWholeRow } from "./whole-row";
 
 export { RETURN_FOCUS_FALLBACK };
 
@@ -56,40 +59,119 @@ export function useSeen<Row extends ListItem>(owner: string, rows: Row[], older?
   return withoutDeleted(withSeen(rows, seen, older), deleted);
 }
 
+/** Marks home's heading, "Saved items", which takes the focus in place of any other control that is gone (USE-188). */
+const HOME_HEADING = "data-home-heading";
+
+/** Home's heading. Hidden from view, and focused by script only, with no outline. */
+export function HomeHeading() {
+  return (
+    <h1 {...{ [HOME_HEADING]: "" }} tabIndex={-1} className="sr-only outline-none">
+      Saved items
+    </h1>
+  );
+}
+
+/** A kept page is hidden, not removed: only what can be seen takes the focus. */
+const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
+
+/** The first element on screen that matches `selector`. */
+const onScreen = (selector: string) => [...document.querySelectorAll(selector)].find(shown);
+
+/** The link on home's screen to `href`: a row's for an item's address, and the top bar's or the page's for any other. */
+const linkTo = (href: string) => [...document.querySelectorAll(isItemPath(href) ? "main li a" : "header a, main a")].find((link) => link.getAttribute("href") === href && shown(link));
+
+/** Focus goes to `element`, if there is one, and the page does not move. */
+function focusOn(element: Element | undefined): boolean {
+  (element as HTMLElement | undefined)?.focus({ preventScroll: true });
+  return element !== undefined;
+}
+
 /**
- * Coming back from an item puts the focus on the row that was opened, in the
- * list or in search results alike. Runs when the rows are drawn and again
- * each time home is shown after being left. It waits a moment, because the
- * router shows home again from inside the very history event that says the
- * person came back.
- *
- * When the item was deleted its row is gone, and focus goes to the row that
- * took its place, else the row above, else the fallback. `rows` are the rows
- * as loaded, deleted ones included, so the place can still be found.
+ * The control that led to `href` is gone (USE-188). A row's place goes to the
+ * row that took it, else the row above, else the empty state's heading or
+ * "No matches"; any other control's to home's heading. `rows` are the rows as
+ * they were, the gone one included. Focus never stays on the page itself.
  */
-export function useReturnFocus(owner?: string, rows: readonly ListItem[] = []) {
-  const latest = useRef({ owner, rows });
-  useEffect(() => {
-    latest.current = { owner, rows };
+function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
+  if (isItemPath(href)) {
+    const drawn = new Set([...document.querySelectorAll("main li a")].filter(shown).map((link) => link.getAttribute("href")));
+    const gone = new Set(rows.filter((row) => !drawn.has(itemPath(row.id))).map((row) => row.id));
+    const next = replacementPath(rows, href, gone);
+    if (next && focusOn(linkTo(next))) return;
+    if (focusOn(onScreen(`main [${RETURN_FOCUS_FALLBACK}]`))) return;
+  }
+  focusOn(onScreen(`main [${HOME_HEADING}]`));
+}
+
+/**
+ * Focus on home, in the list or in search results alike (USE-188). `rows` are
+ * the rows as loaded, gone ones included, so a gone row's place can be found.
+ *
+ * A step back through history onto home puts the focus on the control that
+ * led away from it: the row that was opened, "Settings", the import row or a
+ * link in the guide. It runs when the rows are drawn and again each time home
+ * is shown after being left, and waits a moment, because the router shows
+ * home again from inside the very history event that says the person came
+ * back.
+ *
+ * And when home's answer, as it is shown again (USE-154), takes away the
+ * control that has focus, such as a row that folds into the import row, the
+ * focus moves at once, as it does when that control is gone on the way back,
+ * and never falls to the page itself. `answers` counts the answers taken.
+ * Nothing else that takes a control away moves the focus: after "Show more"
+ * goes with its last page, the next Tab carries on from where it was.
+ *
+ * An empty library shows a skeleton until its answer is in (`skeleton`), so
+ * a link in its guide is not on screen yet: focus waits on home's heading,
+ * and goes to that link once the guide is back, unless the person has moved
+ * it meanwhile. If the answer brings rows instead, it stays on the heading.
+ */
+export function useReturnFocus(rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
+  const drawn = useRef({ rows, answers, skeleton });
+  // What has focus on home, outside the add sheet. Only home is on screen while this listens.
+  const focused = useRef<Element | null>(null);
+  // The control to go back to once the skeleton is gone.
+  const awaited = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { rows, answers, skeleton };
+    const href = awaited.current;
+    if (href !== null && !skeleton) {
+      awaited.current = null;
+      if (document.activeElement === onScreen(`main [${HOME_HEADING}]`) && !focusOn(linkTo(href))) focusInPlaceOf(href, rows);
+      return;
+    }
+    const lost = focused.current;
+    if (answers === before.answers || !lost || lost.isConnected) return;
+    focused.current = null;
+    // Focus has moved on already, as the person pressed something.
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    focusInPlaceOf((lost instanceof HTMLAnchorElement && lost.getAttribute("href")) || "", before.rows);
   });
+
+  useLayoutEffect(() => {
+    const onFocus = (event: FocusEvent) => {
+      focused.current = event.target instanceof Element && !event.target.closest("dialog") ? event.target : null;
+    };
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      focused.current = null;
+      awaited.current = null;
+    };
+  }, []);
+
   useEffect(() => {
     const timer = setTimeout(() => {
-      const path = takeReturnFocus();
-      if (!path) return;
-      // A kept page is hidden, not removed: only what can be seen is focused.
-      const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
-      const focusRow = (href: string) => {
-        const link = [...document.querySelectorAll("main li a")].find((element) => element.getAttribute("href") === href && shown(element));
-        (link as HTMLElement | undefined)?.focus({ preventScroll: true });
-        return link !== undefined;
-      };
-      if (focusRow(path)) return;
-      const { owner: who, rows: before } = latest.current;
-      if (!who || !deletedFor(who).has(path.slice(path.lastIndexOf("/") + 1))) return;
-      const next = replacementPath(before, path, deletedFor(who));
-      if (next && focusRow(next)) return;
-      const fallback = [...document.querySelectorAll(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
-      (fallback as HTMLElement | undefined)?.focus({ preventScroll: true });
+      const href = takeReturnFocus();
+      if (!href || focusOn(linkTo(href))) return;
+      if (drawn.current.skeleton) {
+        awaited.current = href;
+        focusOn(onScreen(`main [${HOME_HEADING}]`));
+        return;
+      }
+      focusInPlaceOf(href, drawn.current.rows);
     }, 0);
     return () => clearTimeout(timer);
   }, []);
@@ -194,7 +276,12 @@ function Thumbnail({ item }: { item: ListItem }) {
           decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBroken(true)}
-          className="absolute inset-0 size-full object-cover"
+          // The `after:` layer covers a picture that failed before the
+          // effect above can run, in CSS alone (USE-148): Chromium draws an
+          // image's ::after only once the image has failed, so the plain
+          // `sunken` box shows rather than the browser's broken-image icon
+          // and border. A picture loading or loaded is drawn as before.
+          className="absolute inset-0 size-full object-cover after:absolute after:inset-0 after:bg-sunken"
         />
       ) : null}
     </span>
@@ -225,22 +312,43 @@ type ItemRowProps = {
   timeZone: string | undefined;
   /** In search results: why the row matched, in the app's own fixed words. Never text from the item or the query. */
   reason?: string | null;
+  /**
+   * A tap opens the item page at once, with the heading this row carries
+   * (USE-313): home and search. The share page's row doesn't.
+   */
+  firstFrame?: boolean;
 };
+
+/**
+ * What a row's link does for the item page's first frame (USE-313), when
+ * `firstFrame` is set: a touch asks for the page's empty frame, which holds
+ * no item, where home provides the ask, and the tap hands the page this
+ * row's heading. Without it the row only notes that it was opened, as
+ * before.
+ */
+function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean) {
+  const ask = useContext(AskForItemFrame);
+  return {
+    onPointerDown: firstFrame && href && ask ? () => ask(href) : undefined,
+    onNavigate: () => noteOpened(item.id, firstFrame ? item : undefined),
+  };
+}
 
 // The row's own layout. A row that is a link is filled on hover and press,
 // outlined just inside its own edges when its link has keyboard focus, and
 // has its Delete after everything else in it (`SwipeRow`, USE-214).
 const ROW = "relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3";
 
-export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
+export function ItemRow({ item, now, timeZone, reason, firstFrame = false }: ItemRowProps) {
   const imagesPaused = useContext(ImagesPaused);
-  if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} />;
-  const view = rowView(item);
-  const Icon = KIND_ICON[item.kind];
-  const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
   // Where the row leads: the item's own page, by an id of the fixed shape and
   // nothing else from the item. An image still on its way has no page yet.
   const href = item.status === "uploading" ? null : itemPath(item.id);
+  const opens = useFirstFrame(item, href, firstFrame);
+  if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} firstFrame={firstFrame} />;
+  const view = rowView(item);
+  const Icon = KIND_ICON[item.kind];
+  const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
   // A waiting image is not read while the image allowance is reached
   // (USE-166): the still clock, as under the AI's pauses. Links and notes are
   // still read, and keep the spinner.
@@ -262,13 +370,16 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
   return (
     <SwipeRow item={item} link={href !== null} className={ROW}>
       <div className="min-w-0 flex-1">
-        <p className={`line-clamp-2 font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
+        <p className={`${href ? "" : "line-clamp-2 "}font-serif text-title font-medium wrap-anywhere ${view.titleMuted ? "text-muted" : ""}`}>
           {href ? (
             // The title is the link, and its hit area is stretched over the
             // whole row, above the thumbnail. Not prefetched: no item is read
-            // and no picture link is signed until the row is pressed. The
-            // same in the home list and in search results.
-            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+            // until the row is tapped. A touch asks only for the item page's
+            // empty frame, which holds no item (USE-313). The same in the
+            // home list and in search results. The link itself is cut at two
+            // lines, so that its box holds only the lines shown
+            // (whole-row.ts).
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="line-clamp-2 outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (
@@ -340,11 +451,12 @@ export function ItemRow({ item, now, timeZone, reason }: ItemRowProps) {
  * serif of saved titles, where they could pass for a title someone saved.
  * They are never cut: at large text sizes they wrap whole and the row grows.
  */
-function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now" | "timeZone">) {
+function UnreadableRow({ item, now, timeZone, firstFrame = false }: Pick<ItemRowProps, "item" | "now" | "timeZone" | "firstFrame">) {
   const Icon = KIND_ICON[item.kind];
   const kindLabel = rowView(item).kindLabel;
   const time = relativeTime(item.createdAt, now, timeZone);
   const href = itemPath(item.id);
+  const opens = useFirstFrame(item, href, firstFrame);
   const title = (
     <>
       <span className="sr-only">{kindLabel}: </span>
@@ -356,7 +468,7 @@ function UnreadableRow({ item, now, timeZone }: Pick<ItemRowProps, "item" | "now
       <div className="min-w-0 flex-1">
         <p className="text-body-sm font-medium text-muted">
           {href ? (
-            <Link href={href} prefetch={false} onNavigate={() => noteOpened(item.id)} className="outline-none after:absolute after:inset-0 after:z-1">
+            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
               {title}
             </Link>
           ) : (

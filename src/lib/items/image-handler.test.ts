@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { newWrappedCandidate, openAccountKey, sealFile } from "@/lib/crypto";
-import { RequestCountError, type ImageFileVerdict } from "@/lib/limits/requests";
-import { recordImageFiles, recordImageRequests } from "@/lib/limits/requests-testing";
+import { newWrappedCandidate, openAccountKey, sealFile, sealSmallFile } from "@/lib/crypto";
+import { SMALL_IMAGE_STORED_MAX_BYTES } from "@/lib/images/small-size";
+import { RequestCountError, type ImageFileVerdict, type SmallImageFileVerdict } from "@/lib/limits/requests";
+import { recordImageFiles, recordImageRequests, recordSmallImageFiles } from "@/lib/limits/requests-testing";
 import type { OwnImage } from "@/lib/storage/read-own-image";
 
 import { FILE } from "../../../tests/storage-path-cases";
 import { fakeSupabase, ID, OTHER, storedRow, USER, type FakeOptions } from "./detail-testing";
-import { handleItemImage, handleItemImageHead, IMAGE_MAX_AGE_SECONDS, type ImageDeps } from "./image-handler";
+import { handleItemImage, handleItemImageHead, IMAGE_MAX_AGE_SECONDS, SMALL_QUERY, type ImageDeps } from "./image-handler";
 import type { KeyAnswer } from "./sealed-read";
 
 const ORIGIN = "https://tuckaway.example";
@@ -58,6 +59,8 @@ type Setup = FakeOptions & {
   verdicts?: Parameters<typeof recordImageRequests>[0];
   /** The file count's answers (USE-183). By default it covers the file `read` gives, at its own length. */
   file?: ImageFileVerdict[];
+  /** The small copy's count's answers (USE-115), the same way. */
+  small?: SmallImageFileVerdict[];
   key?: KeyAnswer | (() => never);
 };
 
@@ -68,12 +71,14 @@ function setup(options: Setup = {}) {
   const counted = recordImageRequests(options.verdicts, events);
   const length = typeof options.read === "object" ? options.read.length : SEALED_PNG.byteLength;
   const files = recordImageFiles(options.file ?? [{ outcome: "allowed", bytes: length }], events);
+  const smallFiles = recordSmallImageFiles(options.small ?? [{ outcome: "allowed", bytes: length }], events);
   const asked: { path: string; bytes: number }[] = [];
   let clock = 1000;
   const deps: ImageDeps = {
     authenticate: async () => (options.signedIn === false ? null : { userId: USER, supabase }),
     takeImage: counted.take,
     takeImageFile: files.take,
+    takeSmallImageFile: smallFiles.take,
     readImage: async (_who, path, bytes) => {
       events.push("read_image");
       asked.push({ path, bytes });
@@ -89,7 +94,7 @@ function setup(options: Setup = {}) {
     log: (line) => lines.push(line),
     now: () => (clock += 5),
   };
-  return { deps, calls, events, lines, units: counted.units, files: files.asked, asked };
+  return { deps, calls, events, lines, units: counted.units, files: files.asked, smallFiles: smallFiles.asked, asked };
 }
 
 function ask(deps: ImageDeps, options: { id?: unknown; query?: string; headers?: Record<string, string> } = {}): Promise<Response> {
@@ -582,13 +587,17 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(events).toEqual([]);
   });
 
-  it.each(["?size=small", `?path=${OTHER}/${FILE}`, `?user_id=${OTHER}`, "?x", "?="])("refuses a parameter (%s), before counting", async (query) => {
+  // USE-115: `?size=small` alone is accepted, exactly as written.
+  it.each(["?size=big", "?size=Small", "?SIZE=small", "?size=small&x=1", "?x=1&size=small", "?size=small&size=small", "?size=", "?size", `?path=${OTHER}/${FILE}`, `?user_id=${OTHER}`, "?x", "?="])(
+    "refuses a parameter (%s), before counting",
+    async (query) => {
     const { deps, events } = setup();
     const response = await ask(deps, { query });
     expect(response.status).toBe(400);
     expect((await response.json()).error).toBe("unknown_parameter");
     expect(events).toEqual([]);
-  });
+    },
+  );
 
   it("gives one reply, the same in status, body and headers, for every item with no picture behind it", async () => {
     const reference = await whole(await ask(setup({ rows: [] }).deps));
@@ -658,6 +667,273 @@ describe("GET /api/items/[id]/image (USE-130)", () => {
     expect(all).not.toMatch(/SECRET|a71e2490|png|\d{3,}\b(?!,)/);
     expect(all).not.toContain(USER);
     expect(all).not.toContain(FILE);
+  });
+});
+
+describe("GET /api/items/[id]/image?size=small (USE-115)", () => {
+  const SMALL_PATH = `${USER}/${ID}.small.webp`;
+  // A small WebP as the browser draws it, sealed for its own field.
+  const SMALL_WEBP = Buffer.concat([Buffer.from(WEBP_HEAD), Buffer.alloc(200, 7)]);
+  const sealedSmall = (bytes: Uint8Array, key = KEY, itemId = ID) => sealSmallFile(key, itemId, bytes);
+  const SEALED_SMALL = sealedSmall(SMALL_WEBP);
+  const smallRow = (change: Record<string, unknown> = {}) => imageRow({ small_file_path: SMALL_PATH, ...change });
+  const askSmall = (deps: ImageDeps, options: { headers?: Record<string, string> } = {}) => ask(deps, { query: SMALL_QUERY, ...options });
+
+  it("counts one unit first, reads the item, counts only its small copy by its stored length before storage is asked, reads no more than was counted, opens it for its own field and sends it", async () => {
+    const { deps, events, units, files, smallFiles, asked, lines, calls } = setup({ rows: [smallRow()], read: stored(SEALED_SMALL) });
+    const response = await askSmall(deps);
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer()).equals(SMALL_WEBP)).toBe(true);
+    expect(events).toEqual(["take_image_units", "take_small_image_file", "read_image", "account_key"]);
+    // One rate unit, nothing sent in 256 KiB units: the copy's own count takes its real size instead.
+    expect(units).toEqual([FIRST]);
+    expect(smallFiles).toEqual([{ itemId: ID, ifNoneMatch: null }]);
+    expect(files).toEqual([]);
+    expect(asked).toEqual([{ path: SMALL_PATH, bytes: SEALED_SMALL.byteLength }]);
+    expect(calls.columns.join()).toContain("small_file_path");
+    expect(lines).toEqual([]);
+  });
+
+  it("sends it with the original's headers: private for a day, its ETag, nosniff, the sandboxing policy and same-origin", async () => {
+    const { deps } = setup({ rows: [smallRow()], read: stored(SEALED_SMALL) });
+    const response = await askSmall(deps);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "cache-control": `private, max-age=${IMAGE_MAX_AGE_SECONDS}`,
+      "content-length": String(SMALL_WEBP.byteLength),
+      "content-security-policy": "default-src 'none'; img-src 'self'; sandbox",
+      "content-type": "image/webp",
+      "cross-origin-resource-policy": "same-origin",
+      etag: ETAG,
+      "x-content-type-options": "nosniff",
+    });
+  });
+
+  it("sends a JPEG small copy at its .small.jpg name", async () => {
+    const jpeg = Buffer.concat([Buffer.from(JPEG_HEAD), Buffer.alloc(100, 1)]);
+    const { deps, asked } = setup({ rows: [smallRow({ small_file_path: `${USER}/${ID}.small.jpg` })], read: stored(sealedSmall(jpeg)) });
+    const response = await askSmall(deps);
+    expect(response.headers.get("content-type")).toBe("image/jpeg");
+    expect(Buffer.from(await response.arrayBuffer()).equals(jpeg)).toBe(true);
+    expect(asked[0].path).toBe(`${USER}/${ID}.small.jpg`);
+  });
+
+  // Threat 250: no small copy, no picture. Never the original instead.
+  it.each([
+    ["an image item with no small copy", { small_file_path: null }],
+    ["a row that does not say", {}],
+    ["another item's small copy", { small_file_path: `${USER}/${OTHER}.small.webp` }],
+    ["the item's small copy in another folder", { small_file_path: `${OTHER}/${ID}.small.webp` }],
+    ["the original's own path", { small_file_path: PATH }],
+    ["a small PNG", { small_file_path: `${USER}/${ID}.small.png` }],
+    ["a climb", { small_file_path: `${USER}/../${OTHER}/${ID}.small.webp` }],
+  ])("answers 404 not_found for %s, counting nothing more and reading no file", async (_what, change) => {
+    const reference = await whole(await ask(setup({ rows: [] }).deps));
+    const { deps, asked, events, units, lines } = setup({ rows: [imageRow(change)] });
+    expect(await whole(await askSmall(deps))).toEqual(reference);
+    expect(asked).toEqual([]);
+    expect(events).toEqual(["take_image_units"]);
+    expect(units).toEqual([FIRST]);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "image", itemId: ID, kind: "image", outcome: "no_small_copy" });
+  });
+
+  it("answers a note or a link with the same 404, counting nothing more and reading nothing", async () => {
+    for (const row of [storedRow({ kind: "note" }), storedRow({ kind: "link", file_path: PATH })]) {
+      const { deps, asked, events } = setup({ rows: [row] });
+      expect((await askSmall(deps)).status).toBe(404);
+      expect(asked).toEqual([]);
+      expect(events).toEqual(["take_image_units"]);
+    }
+  });
+
+  it("never counts or reads the small copy for the original's own address", async () => {
+    const { deps, asked, files, smallFiles } = setup({ rows: [smallRow()] });
+    expect((await ask(deps)).status).toBe(200);
+    expect(asked).toEqual([{ path: PATH, bytes: SEALED_PNG.byteLength }]);
+    expect(files).toEqual([{ itemId: ID, ifNoneMatch: null }]);
+    expect(smallFiles).toEqual([]);
+  });
+
+  it("counts the copy with the session after the item is read and before storage is asked", async () => {
+    const order: string[] = [];
+    const { deps, calls } = setup({ rows: [smallRow()], read: stored(SEALED_SMALL) });
+    const session = (await deps.authenticate())!.supabase;
+    const take = deps.takeImage;
+    const takeSmall = deps.takeSmallImageFile;
+    const read = deps.readImage;
+    deps.takeImage = async (supabase, units) => {
+      order.push(`count, item reads ${calls.reads}`);
+      return take(supabase, units);
+    };
+    deps.takeSmallImageFile = async (supabase, itemId, ifNoneMatch) => {
+      order.push(`small count, item reads ${calls.reads}, ${supabase === session ? "own client" : "another client"}`);
+      return takeSmall(supabase, itemId, ifNoneMatch);
+    };
+    deps.readImage = async (who, path, bytes) => {
+      order.push(`file, item reads ${calls.reads}`);
+      return read(who, path, bytes);
+    };
+    expect((await askSmall(deps)).status).toBe(200);
+    expect(order).toEqual(["count, item reads 0", "small count, item reads 1, own client", "file, item reads 1"]);
+  });
+
+  // Decision 173 for small copies: a revalidation is answered from storage's
+  // record, so it reaches neither storage nor the key, and adds nothing to
+  // the allowance.
+  it("answers the browser's copy 304 with the stored copy's ETag and the same caching, and no body, and asks storage nothing and reads no key", async () => {
+    for (const tag of [ETAG, `W/${ETAG}`]) {
+      const { deps, asked, events, units, smallFiles } = setup({ rows: [smallRow()], small: [{ outcome: "not_modified", etag: ETAG }] });
+      const response = await askSmall(deps, { headers: { "if-none-match": tag } });
+      expect(response.status).toBe(304);
+      expect(response.headers.get("etag"), tag).toBe(ETAG);
+      expect(response.headers.get("cache-control")).toBe(`private, max-age=${IMAGE_MAX_AGE_SECONDS}`);
+      expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(await response.text()).toBe("");
+      expect(smallFiles).toEqual([{ itemId: ID, ifNoneMatch: tag }]);
+      expect(units).toEqual([FIRST]);
+      expect(asked).toEqual([]);
+      expect(events).toEqual(["take_image_units", "take_small_image_file"]);
+    }
+  });
+
+  it("passes the copy's count one checked ETag, and nothing else the browser sent", async () => {
+    for (const [sent, passed] of [
+      [ETAG, ETAG],
+      [undefined, null],
+      ["*", null],
+      [`${ETAG}, "b"`, null],
+      [`"${"a".repeat(201)}"`, null],
+    ] as const) {
+      const { deps, smallFiles } = setup({ rows: [smallRow()], read: stored(SEALED_SMALL) });
+      expect((await askSmall(deps, { headers: sent === undefined ? {} : { "if-none-match": sent } })).status).toBe(200);
+      expect(smallFiles, String(sent)).toEqual([{ itemId: ID, ifNoneMatch: passed }]);
+    }
+  });
+
+  it("reads a copy counted at 61,469 bytes, and answers 500 too_large, asking storage nothing, for one storage records outside 30 to 61,469", async () => {
+    const largest = sealedSmall(Buffer.concat([Buffer.from(WEBP_HEAD), Buffer.alloc(SMALL_IMAGE_STORED_MAX_BYTES - 29 - WEBP_HEAD.byteLength)]));
+    expect(largest.byteLength).toBe(61_469);
+    const fits = setup({ rows: [smallRow()], read: stored(largest) });
+    expect((await askSmall(fits.deps)).status).toBe(200);
+    expect(fits.asked).toEqual([{ path: SMALL_PATH, bytes: 61_469 }]);
+
+    const over = setup({ rows: [smallRow()], small: [{ outcome: "unusable" }] });
+    const response = await askSmall(over.deps);
+    expect(response.status).toBe(500);
+    expect((await response.json()).error).toBe("server_error");
+    expect(over.asked).toEqual([]);
+    expect(over.events).toEqual(["take_image_units", "take_small_image_file"]);
+    expect(JSON.parse(over.lines[0])).toMatchObject({ itemId: ID, kind: "image", outcome: "too_large" });
+  });
+
+  it("answers 404 not_found, asking storage nothing, when storage holds no copy at the recorded name", async () => {
+    const reference = await whole(await ask(setup({ rows: [] }).deps));
+    const { deps, asked, lines } = setup({ rows: [smallRow()], small: [{ outcome: "missing" }] });
+    expect(await whole(await askSmall(deps))).toEqual(reference);
+    expect(asked).toEqual([]);
+    expect(JSON.parse(lines[0])).toMatchObject({ itemId: ID, outcome: "file_missing" });
+  });
+
+  it("answers 429 data_budget when the copy's count finds the allowance reached, and asks storage nothing", async () => {
+    const resetsAt = "2027-01-24T00:00:00.000Z";
+    const { deps, events, asked, lines } = setup({ rows: [smallRow()], small: [{ outcome: "data_budget", retryAfter: 600, resetsAt }] });
+    const response = await askSmall(deps);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("600");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toMatchObject({ error: "data_budget", resetsAt });
+    expect(events).toEqual(["take_image_units", "take_small_image_file"]);
+    expect(asked).toEqual([]);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "image", itemId: ID, outcome: "data_budget" });
+  });
+
+  it("answers signed out when the database refused the session at the copy's count, and asks storage nothing", async () => {
+    const { deps, asked } = setup({ rows: [smallRow()], small: [{ outcome: "signed_out" }] });
+    expect((await askSmall(deps)).status).toBe(401);
+    expect(asked).toEqual([]);
+  });
+
+  it("answers a failed or late count of the copy as it answers a failed first count, and asks storage nothing", async () => {
+    const first = setup({ rows: [smallRow()] });
+    first.deps.takeImage = async () => {
+      throw new RequestCountError();
+    };
+    const reference = await whole(await askSmall(first.deps));
+    expect(reference.status).toBe(500);
+    for (const failure of [new RequestCountError(), new Error("count said: secret")]) {
+      const { deps, events, asked, lines } = setup({ rows: [smallRow()] });
+      deps.takeSmallImageFile = async () => {
+        events.push("take_small_image_file");
+        throw failure;
+      };
+      expect(await whole(await askSmall(deps))).toEqual(reference);
+      expect(events).toEqual(["take_image_units", "take_small_image_file"]);
+      expect(asked).toEqual([]);
+      expect(lines.join()).not.toContain("secret");
+    }
+  });
+
+  // Threat 258 for small copies: a copy that grew after its count is never taken.
+  it("answers 500 when storage holds a larger copy than was counted, and logs a code alone", async () => {
+    const { deps, events, lines } = setup({ rows: [smallRow()], read: "changed" });
+    expect((await askSmall(deps)).status).toBe(500);
+    expect(events).toEqual(["take_image_units", "take_small_image_file", "read_image"]);
+    expect(lines.map((line) => JSON.parse(line))).toEqual([{ source: "items", event: "image", outcome: "file_changed", ms: expect.any(Number) }]);
+  });
+
+  it("answers 500 and lets the body go when a read is longer than was counted, whatever the read said", async () => {
+    const file = body(SEALED_SMALL);
+    const { deps, events } = setup({ rows: [smallRow()], read: stored(SEALED_SMALL, { body: file.stream }), small: [{ outcome: "allowed", bytes: SEALED_SMALL.byteLength - 1 }] });
+    expect((await askSmall(deps)).status).toBe(500);
+    expect(file.state.cancelled).toBe(true);
+    expect(events).not.toContain("account_key");
+  });
+
+  it("reads nothing, the item included, when the first count turns the request away", async () => {
+    for (const verdict of [
+      { outcome: "slow_down" as const, retryAfter: 5 },
+      { outcome: "data_budget" as const, retryAfter: 5, resetsAt: "2027-01-24T00:00:00.000Z" },
+    ]) {
+      const { deps, asked, calls, smallFiles } = setup({ rows: [smallRow()], verdicts: [verdict] });
+      expect((await askSmall(deps)).status).toBe(429);
+      expect(calls.reads).toBe(0);
+      expect(asked).toEqual([]);
+      expect(smallFiles).toEqual([]);
+    }
+  });
+
+  // Threat 251: anything but the item's own copy, sealed for its own field, won't open.
+  describe("a small copy that won't open", () => {
+    const UNREADABLE = { error: "unreadable", message: "This image can't be read." };
+    it.each([
+      ["the original's own sealed bytes", () => sealFile(KEY, ID, SMALL_WEBP)],
+      ["another item's small copy", () => sealedSmall(SMALL_WEBP, KEY, OTHER)],
+      ["another account's small copy", () => sealedSmall(SMALL_WEBP, OTHER_KEY)],
+      ["a plain picture", () => SMALL_WEBP],
+    ])("is answered 404 unreadable when it is %s, with not one byte of it", async (_what, make) => {
+      const file = make();
+      const { deps, lines } = setup({ rows: [smallRow()], read: stored(file) });
+      const response = await askSmall(deps);
+      expect(response.status).toBe(404);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual(UNREADABLE);
+      expect(text).not.toContain("WEBP");
+      expect(lines.map((line) => JSON.parse(line))).toEqual([
+        { source: "content", event: "unreadable", itemId: ID, code: "unreadable" },
+        { source: "items", event: "image", itemId: ID, kind: "image", outcome: "unreadable", ms: expect.any(Number) },
+      ]);
+    });
+  });
+
+  it.each([
+    ["a PNG at a .small.webp name", PNG, "webp"],
+    ["a PNG at a .small.jpg name", PNG, "jpg"],
+    ["a WebP at a .small.jpg name", SMALL_WEBP, "jpg"],
+    ["HTML", HTML, "webp"],
+  ])("never sends %s: a small copy is a JPEG or a WebP, of the type its name says", async (_what, bytes, extension) => {
+    const reference = await whole(await ask(setup({ rows: [] }).deps));
+    const { deps, lines } = setup({ rows: [smallRow({ small_file_path: `${USER}/${ID}.small.${extension}` })], read: stored(sealedSmall(bytes)) });
+    expect(await whole(await askSmall(deps))).toEqual(reference);
+    expect(JSON.parse(lines[0])).toMatchObject({ outcome: "not_an_image" });
   });
 });
 

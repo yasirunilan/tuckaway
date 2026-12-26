@@ -3,7 +3,7 @@ import { cutText } from "@/lib/text";
 
 import { EnrichError } from "../errors";
 import type { FileRead } from "../queue";
-import { checkImage } from "./image-bytes";
+import { checkImage } from "@/lib/images/image-bytes";
 import { FALLBACK_TITLE_CHARS } from "./note";
 import type { Enricher, FileEnrichContext } from "./types";
 

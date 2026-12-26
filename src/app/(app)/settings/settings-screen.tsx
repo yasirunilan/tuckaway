@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button, FOCUS } from "@/components/button";
+import { Button, FOCUS, PRESS } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { signOut } from "@/lib/auth/actions";
@@ -36,10 +36,10 @@ import { InstallSection } from "../install-guidance";
 import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
 import { LimitsLoading, LimitsSection } from "./limits-section";
-import { StaleNotice } from "../item-list";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
 import { useSave } from "../save-provider";
+import { StaleNotice } from "../stale-notice";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
@@ -69,7 +69,7 @@ export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared
 /** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
 const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
 /** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
-const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${FOCUS}`;
+const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${PRESS} ${FOCUS}`;
 
 const never = () => () => {};
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
@@ -234,6 +234,8 @@ type SettingsScreenProps = {
   dataBudget?: DataBudget | null;
   /** The policy pages' addresses (USE-169), from the deployment's settings. Nothing about the account. */
   policyLinks?: PolicyLinks;
+  /** This Tuckaway's contact address for "Lost your authenticator app?" (USE-221), from the deployment's settings; null when it has none. */
+  contactEmail?: string | null;
   /** Whether this is the shared review account (USE-110): a line takes the place of each control the database refuses it. */
   reviewAccount?: boolean;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
@@ -278,6 +280,7 @@ function Settings({
   budget = null,
   dataBudget = null,
   policyLinks = NO_POLICY_LINKS,
+  contactEmail = null,
   reviewAccount = false,
   state,
   skipAiState,
@@ -449,6 +452,7 @@ function Settings({
         onSeeTokens={showTokens}
         phone={phone}
         reviewAccount={reviewAccount}
+        contactEmail={contactEmail}
       />
 
       <Account
