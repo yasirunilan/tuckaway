@@ -5,6 +5,7 @@ import { FOCUS, PRESS } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
+import { BACK_CHANGE } from "./page-change-types";
 import { BackAction, HistoryBack, SettingsLink, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
 
@@ -19,7 +20,10 @@ const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 rounded-control 
  */
 export function TopBar({ children }: { children?: ReactNode }) {
   return (
-    <header className="border-b border-border">
+    // Named for the change between pages (USE-310): the bar stays where it
+    // is while the page below it changes. Forward, only what differs in it
+    // cross-fades; back, it swaps at once, as on a step through history.
+    <header className="border-b border-border [view-transition-name:top-bar]">
       {/* From 768px the bar's content lines up with the 640px content column. */}
       {/* At least 12px between the wordmark and the action. When the two do not
           fit on one line (a narrow phone at a large text size), the action
@@ -116,7 +120,7 @@ export function DeleteAccountTopBar() {
 export function SettingsTopBar() {
   return (
     <TopBar>
-      <Link href="/" prefetch={false} className={TOP_BAR_LINK}>
+      <Link href="/" prefetch={false} transitionTypes={BACK_CHANGE} className={TOP_BAR_LINK}>
         <ArrowLeftIcon />
         Back
       </Link>

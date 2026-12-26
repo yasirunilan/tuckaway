@@ -17,10 +17,15 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - with the frame kept and the answer held, a tap draws the row's heading
 //   within 50 ms, and the answer keeps the same words in place, with the
 //   router's announcement made once;
-// - with the answer sent 100 ms after the first frame, the whole page shows
-//   as soon as the answer is in, with the heading in every frame between:
+// - with the answer sent 100 ms after the first frame, with reduced motion
+//   and in a browser without changes between pages, the whole page shows as
+//   soon as the answer is in, with the heading in every frame between:
 //   React would hold an item that replaced the boundary's fallback until
 //   300 ms after it showed;
+// - with the page change running (USE-310, A6 moment 1), the change ends
+//   within two frames of its arriving page's 180ms, and the rest of the page is
+//   drawn as it ends, within 80 ms of the later of that and the answer (S3);
+// - a key or a touch that ends the change early ends that wait with it;
 // - a tap 50 ms after the touch, before the frame has come, is no later
 //   than a tap with no frame, and both draw the row's heading over the
 //   loading shape first, never the title bar;
@@ -202,11 +207,18 @@ const WHOLE_PAGE = `[...document.querySelectorAll("main article h1")].some((h) =
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** A tab the size of a 320px phone with a touch screen, signed in as `who`, showing home's rows, with the router watched. */
-async function phoneHome(who: SessionUser, rows = ROW_COUNT): Promise<ChromeTab> {
+/**
+ * A tab the size of a 320px phone with a touch screen, signed in as `who`,
+ * showing home's rows, with the router watched. With `reduce`, it asks for
+ * reduced motion; with `noChanges`, it is a browser that can't play changes
+ * between pages.
+ */
+async function phoneHome(who: SessionUser, rows = ROW_COUNT, options: { reduce?: boolean; noChanges?: boolean } = {}): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
   await tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  if (options.reduce) await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  if (options.noChanges) await tab.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete Document.prototype.startViewTransition;" });
   await tab.setCookies(app.base, who.jar);
   const report = await tab.open(`${app.base}/`, { until: `${ROWS}.length >= ${rows}` });
   expect([...report.events, ...report.issues]).toEqual([]);
@@ -352,78 +364,207 @@ it("draws the tapped row's heading within 50 ms with the frame kept, and the ans
   expect(after.csp).toEqual([]);
 });
 
-it("shows the whole page as soon as its answer is in, when that answer is sent 100 ms after the first frame, with the heading in every frame between", async () => {
-  const tab = await phoneHome(owner);
-  // One item page first, so that the ones timed are not the server's first.
+// One frame at 60 a second.
+const FRAME = 1000 / 60;
+
+// From now on, when each change between pages is ready and when it ends.
+const WATCH_CHANGES = `(() => {
+  window.__frame.changes = [];
+  if (window.__changesWatched || !document.startViewTransition) return true;
+  window.__changesWatched = true;
+  const start = document.startViewTransition.bind(document);
+  document.startViewTransition = (...given) => {
+    const transition = start(...given);
+    const change = { readyAt: null, endedAt: null };
+    window.__frame.changes.push(change);
+    transition.ready.then(() => (change.readyAt = performance.now()), () => {});
+    const ended = () => (change.endedAt = performance.now());
+    transition.finished.then(ended, ended);
+    return transition;
+  };
+  return true;
+})()`;
+
+/** One timed tap, all in ms after its first frame. */
+type Timed = {
+  read: string;
+  releasedAfter: number;
+  headings: { text: string; focusable: boolean }[];
+  answerIn: number;
+  whole: number;
+  touchToWhole: number;
+  changeReady: number | null;
+  changeEnd: number | null;
+  endedBy: number | null;
+  between: (string | null)[];
+};
+
+/** The item page once, so that the taps timed are not the server's first. */
+async function firstItemPage(tab: ChromeTab) {
   const before = await rowTitled(tab, TITLE(7));
   await touch(tab, before, "tap");
   await tab.waitFor(`location.pathname === ${JSON.stringify(before)} && ${WHOLE_PAGE}`, "the first item page");
+}
 
-  type Seen = { read: string; releasedAfter: number; headings: { text: string; focusable: boolean }[]; answerIn: number | null; wholeAfterAnswer: number; touchToWhole: number; between: (string | null)[] };
-  const runs: Seen[] = [];
-  // The server reads the item only once the answer is sent. A run shows
-  // React's hold only when the answer is in by 200 ms after the first frame,
-  // since a held item is let go at 300 ms: up to 4 runs, until one is.
-  for (const n of [6, 8, 9, 10]) {
-    await tab.run(`(history.back(), true)`);
-    await tab.waitFor(`location.pathname === "/" && ${ROWS}.length >= ${ROW_COUNT}`, "home shown again");
-    const href = await rowTitled(tab, TITLE(n));
-    await touch(tab, href, "scroll");
-    await askedFor(tab);
-    await tab.run(`(window.__holdAnswer = true, window.__timeAnswer = true, window.__frame.answerInAt = undefined, ${WATCH_PAGE}, ${SAMPLE_FRAMES})`);
-    await touch(tab, href, "tap");
-    const read = `Note: ${TITLE(n)}`;
-    await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
-    // Timed in the page: the answer is sent 100 ms after the first frame.
-    const releasedAfter = Number(
-      await tab.run(`new Promise((done) => {
-        const frame = window.__frame;
-        frame.firstAt = frame.headings.find((h) => h.text === ${JSON.stringify(read)}).at;
-        // A timer's wait is whole milliseconds, so it can end a fraction early.
-        const release = () => {
-          const left = frame.firstAt + 100 - performance.now();
-          if (left > 0) return setTimeout(release, Math.ceil(left));
-          frame.releasedAt = performance.now();
-          window.__holdAnswer = false;
-          frame.held.splice(0).forEach((go) => go());
-          done(frame.releasedAt - frame.firstAt);
-        };
-        release();
-      })`),
-    );
-    await tab.waitFor(`location.pathname === ${JSON.stringify(href)} && ${WHOLE_PAGE}`, "the item page");
-    await tab.waitFor(`window.__frame.answerInAt !== undefined`, "the item page's answer, all in");
-    await sleep(300);
-    const seen = (await tab.run(`(() => {
+/**
+ * Back to home, then a tap on the row titled TITLE(n), with the item's
+ * answer held and sent `release` ms after the first frame. The server reads
+ * the item only once the answer is sent. With `end`, a key or a touch on the
+ * heading `end.at` ms after the first frame ends a change still running.
+ */
+async function timedTap(tab: ChromeTab, n: number, release: number, end?: { by: "key" | "touch"; at: number }): Promise<Timed> {
+  await tab.run(`(history.back(), true)`);
+  await tab.waitFor(`location.pathname === "/" && ${ROWS}.length >= ${ROW_COUNT}`, "home shown again");
+  const href = await rowTitled(tab, TITLE(n));
+  await touch(tab, href, "scroll");
+  await askedFor(tab);
+  await tab.run(`(window.__holdAnswer = true, window.__timeAnswer = true, window.__frame.answerInAt = undefined, window.__frame.endedByAt = undefined, ${WATCH_PAGE}, ${SAMPLE_FRAMES}, ${WATCH_CHANGES})`);
+  await touch(tab, href, "tap");
+  const read = `Note: ${TITLE(n)}`;
+  await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  // Timed in the page.
+  const releasedAfter = Number(
+    await tab.run(`new Promise((done) => {
       const frame = window.__frame;
-      const whole = frame.headings.find((h) => h.focusable);
-      return {
-        headings: frame.headings.map((h) => ({ text: h.text, focusable: h.focusable })),
-        answerIn: frame.answerInAt - frame.firstAt,
-        wholeAfterAnswer: whole.at - frame.answerInAt,
-        touchToWhole: whole.at - frame.touchedAt,
-        between: frame.samples.filter((s) => s.at >= frame.firstAt && s.at <= whole.at).map((s) => s.text),
+      frame.firstAt = frame.headings.find((h) => h.text === ${JSON.stringify(read)}).at;
+      frame.tapAt = frame.touchedAt;
+      if (${end ? "true" : "false"}) {
+        const mark = () => { if (frame.endedByAt === undefined) frame.endedByAt = performance.now(); };
+        document.addEventListener("keydown", mark, { capture: true, once: true });
+        document.addEventListener("pointerdown", mark, { capture: true, once: true });
+      }
+      // A timer's wait is whole milliseconds, so it can end a fraction early.
+      const release = () => {
+        const left = frame.firstAt + ${release} - performance.now();
+        if (left > 0) return setTimeout(release, Math.ceil(left));
+        frame.releasedAt = performance.now();
+        window.__holdAnswer = false;
+        frame.held.splice(0).forEach((go) => go());
+        done(frame.releasedAt - frame.firstAt);
       };
-    })()`)) as Omit<Seen, "read" | "releasedAfter">;
-    runs.push({ read, releasedAfter, ...seen });
-    if (seen.answerIn !== null && seen.answerIn <= 200) break;
+      release();
+    })`),
+  );
+  if (end) {
+    await tab.run(`new Promise((done) => setTimeout(() => done(true), Math.max(0, Math.ceil(window.__frame.firstAt + ${end.at} - performance.now()))))`);
+    if (end.by === "key") {
+      await tab.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+      await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 });
+    } else {
+      const at = (await tab.run(`(() => { const box = [...document.querySelectorAll("main section > h1")].find((h) => h.checkVisibility()).getBoundingClientRect(); return { x: Math.round(box.left + 8), y: Math.round(box.top + box.height / 2) }; })()`)) as { x: number; y: number };
+      await tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
+      await tab.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
   }
+  await tab.waitFor(`location.pathname === ${JSON.stringify(href)} && ${WHOLE_PAGE}`, "the item page");
+  await tab.waitFor(`window.__frame.answerInAt !== undefined`, "the item page's answer, all in");
+  await sleep(300);
+  const seen = (await tab.run(`(() => {
+    const frame = window.__frame;
+    const whole = frame.headings.find((h) => h.focusable);
+    const [change] = frame.changes;
+    const after = (at) => (at === null || at === undefined ? null : at - frame.firstAt);
+    return {
+      headings: frame.headings.map((h) => ({ text: h.text, focusable: h.focusable })),
+      answerIn: frame.answerInAt - frame.firstAt,
+      whole: whole.at - frame.firstAt,
+      touchToWhole: whole.at - frame.tapAt,
+      changeReady: after(change?.readyAt),
+      changeEnd: after(change?.endedAt),
+      endedBy: after(frame.endedByAt),
+      between: frame.samples.filter((s) => s.at >= frame.firstAt && s.at <= whole.at).map((s) => s.text),
+    };
+  })()`)) as Omit<Timed, "read" | "releasedAfter">;
+  return { read, releasedAfter, ...seen };
+}
 
-  const run = runs[runs.length - 1];
-  const numbers = JSON.stringify(runs.map(({ releasedAfter, answerIn, wholeAfterAnswer, touchToWhole }) => ({ releasedAfter, answerIn, wholeAfterAnswer, touchToWhole })));
-  expect(run.answerIn, `no run's answer was in by 200 ms after the first frame: ${numbers}`).toBeLessThanOrEqual(200);
-  expect(run.releasedAfter).toBeGreaterThanOrEqual(100);
-  expect(run.releasedAfter).toBeLessThan(130);
+const timings = (runs: Timed[]) => JSON.stringify(runs.map(({ releasedAfter, answerIn, changeReady, changeEnd, endedBy, whole, touchToWhole }) => ({ releasedAfter, answerIn, changeReady, changeEnd, endedBy, whole, touchToWhole })));
+
+/** The same words throughout: the first frame's, then the page's own; and never a frame without them. */
+function expectHeadingThroughout(run: Timed) {
   expect(run.headings).toEqual([
     { text: run.read, focusable: false },
     { text: run.read, focusable: true },
   ]);
-  // Drawn as soon as its answer is in. An item held until 300 ms after the
-  // first frame would come at least 100 ms after an answer in by 200 ms.
-  expect(run.wholeAfterAnswer, numbers).toBeLessThan(80);
-  // About 6 frames at 60 a second; never one without the heading.
+  // About 6 frames at 60 a second, or more.
   expect(run.between.length).toBeGreaterThanOrEqual(3);
   expect(run.between.filter((text) => text !== run.read)).toEqual([]);
+}
+
+it("with reduced motion, and in a browser without page changes, shows the whole page as soon as its answer is in, when that answer is sent 100 ms after the first frame, with the heading in every frame between", async () => {
+  for (const way of ["reduced motion", "no page changes"] as const) {
+    await chrome.close();
+    chrome = await launchChrome();
+    const tab = await phoneHome(owner, ROW_COUNT, way === "no page changes" ? { noChanges: true } : { reduce: true });
+    expect(await tab.run(`"startViewTransition" in document`)).toBe(way === "reduced motion");
+    await firstItemPage(tab);
+    const runs: Timed[] = [];
+    // A run shows React's hold only when the answer is in by 200 ms after
+    // the first frame, since a held item is let go at 300 ms: up to 4 runs,
+    // until one is.
+    for (const n of [6, 8, 9, 10]) {
+      runs.push(await timedTap(tab, n, 100));
+      if (runs.at(-1)!.answerIn <= 200) break;
+    }
+    const run = runs.at(-1)!;
+    const numbers = `${way}: ${timings(runs)}`;
+    expect(run.answerIn, `no run's answer was in by 200 ms after the first frame: ${numbers}`).toBeLessThanOrEqual(200);
+    expect(run.releasedAfter).toBeGreaterThanOrEqual(100);
+    expect(run.releasedAfter).toBeLessThan(130);
+    expectHeadingThroughout(run);
+    // Drawn as soon as its answer is in. An item held until 300 ms after the
+    // first frame would come at least 100 ms after an answer in by 200 ms.
+    expect(run.whole - run.answerIn, numbers).toBeLessThan(80);
+  }
+}, 120_000);
+
+it("with a page change running, shows the whole page as the change ends, within 80 ms of the later of that and its answer, when the answer is sent 100 ms after the first frame, with the heading in every frame between", async () => {
+  const tab = await phoneHome(owner);
+  await firstItemPage(tab);
+  const runs: Timed[] = [];
+  // The case is an answer that is in while the change still runs: up to 4 runs, until one is.
+  for (const n of [6, 8, 9, 10]) {
+    runs.push(await timedTap(tab, n, 100));
+    const { answerIn, changeEnd } = runs.at(-1)!;
+    if (changeEnd !== null && answerIn < changeEnd) break;
+  }
+  const run = runs.at(-1)!;
+  const numbers = timings(runs);
+  expect(run.changeReady, `no change was ready: ${numbers}`).not.toBeNull();
+  expect(run.changeEnd, `no change ended: ${numbers}`).not.toBeNull();
+  expect(run.answerIn, `no run's answer was in while its change ran: ${numbers}`).toBeLessThan(run.changeEnd!);
+  expect(run.releasedAfter).toBeGreaterThanOrEqual(100);
+  expect(run.releasedAfter).toBeLessThan(130);
+  expectHeadingThroughout(run);
+  // The change ends as its arriving page's 180ms ends (docs/DESIGN.md, A6
+  // moment 1), and the rest of the page is drawn as it ends, never part-way
+  // through it (S3). Two frames past 180ms: the animations start on the frame
+  // after the change is ready, and it ends on a frame after they do. The
+  // browser's own 0.25s for the root would end it 257ms or more after ready.
+  expect(run.changeEnd! - run.changeReady!, numbers).toBeLessThanOrEqual(180 + 2 * FRAME);
+  expect(run.whole, numbers).toBeGreaterThanOrEqual(run.changeEnd!);
+  expect(run.whole - Math.max(run.answerIn, run.changeEnd!), numbers).toBeLessThan(80);
+}, 60_000);
+
+it("ends the wait with the change: after a key or a touch that ends a change early, the whole page shows within 80 ms of the later of that and its answer", async () => {
+  const tab = await phoneHome(owner);
+  await firstItemPage(tab);
+  for (const [n, by] of [
+    [6, "key"],
+    [8, "touch"],
+  ] as const) {
+    // The answer is sent 10 ms after the first frame, and the change ended 60 ms after it.
+    const run = await timedTap(tab, n, 10, { by, at: 60 });
+    const numbers = `${by}: ${timings([run])}`;
+    expect(run.changeReady, numbers).not.toBeNull();
+    expect(run.endedBy, numbers).not.toBeNull();
+    // It came while the change ran, and ended it then.
+    expect(run.endedBy!, numbers).toBeLessThan(run.changeReady! + 180);
+    expect(run.changeEnd! - run.endedBy!, numbers).toBeLessThan(3 * FRAME);
+    expectHeadingThroughout(run);
+    // A change left to run would hold the rest of the page until about 180 ms after it was ready.
+    expect(run.whole - Math.max(run.answerIn, run.endedBy!), numbers).toBeLessThan(80);
+  }
 }, 60_000);
 
 it("opens no later with a tap 50 ms after the touch, before the frame has come, than with no frame at all", async () => {
