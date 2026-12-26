@@ -1407,11 +1407,12 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   // until the answer says the person is signed out (USE-148).
   const [offered, setOffered] = useState(!initialUrl);
   // The answer being waited for was asked for by a press, under the line
-  // shown then: the minute's limit, or (null) that the picture couldn't be
-  // shown. Until the answer shows, that line keeps its space, so "Try again"
-  // doesn't move under the finger, and "Sign in again" then takes the focus
-  // of the button it removes (USE-148). Null for the check made by itself.
-  const [pressedUnder, setPressedUnder] = useState<{ slowDown: SlowDown | null } | null>(null);
+  // shown then: the minute's limit, B28 when Tuckaway was busy (`busy`,
+  // USE-226), or "Couldn't show this image.". Until the answer shows, that
+  // line keeps its space, so "Try again" doesn't move under the finger, and
+  // "Sign in again" then takes the focus of the button it removes (USE-148).
+  // Null for the check made by itself.
+  const [pressedUnder, setPressedUnder] = useState<{ slowDown: SlowDown | null; busy: boolean } | null>(null);
   const [full, setFull] = useState(false);
   // Look A's moment 8 (docs/DESIGN.md, A6): a picture that arrives while its
   // box is on screen fades in over it. One already there when the page's
@@ -1443,9 +1444,9 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     if (asking.current || (pressed && phase === "loading")) return;
     asking.current = true;
     // A press only comes from the failed state, whose line is the minute's
-    // limit or "Couldn't show this image.": the day's limit, the image
+    // limit, B28 or "Couldn't show this image.": the day's limit, the image
     // allowance and signed out offer no button.
-    setPressedUnder(pressed ? { slowDown: slowed?.slowDown ?? null } : null);
+    setPressedUnder(pressed ? { slowDown: slowed?.slowDown ?? null, busy: busyAnswer } : null);
     // No <img> while the route is asked, so the picture is not requested twice.
     setPhase("checking");
     const result = await checkImage(browserFetch, id, owner);
@@ -1616,7 +1617,13 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
           // shown or read, and the answer is put in afresh, so it is
           // announced even when its words are the same.
           <div aria-hidden="true" className="invisible">
-            {kept.slowDown ? <SlowDownLine slowDown={kept.slowDown}>{pictureText(kept.slowDown)}</SlowDownLine> : <ErrorLine>Couldn&apos;t show this image.</ErrorLine>}
+            {kept.slowDown ? (
+              <SlowDownLine slowDown={kept.slowDown}>{pictureText(kept.slowDown)}</SlowDownLine>
+            ) : kept.busy ? (
+              <BusyLine>{BUSY_PICTURE_TEXT}</BusyLine>
+            ) : (
+              <ErrorLine>Couldn&apos;t show this image.</ErrorLine>
+            )}
           </div>
         ) : null}
         {phase === "failed" && slowed ? (
