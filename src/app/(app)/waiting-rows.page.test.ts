@@ -109,6 +109,8 @@ function server() {
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
 const rowOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
 const linkOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!;
+/** The list's own "Show more": never a row's Delete (USE-214). */
+const showMore = () => document.querySelector<HTMLButtonElement>("main section button:not([data-row-delete])")!;
 /** The polite status region that said `text`, drawn outside the list. */
 const regionSaying = (text: string) => [...document.querySelectorAll<HTMLElement>('[role="status"]')].find((element) => element.textContent === text);
 
@@ -244,7 +246,7 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
   it("turns a row from a \"Show more\" page too", async () => {
     const network = server();
     render(home("visible", { initial: { items: [item(2, { status: "ready", title: "Made-up ready page" })], nextCursor: "made-up-cursor" } }));
-    await act(async () => document.querySelector<HTMLButtonElement>("main section button")!.click());
+    await act(async () => showMore().click());
     await network.answerPage({ items: [item(1)] });
     network.world.finished[idOf(1)] = READY(1);
     await wait(10_000);
@@ -327,7 +329,7 @@ describe("a save on a device whose clock is slow (USE-336, QA's finding)", () =>
     await wait(10_000);
     expect(network.statusAsks()).toHaveLength(1);
     // Older rows, waiting, that no answer has named.
-    await act(async () => document.querySelector<HTMLButtonElement>("main section button")!.click());
+    await act(async () => showMore().click());
     await network.answerPage({ items: waiting(1, 30) });
     await saveNote("Another made-up note saved on a slow clock");
     await wait(10_000);
