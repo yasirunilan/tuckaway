@@ -328,7 +328,8 @@ describe("the token, shown once", () => {
 
   it("says a copy worked politely, and a failed copy as an alert", () => {
     const worked = render(reveal({ copy: "copied", copied: true, presses: 1 }));
-    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span[^>]*><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
+    // The line fades in as it appears, as "Saved." does (look A's moment 14), inside the region that stays.
+    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span data-fade-in="true" class="flex items-start gap-2"><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
     const failed = render(reveal({ copy: "failed", presses: 1 }));
     expect(failed).toMatch(/<div role="alert" class="empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t copy. Press and hold the token to select it, then copy it yourself.<\/span>/);
     // A second press says it again: the words change by a no-break space nobody sees or hears.

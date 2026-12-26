@@ -287,6 +287,8 @@ describe("2b, add Tuckaway to your authenticator app", () => {
 
   it("the copy results", () => {
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: true }))))).toContain("Copied. Paste it into your authenticator app.");
+    // The line fades in as it appears, as "Saved." does (look A's moment 14).
+    expect(sheet(render(run(withKey(), { type: "copied", ok: true })))).toMatch(/<p data-fade-in="true" class="flex items-start gap-2"><svg[\s\S]*?<\/svg><span>Copied. Paste it into your authenticator app.<\/span><\/p>/);
     expect(text(sheet(render(run(withKey(), { type: "copied", ok: false }))))).toContain("Couldn't copy. Press and hold the key to select it, then copy it yourself.");
     // A second press says it again: the words change by a no-break space nobody sees or hears.
     const twice = sheet(render(run(withKey(), { type: "copied", ok: true }, { type: "copied", ok: true })));

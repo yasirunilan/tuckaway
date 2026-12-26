@@ -724,7 +724,7 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
       {/* Its height is kept while empty, so nothing below moves when a result appears. Success is read out from the sheet's status region; failure is an alert. */}
       <div className="mt-2 min-h-5 text-label">
         {sheet.copy === "copied" ? (
-          <p className="flex items-start gap-2">
+          <p data-fade-in className="flex items-start gap-2">
             <CheckIcon className="mt-0.5" />
             <span>Copied. Paste it into your authenticator app.</span>
           </p>

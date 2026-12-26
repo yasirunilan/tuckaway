@@ -251,9 +251,9 @@
     animation: loading-band 1.6s linear 300ms infinite;
   }
 
-  /* Moment 9 again: the rows, or what shows in their place, replace the
-     loading bars with a fade (src/app/(app)/rows-arrive.tsx), and at once
-     with reduced motion. */
+  /* Moment 9 again: the rows, or what shows in their place, and the item
+     page's "Couldn't load this item" replace the loading bars with a fade
+     (src/app/(app)/rows-arrive.tsx), and at once with reduced motion. */
   .rows-arrive {
     animation: fade-in var(--motion-fast) var(--ease-arrive);
   }

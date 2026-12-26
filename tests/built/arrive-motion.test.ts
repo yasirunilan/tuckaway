@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
@@ -14,6 +15,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - home's rows fade in over 100ms as they replace the loading rows, once;
 // - the item page's parts, all but its heading, fade in the same way as they
 //   replace its loading state, once, while the heading is drawn at once;
+// - "Couldn't load this item" replaces it with the same fade, as one block,
+//   once, and "Page not found" at once;
 // - the loading bars' band waits 300ms, then crosses every 1.6s, linear: the
 //   page's colour at 50%, 40% of a bar wide, moved by its translate;
 // - a row saved on home starts on `accent-tint`, in light and in dark, which
@@ -21,11 +24,17 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   the rows below stay where they moved to, with focus left on Save;
 // - a failed save's error fades in over 100ms and never slides, with focus
 //   left in the field;
-// - the item page's picture fades in over 180ms when it arrives;
+// - the item page's picture fades in over 180ms when it arrives, and at 320px
+//   with 200% text its box keeps the 4:3 loading shape until then, takes
+//   the picture's shape in the frame its fade starts, and keeps it after;
 // - with "Remove animations" on, the saved row's colour fade still plays,
 //   and everything else shows at once, with the bars still.
 // The page's animations play at a hundredth of their speed, from the page's
-// load on, so that each check reads them while they are still under way.
+// load on, so that each check reads them while they are still under way. A
+// fade that replaces a loading state is also held where it is as soon as the
+// page shows what replaced it: the tab's load then waits for the page's
+// requests to settle, for up to ten seconds, about as long as the slowed fade
+// itself, so a read after that wait could find it over.
 // Each case has a Chrome of its own: with the Mac's display asleep, Chrome
 // for Testing stops drawing frames about a minute after it starts.
 // Needs `pnpm build`, the local stack, and Google Chrome or Chromium (README,
@@ -104,7 +113,10 @@ const PARTS = `
   const finishFirstLoad = () => { for (const a of document.getAnimations()) if (a.animationName === "fade-in") a.finish(); };
 `;
 
-/** A tab in front, 320px wide, signed in, on `page`, in `theme`, its animations slowed from the load on. */
+// Run in the page as soon as `until` holds, before the load's wait for the page's requests.
+const HOLD_ARRIVAL = `(() => { for (const a of document.getAnimations()) if (a.animationName === "fade-in") a.pause(); return true; })()`;
+
+/** A tab in front, 320px wide, signed in, on `page`, in `theme`, its animations slowed from the load on, and what replaced the loading state held at once (HOLD_ARRIVAL). */
 async function tabOn(page: string, until: string, options: { theme?: Theme; reduced?: boolean } = {}): Promise<ChromeTab> {
   const { theme = "light", reduced = false } = options;
   const tab = await chrome.newTab();
@@ -120,7 +132,7 @@ async function tabOn(page: string, until: string, options: { theme?: Theme; redu
   await tab.send("Animation.enable");
   await tab.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
   await tab.setCookies(app.base, user.jar);
-  await tab.open(`${app.base}${page}`, { until });
+  await tab.open(`${app.base}${page}`, { until, then: HOLD_ARRIVAL });
   return tab;
 }
 
@@ -373,6 +385,53 @@ describe("a picture arriving on the item page (USE-312)", () => {
     const tab = await home({ reduced: true });
     expect(await pictureArriving(tab)).toEqual({ motion: [], opacity: "1" });
   });
+
+  // The product owner's rule for this page until the picture's shape is known
+  // before it loads: its box changes size at most once, in the frame the
+  // picture starts to fade in, never in two steps and never after the fade.
+  it("at 320px with 200% text, its box keeps the 4:3 loading shape until the picture shows, takes the picture's shape once, in the frame its fade starts, and keeps it after the fade", async () => {
+    const tab = await home();
+    await tab.run(`(document.documentElement.style.fontSize = "200%", document.fonts.ready.then(() => true))`);
+    // Every answer takes 400ms more, so the loading box is drawn for a number of frames before the picture arrives.
+    await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 400, downloadThroughput: -1, uploadThroughput: -1 });
+    // In every frame from the tap on: the box's size, whether the picture is drawn in it, and whether its fade is under way.
+    await inPage(
+      tab,
+      `finishFirstLoad();
+       window.__frames = [];
+       const sample = () => {
+         const image = document.querySelector('main img[alt="Saved image"]');
+         if (image) {
+           const box = image.parentElement.getBoundingClientRect();
+           window.__frames.push({ width: box.width, height: box.height, shown: image.classList.contains("w-full"), fading: image.getAnimations().some((a) => a.transitionProperty === "opacity" && a.playState !== "finished") });
+         }
+         window.__sampling = requestAnimationFrame(sample);
+       };
+       window.__sampling = requestAnimationFrame(sample);
+       document.querySelector('main a[href="/items/${picture}"]').click();
+       return true;`,
+    );
+    await tab.waitFor(`window.__frames.filter((frame) => frame.shown).length >= 10`, "ten frames of the picture fading in");
+    await tab.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    const faded = await inPage<number>(tab, `for (const a of document.querySelector('main img[alt="Saved image"]').getAnimations()) a.finish(); return window.__frames.length;`);
+    await tab.waitFor(`window.__frames.length >= ${faded} + 10`, "ten frames after the fade");
+    const frames = await inPage<{ width: number; height: number; shown: boolean; fading: boolean }[]>(tab, `cancelAnimationFrame(window.__sampling); return window.__frames;`);
+
+    const first = frames.findIndex((frame) => frame.shown);
+    // The loading box was drawn, and then the picture, which stayed.
+    expect(first).toBeGreaterThan(0);
+    expect(frames.slice(first).filter((frame) => !frame.shown)).toEqual([]);
+    // The column is 288px wide at 320px, in every frame.
+    expect(new Set(frames.map((frame) => frame.width))).toEqual(new Set([288]));
+    // 4:3 until the picture shows, whatever the text size.
+    expect(new Set(frames.slice(0, first).map((frame) => frame.height))).toEqual(new Set([216]));
+    // From the frame the picture shows on, one size: the made-up picture's own, 1 by 1, at the column's width.
+    expect(new Set(frames.slice(first).map((frame) => frame.height))).toEqual(new Set([288]));
+    // In that frame the fade has started.
+    expect(frames[first].fading).toBe(true);
+    // After the fade, the box stays as it was.
+    expect(frames.slice(faded).filter((frame) => frame.fading || frame.height !== 288)).toEqual([]);
+  });
 });
 
 type Arrived = { classed: boolean; parts: { motion: Motion[]; opacity: string }[]; heading: Motion[]; opacity: string[] };
@@ -417,5 +476,99 @@ describe("the item page replacing its loading state (USE-312)", () => {
     expect(arrived.heading).toEqual([]);
     expect(arrived.opacity.filter((opacity) => opacity !== "1")).toEqual([]);
     await tab.waitFor(`document.querySelector("main .item-arrive") === null`, "the fade's class to go");
+  });
+});
+
+/** Holds every read of the items table while `during` runs, as a database that doesn't answer: the item page's read gives up after 5 seconds. */
+async function withItemsHeld<T>(during: () => Promise<T>): Promise<T> {
+  const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
+  let letGo = () => {};
+  const released = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  let taken = () => {};
+  const locked = new Promise<void>((resolve) => {
+    taken = resolve;
+  });
+  const holding = sql.begin(async (tx) => {
+    await tx`set local lock_timeout = '10s'`;
+    await tx`set local idle_in_transaction_session_timeout = '60s'`;
+    await tx`lock table public.items in access exclusive mode`;
+    taken();
+    await released;
+  });
+  try {
+    await Promise.race([locked, holding]);
+    return await during();
+  } finally {
+    letGo();
+    await holding;
+    await sql.end();
+  }
+}
+
+const COULD_NOT_LOAD = "Couldn't load this item";
+type Replaced = { heading: string | null; classed: boolean; motion: Motion[]; inside: Motion[]; opacity: string };
+
+/** Opens the picture's item page by its address while its read can't be answered, and reads "Couldn't load this item" as it replaces the loading state, its fade held at the start. */
+async function errorArriving(options: { reduced?: boolean } = {}): Promise<{ tab: ChromeTab; replaced: Replaced }> {
+  const tab = await withItemsHeld(() => tabOn(`/items/${picture}`, `[...document.querySelectorAll("main h1")].some((h1) => h1.textContent === ${JSON.stringify(COULD_NOT_LOAD)})`, options));
+  const replaced = await inPage<Replaced>(
+    tab,
+    `const alert = document.querySelector('main section[role="alert"]');
+     const block = alert.parentElement;
+     const motion = on(block);
+     hold(motion, 0);
+     return { heading: alert.querySelector("h1")?.textContent ?? null, classed: block.classList.contains("rows-arrive"), motion: motion.map(info), inside: [alert, ...alert.querySelectorAll("*")].flatMap(on).map(info), opacity: getComputedStyle(block).opacity };`,
+  );
+  return { tab, replaced };
+}
+
+describe("the item page's error replacing its loading state (USE-312)", () => {
+  it(`"${COULD_NOT_LOAD}" fades in over 100ms as one block, as home's error does, and the fade's class goes once it has played`, async () => {
+    const { tab, replaced } = await errorArriving();
+    expect(replaced).toEqual({
+      heading: COULD_NOT_LOAD,
+      classed: true,
+      motion: [
+        {
+          name: "fade-in",
+          on: "div",
+          ms: 100,
+          delay: 0,
+          forever: false,
+          easing: "linear",
+          frames: [
+            { offset: 0, easing: ARRIVE, opacity: "0" },
+            { offset: 1, easing: ARRIVE, opacity: "1" },
+          ],
+          moves: false,
+        },
+      ],
+      inside: [],
+      opacity: "0",
+    });
+    await inPage(tab, `finishFirstLoad(); return true;`);
+    await tab.waitFor(`document.querySelector("main .rows-arrive") === null && document.querySelector('main section[role="alert"]') !== null`, "the fade's class to go");
+  });
+
+  it(`with "Remove animations" on, "${COULD_NOT_LOAD}" shows at once, and the fade's class goes as it is drawn`, async () => {
+    const { tab, replaced } = await errorArriving({ reduced: true });
+    expect(replaced).toMatchObject({ heading: COULD_NOT_LOAD, motion: [], inside: [], opacity: "1" });
+    await tab.waitFor(`document.querySelector("main .rows-arrive") === null`, "the fade's class to go");
+  });
+
+  it('"Page not found" replaces it at once, with no fade', async () => {
+    const tab = await tabOn(`/items/${randomUUID()}`, `[...document.querySelectorAll("main h1")].some((h1) => h1.textContent === "Page not found")`);
+    const shown = await inPage<{ fades: Motion[]; opacity: string[] }>(
+      tab,
+      `const h1 = [...document.querySelectorAll("main h1")].find((h1) => h1.textContent === "Page not found");
+       const around = [];
+       for (let element = h1; element; element = element.parentElement) around.push(element);
+       const fades = document.getAnimations().filter((a) => a.animationName === "fade-in" || a.effect?.getKeyframes().some((frame) => "opacity" in frame));
+       return { fades: fades.map(info), opacity: [...around, ...h1.closest("main").querySelectorAll("*")].map((element) => getComputedStyle(element).opacity) };`,
+    );
+    expect(shown.fades).toEqual([]);
+    expect(shown.opacity.filter((opacity) => opacity !== "1")).toEqual([]);
   });
 });

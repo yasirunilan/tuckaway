@@ -220,7 +220,7 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
       <div className="mt-2 min-h-5 text-label">
         <p role="status" className="empty:hidden">
           {sheet.copy === "copied" ? (
-            <span className="flex items-start gap-2">
+            <span data-fade-in className="flex items-start gap-2">
               <CheckIcon className="mt-0.5" />
               <span>Copied. Paste it into your device now.{again}</span>
             </span>

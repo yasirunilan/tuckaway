@@ -39,6 +39,7 @@ import { useBlobAddress } from "../../blob-address";
 import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
+import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
@@ -126,19 +127,26 @@ function SectionLabel({ id, children }: { id?: string; children: string }) {
   );
 }
 
-/** Shown in place of the item when it could not be read. */
+/**
+ * Shown in place of the item when it could not be read. It replaces the
+ * loading bars as home's error replaces its own, fading in over 100ms as one
+ * block, once (look A's moment 9; docs/DESIGN.md, A5), and at once with
+ * reduced motion.
+ */
 export function ItemLoadError() {
   const router = useRouter();
   const { state } = useSave();
   if (state.stale) return <StaleNotice />;
   return (
-    <section className="px-6 pt-[120px] md:px-0" role="alert">
-      <h1 className="font-serif text-heading font-medium">Couldn&apos;t load this item</h1>
-      <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
-      <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
-        Try again
-      </Button>
-    </section>
+    <RowsArrive>
+      <section className="px-6 pt-[120px] md:px-0" role="alert">
+        <h1 className="font-serif text-heading font-medium">Couldn&apos;t load this item</h1>
+        <p className="mt-3 text-body-sm text-muted">Check your connection and try again.</p>
+        <Button variant="outlined" onClick={() => router.refresh()} className="mt-6">
+          Try again
+        </Button>
+      </section>
+    </RowsArrive>
   );
 }
 
