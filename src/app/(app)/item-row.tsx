@@ -397,7 +397,19 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
   // nothing else from the item. An image still on its way has no page yet.
   const href = item.status === "uploading" ? null : itemPath(item.id);
   const opens = useFirstFrame(item, href, firstFrame);
-  if (item.unreadable) return <UnreadableRow item={item} now={now} timeZone={timeZone} firstFrame={firstFrame} tintClass={tintClass} tintRow={tintRow} />;
+  // Its text is called, not drawn as its own component: a row that turns
+  // "can't be shown" by itself keeps its `li` and its link, and so focus (USE-336).
+  if (item.unreadable) {
+    // Its own page even while it uploads, as this row has always had.
+    const page = itemPath(item.id);
+    return (
+      <SwipeRow item={item} link={page !== null} className={`${ROW} ${tintClass}`} attach={tintRow}>
+        {unreadableText({ item, page, now, timeZone, opens })}
+        {/* The kind's placeholder, never the picture. */}
+        {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
+      </SwipeRow>
+    );
+  }
   const view = rowView(item);
   const Icon = KIND_ICON[item.kind];
   const time = item.status === "uploading" ? "" : relativeTime(item.createdAt, now, timeZone);
@@ -502,15 +514,18 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
  * The words are the app's, so they are in the app's sans and never in the
  * serif of saved titles, where they could pass for a title someone saved.
  * They are never cut: at large text sizes they wrap whole and the row grows.
+ *
+ * Its elements are the other rows' in the same places (the `li`, then the
+ * text's `div`, its `p` and the link). `ItemRow` draws its row, a `SwipeRow`
+ * with its Delete (USE-214), with the arrival tint from `ItemRow`'s own
+ * `useArrivalTint`, and calls this for its text as a plain function, which
+ * uses no hooks, with what its link does for the first frame from
+ * `ItemRow`'s own `useFirstFrame`.
  */
-type Tint = ReturnType<typeof useArrivalTint>;
-
-function UnreadableRow({ item, now, timeZone, firstFrame = false, tintClass, tintRow }: Pick<ItemRowProps, "item" | "now" | "timeZone" | "firstFrame"> & { tintClass: Tint[0]; tintRow: Tint[1] }) {
+function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps, "item" | "now" | "timeZone"> & { page: string | null; opens: ReturnType<typeof useFirstFrame> }) {
   const Icon = KIND_ICON[item.kind];
   const kindLabel = rowView(item).kindLabel;
   const time = relativeTime(item.createdAt, now, timeZone);
-  const href = itemPath(item.id);
-  const opens = useFirstFrame(item, href, firstFrame);
   const title = (
     <>
       <span className="sr-only">{kindLabel}: </span>
@@ -518,34 +533,30 @@ function UnreadableRow({ item, now, timeZone, firstFrame = false, tintClass, tin
     </>
   );
   return (
-    <SwipeRow item={item} link={href !== null} className={`${ROW} ${tintClass}`} attach={tintRow}>
-      <div className="min-w-0 flex-1">
-        <p className="text-body-sm font-medium text-muted">
-          {href ? (
-            <Link ref={focusShowsWholeRow} href={href} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
-              {title}
-            </Link>
-          ) : (
-            title
-          )}
-        </p>
-        <p className="mt-1 overflow-hidden text-meta text-muted">
-          <span className="-ml-4 flex flex-wrap items-center">
+    <div className="min-w-0 flex-1">
+      <p className="text-body-sm font-medium text-muted">
+        {page ? (
+          <Link ref={focusShowsWholeRow} href={page} prefetch={false} {...opens} className="outline-none after:absolute after:inset-0 after:z-1">
+            {title}
+          </Link>
+        ) : (
+          title
+        )}
+      </p>
+      <p className="mt-1 overflow-hidden text-meta text-muted">
+        <span className="-ml-4 flex flex-wrap items-center">
+          <MetaPart>
+            <Icon />
+            {kindLabel}
+          </MetaPart>
+          {time ? (
             <MetaPart>
-              <Icon />
-              {kindLabel}
+              <time dateTime={item.createdAt}>{time}</time>
             </MetaPart>
-            {time ? (
-              <MetaPart>
-                <time dateTime={item.createdAt}>{time}</time>
-              </MetaPart>
-            ) : null}
-          </span>
-        </p>
-      </div>
-      {/* The kind's placeholder, never the picture. */}
-      {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
-    </SwipeRow>
+          ) : null}
+        </span>
+      </p>
+    </div>
   );
 }
 

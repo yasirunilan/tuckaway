@@ -229,3 +229,51 @@ describe("20261223150000_stop_in_deletion_order.sql", () => {
     expect(inOrder).not.toMatch(/^\s*(create|drop) trigger\b/im);
   });
 });
+
+// USE-336 (decision 237): the request kind 'status'. The counter, the
+// deletion and the stop each learn the kind, and keep the rest of their
+// source word for word, comments included, and their grants.
+describe("20261223170000_status_requests.sql", () => {
+  const status = migration("20261223170000_status_requests.sql");
+  const six = "array['capture', 'export', 'image', 'item', 'review', 'search']";
+  const seven = "array['capture', 'export', 'image', 'item', 'review', 'search', 'status']";
+
+  it.each([
+    ["private.count_request_units", "20261220120000_review_account.sql", "('search', 'export', 'item', 'capture', 'image', 'review', 'status')", "('search', 'export', 'item', 'capture', 'image', 'review')"],
+    ["private.delete_account_now", "20261223100000_delete_account_identities_first.sql", seven, six],
+    ["private.stop_account", "20261223150000_stop_in_deletion_order.sql", seven, six],
+  ])("copies %s from %s, adding only the kind 'status' to its list", (name, source, made, was) => {
+    const copy = definition(status, name);
+    expect(copy.split(made).length - 1).toBe(1);
+    expect(copy.replace(made, was)).toBe(definition(migration(source), name).replace(/^create function/, "create or replace function"));
+  });
+
+  it("is the newest definition of each, so the copies are of their latest bodies", () => {
+    const dir = path.join(process.cwd(), "supabase", "migrations");
+    const files = readdirSync(dir)
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    for (const name of ["private.count_request_units", "private.delete_account_now", "private.stop_account"]) {
+      const pattern = new RegExp(`^create (or replace )?function ${name.replace(".", "\\.")}\\(`, "m");
+      expect(files.filter((file) => pattern.test(migration(file))).at(-1), name).toBe("20261223170000_status_requests.sql");
+    }
+  });
+
+  it("allows the kind in the table's check, and keeps the three functions' grants as they were", () => {
+    expect(status).toContain(
+      "alter table private.request_counts\n  drop constraint request_counts_kind_check,\n  add constraint request_counts_kind_check check (kind in ('search', 'export', 'item', 'capture', 'image', 'review', 'status'));",
+    );
+    const grants = status.split("\n").filter((line) => /^(?:grant|revoke)\b/.test(line));
+    expect(grants).toEqual([
+      "revoke all on function private.count_request_units(uuid, text, integer, integer, integer) from public, anon, authenticated, service_role;",
+      "grant execute on function private.count_request_units(uuid, text, integer, integer, integer) to service_role;",
+      "revoke all on function private.delete_account_now(uuid) from public, anon, authenticated, service_role;",
+      "revoke all on function private.stop_account(text) from public, anon, authenticated, service_role;",
+    ]);
+    for (const line of grants.slice(0, 2)) expect(migration("20261220120000_review_account.sql")).toContain(line);
+    expect(migration("20261223100000_delete_account_identities_first.sql")).toContain(grants[2]);
+    expect(migration("20261223150000_stop_in_deletion_order.sql")).toContain(grants[3]);
+    expect(status).not.toMatch(/^\s*(create|drop) (table|trigger|policy)\b/im);
+    expect(status).not.toMatch(/^create (or replace )?function public\.take_request\(/m);
+  });
+});
