@@ -28,7 +28,7 @@ Designed overnight on 19 December 2026, while the owner was asleep; the owner ma
 
 Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
 
-Designed on 22 December 2026, not built, with the words awaiting the owner's approval: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
+Designed on 22 December 2026 and built in USE-162's pull request 1, with the words the owner approved word for word on 26 December 2026: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
 
 Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
@@ -7956,7 +7956,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 ## Tuckaway is busy (USE-162)
 
-*Designer, 22 December 2026* (the comment "Design: busy (USE-162)" on USE-162), against main at `4f4371c`, fitted to the architect's plan (comment 04b915ca on USE-162, "Pull request 1: busy", as edited later on 22 December) and to the issue as the product owner split and edited it the same day. Not built. The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository.
+*Designer, 22 December 2026* (the comment "Design: busy (USE-162)" on USE-162), against main at `4f4371c`, fitted to the architect's plan (comment 04b915ca on USE-162, "Pull request 1: busy", as edited later on 22 December) and to the issue as the product owner split and edited it the same day. Built in pull request 1, with W1 and the words B1 to B14 word for word. The designer checked wrapping at 320px with 200% text, in light and dark, in a throwaway mock built from this file's tokens. The mock is not in the repository. On 26 December 2026 the designer checked the built busy page the same way, against pull request 1 at `119db1f5`, and it matches section 1.
 
 Sometimes a session can't be refreshed. Either the sign-in service turns the refresh away because the project's refresh allowance is used up (threat 253), or the service is down or can't be reached (threat 124). When that happens, Tuckaway keeps the session and says it is busy, in the place where something didn't happen. It carries on once the service answers again. After a used-up allowance, that is usually within a minute. A save made meanwhile waits, or stays on screen. It is never lost to a sign-out.
 
@@ -7972,7 +7972,7 @@ USE-162 covers the busy page, search, "Show more", the add sheet, the share page
 
   Busy never sends a sign-in code or asks for one.
 * **One phrase everywhere: "Tuckaway is busy".** Headings say "Tuckaway is busy". Sentences say "Tuckaway is busy right now.", after the place's own lead where there is one, then what is kept and what to do. Nothing starts with "Sign-in", so nobody reads it as being signed out. It names no cause, so the same words fit a used-up allowance and an outage. This is the same voice as the code steps' busy notices (USE-122, agreed with its designer).
-* **The words make no promise about the session** (the plan, 1g). They never say "You're still signed in". The same page shows when the service gave no answer about the session, so that can't be promised. The page shows it instead: there is no sign-in form, and there is a "Sign out" button. The owner may still choose the issue's first wording, as choice W2 in [the words](#words-for-the-owners-approval-use-162).
+* **The words make no promise about the session** (the plan, 1g). They never say "You're still signed in". The same page shows when the service gave no answer about the session, so that can't be promised. The page shows it instead: there is no sign-in form, and there is a "Sign out" button. The owner chose W1 on 22 December 2026, so the issue's first wording, choice W2 in [the words](#words-for-the-owners-approval-use-162), is not used.
 * **A page opened while busy shows the busy page at its own address,** not the sign-in page. The proxy draws it, and its "Try again" loads the same address. This is variant A below.
 * **The busy page never checks by itself.** Each check would be one more refresh request, using up the allowance it waits for (the plan, 1e).
 * **A press on a page that is already open** leaves the page as it is. One busy line goes in that place's own error slot, in the Notice style (the clock and `pending`, never `danger`). The control stays usable.
@@ -8233,7 +8233,7 @@ Proposed for the places USE-226 covers, which keep their own words in USE-162. T
 
 ### Words for the owner's approval (USE-162)
 
-Every new word in USE-162. The leads "Couldn't load more." and "Couldn't save.", and the buttons "Try again" and "Sign out", are existing words.
+Every new word in USE-162. The leads "Couldn't load more." and "Couldn't save.", and the buttons "Try again" and "Sign out", are existing words. The owner approved every word in the table, word for word, on 26 December 2026 (comment 54ed6d35 on USE-162). They are built in `src/lib/auth/busy-words.ts`.
 
 | # | Where | Words |
 |---|---|---|
@@ -8259,7 +8259,7 @@ Every new word in USE-162. The leads "Couldn't load more." and "Couldn't save.",
 | W1 | B1 to B14 as above. Nothing says whether the person is signed in. The busy page shows it instead: no sign-in form, and a "Sign out" button | **Recommended,** with the architect |
 | W2 | As W1, except on the busy page. B3 there becomes "You're still signed in. Wait a minute, then try again." B5 becomes "You're still signed in. What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again." Search and the lines on open pages stay as in W1: the page around them shows the person is signed in | The issue's first wording. The architect advises against it. The same page shows when the service gave no answer about the session, or when it already ended on another device, so it can't always be promised |
 
-The issue's Done when 2 fits either choice, and USE-226 follows the one the owner makes.
+The owner took W1 on 22 December 2026 (comment 898fbca7 on USE-162). The issue's Done when 2 fits either choice, and USE-226 follows W1.
 
 ### For the architect and the developer (USE-162)
 
@@ -8297,7 +8297,7 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
   * Settings, the item page, account deletion, starting an import, the export's count before it starts, and pictures moved to [Later (USE-226)](#later-use-226), as the issue was split.
   * The export's busy words while it builds are back in this issue (B13 and B14), as the plan's 1g.6 and the issue's Done when 3 say.
   * The busy page carries no script at any address, and the share line no longer has to change with USE-208. The plan's later edit on 22 December replaced the script first agreed with the service worker's own page (des110's option A).
-* **Still open:** only the owner's approval of the words, and the choice between W1 and W2.
+* **Decided since:** the owner took W1 on 22 December 2026 and approved the words word for word on 26 December 2026. Nothing is still open.
 
 ### Decisions to confirm (USE-162)
 
@@ -8310,7 +8310,7 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
   * "while this screen is open" in the add sheet.
 * **The architect's, which the design follows:** the proxy draws the busy page in system fonts, it never checks by itself, and "Sign out" works while busy.
 * **The product owner's, which the design follows:** the export's busy wait and its words are in this issue (Done when 3, edited on 22 December). Its count before it starts waits for USE-226.
-* **The owner's:** the words in the table, word for word, and W1 or W2.
+* **The owner's:** the words in the table, word for word, and W1 or W2. Both are decided: W1 on 22 December 2026 (898fbca7), and the words on 26 December 2026 (54ed6d35).
 
 ## Accessibility checks
 
