@@ -21,7 +21,8 @@ export type Sheet =
   | { step: "create"; label: string; error: CreateError | null; busy: boolean }
   /**
    * `token` is the plain token, held here and nowhere else, and only until
-   * the sheet closes. `copy` is the result of the latest press of "Copy
+   * the sheet closes. The sheet draws it on for its slide out, and then lets
+   * it go (USE-332). `copy` is the result of the latest press of "Copy
    * token", `copied` whether any press has worked, and `presses` counts them
    * so that the same result is read out again on the next press.
    */
