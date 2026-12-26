@@ -14,6 +14,9 @@ import { resetOpened } from "@/lib/items/opened";
 // at each width and text size is checked by hand in a browser
 // (docs/ARCHITECTURE.md, "How behaviour is tested").
 
+// Opening the sheet warms the save's function with a request of its own
+// (USE-172), which these tests leave out.
+vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
 // Outside the App Router a Link has no router to talk to; a plain link keeps its address and its attributes, and a press calls its onNavigate.
 vi.mock("next/link", () => ({
   default: ({ href, children, className, onNavigate }: { href: unknown; children?: ReactNode; className?: string; onNavigate?: () => void }) =>

@@ -1,7 +1,7 @@
 import { isUuid } from "./cursor";
 import { resetItemFrame } from "./item-frame";
 import { forgetHome } from "./kept-home";
-import type { ItemKind, ListItem, TitleSource } from "./summary";
+import { isStored, type ItemKind, type ListItem, type TitleSource } from "./summary";
 
 // What the list and the item page tell each other, in this document's memory
 // and nowhere else: never in the address, never in storage. A reload, a
@@ -207,16 +207,17 @@ export function seenFor(owner: string): ReadonlyMap<string, SeenRow> {
 }
 
 /**
- * The rows with what the item page has since seen of them laid over. An image
- * still uploading is left alone. Where the title came from is laid over only
- * the rows that carry it: search results. `older` is not laid over: what was
- * seen of a row before the server sent it again (`seenBefore`).
+ * The rows with what the item page has since seen of them laid over. A row
+ * the server hasn't stored, still saving or not saved, is left alone. Where
+ * the title came from is laid over only the rows that carry it: search
+ * results. `older` is not laid over: what was seen of a row before the
+ * server sent it again (`seenBefore`).
  */
 export function withSeen<Row extends ListItem>(rows: Row[], seenRows: ReadonlyMap<string, SeenRow>, older: ReadonlyMap<string, SeenRow> = NOTHING): Row[] {
   if (seenRows.size === 0) return rows;
   return rows.map((row) => {
     const now = seenRows.get(row.id);
-    if (!now || now === older.get(row.id) || row.status === "uploading") return row;
+    if (!now || now === older.get(row.id) || !isStored(row.status)) return row;
     const { titleFrom, ...shown } = now;
     return "titleFrom" in row ? { ...row, ...shown, titleFrom } : { ...row, ...shown };
   });

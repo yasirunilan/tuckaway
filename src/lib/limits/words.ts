@@ -39,8 +39,9 @@ export type LimitIcon = "pause" | "info";
 export type TimeOptions = { timeZone?: string; locale?: string };
 
 /**
- * The add sheet's error slot. `hasText`: whether the sheet's field holds
- * text, which an image refused for space could still be saved as a note.
+ * The add sheet's error slot, in a sheet that came back to copy first
+ * (USE-172). `hasText`: whether the sheet's field holds text, which an image
+ * refused for space could still be saved as a note.
  */
 export function sheetLimitText(refusal: LimitRefusal, now: number, options: TimeOptions = {}, hasText = false): { icon: LimitIcon; text: string } {
   if (refusal.outcome === "storage_full") {
@@ -56,6 +57,27 @@ export function sheetLimitText(refusal: LimitRefusal, now: number, options: Time
   }
   const limit = refusal.limit === null ? "its limit of items" : `its limit of ${items(refusal.limit)}`;
   return { icon: "info", text: `Couldn't save: your library has reached ${limit}. Delete items you don't need to make room.` };
+}
+
+/**
+ * Why a row on home is "Not saved" for one of the limits (USE-172): the
+ * sheet's words without their opening "Couldn't save:", which the row's
+ * status says. Space gives the words the sheet has for an empty field: the
+ * row has none.
+ */
+export function rowLimitText(refusal: LimitRefusal, now: number, options: TimeOptions = {}): { icon: LimitIcon; text: string } {
+  if (refusal.outcome === "storage_full") {
+    const space = refusal.limitBytes === null ? "" : ` (${limitMb(refusal.limitBytes)})`;
+    return { icon: "info", text: `There isn't enough space left for images${space}. Delete images you don't need to make room.` };
+  }
+  if (refusal.outcome === "daily_limit" || refusal.outcome === "import_cap") {
+    // Home never names an import, so the cap (USE-189) never reaches it. If it did: the day's words without a number.
+    const number = refusal.outcome === "daily_limit" ? refusal.limit : null;
+    const limit = number === null ? "the daily limit of new items" : `the daily limit of ${n(number)} new items`;
+    return { icon: "pause", text: `You've reached ${limit}. You can save again from ${localTime(refusal.resetsAt, now, options)}.` };
+  }
+  const limit = refusal.limit === null ? "its limit of items" : `its limit of ${items(refusal.limit)}`;
+  return { icon: "info", text: `Your library has reached ${limit}. Delete items you don't need to make room.` };
 }
 
 /** The share page's "Not saved" state for a limit: its heading and paragraph. */

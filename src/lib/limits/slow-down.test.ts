@@ -9,9 +9,10 @@ import {
   parseSlowDown,
   pictureText,
   readSlowDown,
+  rowSlowDownText,
   searchSlowDownView,
-  sheetSlowDownText,
   shareSlowDownView,
+  sheetSlowDownText,
   type SlowDown,
 } from "./slow-down";
 import { limitEnd } from "./words";
@@ -70,6 +71,15 @@ describe("the words", () => {
   it("for the add sheet", () => {
     expect(sheetSlowDownText(minute, UTC)).toEqual({ icon: "error", text: "Couldn't save: too many requests at once. Wait a minute, then try again." });
     expect(sheetSlowDownText(day, UTC)).toEqual({ icon: "pause", text: "Couldn't save: too many requests from your account today. You can save again from 1:00 AM tomorrow." });
+  });
+
+  // USE-172: the add sheet closes at the tap, so the refusal shows on the
+  // row that stays "Not saved": the sheet's words without "Couldn't save:".
+  it("for a row on home that isn't saved", () => {
+    expect(rowSlowDownText(minute, AT, UTC)).toEqual({ icon: "error", text: "Too many requests at once. Wait a minute, then try again." });
+    expect(rowSlowDownText(day, AT, UTC)).toEqual({ icon: "pause", text: "Too many requests from your account today. You can save again from 1:00 AM tomorrow." });
+    // Still shown after midnight, it says today.
+    expect(rowSlowDownText(day, Date.parse(day.resetsAt) - 1000, UTC).text).toBe("Too many requests from your account today. You can save again from 1:00 AM today.");
   });
 
   it("for the share page", () => {

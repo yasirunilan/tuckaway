@@ -111,6 +111,9 @@ describe("toDetail", () => {
     ["an id that is not a UUID", { id: "x" }],
     ["an unknown kind", { kind: "video" }],
     ["an unknown status", { status: "uploading" }],
+    // USE-172: the statuses that exist only in the browser never come from the server.
+    ["a status only the browser has", { status: "saving" }],
+    ["a status only the browser has", { status: "not_saved" }],
     ["a time in another form", { createdAt: "yesterday" }],
     ["a title that is not text", { title: { __html: "<b>" } }],
     ["a note that is not text", { note: 7 }],

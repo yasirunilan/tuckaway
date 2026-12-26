@@ -11,6 +11,8 @@ import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
+import { SaveProvider } from "../save-provider";
+import { WhenCurrent } from "../top-bar-actions";
 import { gaveWayText, ImportScreen } from "./import-screen";
 
 // The import page on a page that is left and shown again (USE-149). The
@@ -79,8 +81,18 @@ vi.mock("@/lib/save/prepare", () => ({ prepareImage: () => prepare.answer!() }))
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const NOW = Date.parse("2026-12-10T12:00:00Z");
 
+// With a mark that shows while the tab is current, as the top bar's actions do.
 const page = (mode: "visible" | "hidden") =>
-  createElement(Activity, { mode } as ActivityProps, createElement(ImportScreen, { owner: OWNER, skipAiByDefault: false, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }));
+  createElement(
+    Activity,
+    { mode } as ActivityProps,
+    createElement(
+      SaveProvider,
+      null,
+      createElement(WhenCurrent, null, createElement("span", { id: "tab-current" })),
+      createElement(ImportScreen, { owner: OWNER, skipAiByDefault: false, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }),
+    ),
+  );
 
 /** Three screenshots: shots 1 to 3, or three others from `from` on. */
 const shots = (from = 1) => [from, from + 1, from + 2].map((n) => new File([new Uint8Array([n, 2, 3])], `shot-${n}.png`, { type: "image/png", lastModified: n }));
@@ -1220,14 +1232,21 @@ describe("the import page, shown again on an import it can't carry on", () => {
     await settle();
     await user.upload(picker(), shots());
     await settle();
+    expect(document.getElementById("tab-current")).not.toBeNull();
     await user.click(button("Import 3 images"));
     await settle();
     expect(heading()).toBe("Import stopped");
+    // The whole tab is out of date (USE-172), so home brings back what isn't saved before any reload.
+    expect(document.getElementById("tab-current")).toBeNull();
     // The other account's page cleared this account's records, and left one of its own.
     recordOfShots();
     await leaveAndComeBack(view);
     expect(heading()).toBe("Import stopped");
-    expect(button("Reload")).toBeTruthy();
+    // Nothing added on home waits, so it loads the page again.
+    const reload = vi.spyOn(window.location, "reload").mockImplementation(() => {});
+    await user.click(button("Reload"));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(router.push).not.toHaveBeenCalled();
   });
 });
 
@@ -1849,7 +1868,8 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const check = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", check);
-    render(createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }));
+    // Inside the shared state of saves, as the app's layout draws every page since USE-172.
+    render(createElement(SaveProvider, null, createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null })));
     await settle();
     settingsServer.get.mockRejectedValue(new Error("session_busy"));
     await user.click(button("Try again"));
