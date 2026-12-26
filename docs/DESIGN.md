@@ -8001,11 +8001,11 @@ It builds on USE-172's design for live refresh. That is section 5, "Changing by 
 
 ### 5. When home stops asking
 
-What follows is the plan's, as it stands at 18:44 UTC:
+What follows is the plan's of 25 December 2026, with the product owner's ruling on failed asks of 26 December 2026 (d1c5cb0f):
 
 * **It stops asking** when no row waits, when home is hidden, when the page is out of date, on an answer that finds the person signed out or is refused for the account (401 or 403), and while the database isn't upgraded yet.
-* **It waits, then asks again,** when a minute's or a day's limit is reached, until the time the answer gives (line 5). After an ask that fails, it waits 16, 32, then 60 seconds, then 14 minutes for each failure after that, and never less than it would wait after an answer. When the connection returns after a failure, it asks at once, but only once until an answer comes, and only while it still asks every 10 seconds. It slows down after 10 minutes, and while reading is paused it asks at most 5 times an hour (line 4).
-* **It asks again at once** when the tab comes to the front, when home is shown again, when the connection returns as above, when a new save is answered, and when a pause's known end passes.
+* **It waits, then asks again,** when a minute's or a day's limit is reached, until the time the answer gives (line 5). After an ask that fails or is turned away by a limit, it waits 16, 32, then 60 seconds, then 14 minutes after the fourth such ask in a row and every later one, but never less than it would wait after an answer, so once it has slowed down such an ask also waits 14 minutes. A turned-away ask still waits until the time its answer gives, if that is later. It slows down after 10 minutes, and while reading is paused it asks at most 5 times an hour (line 4). So a tab left on screen all day, with nothing new saved, asks at most about 170 times a day, whatever the answers, and after one failed ask once it has slowed down, a finished row can take about 28 minutes to turn (line 1's note).
+* **It asks again sooner** at these times, though never before the time a limit's answer gives. When the tab comes to the front, it asks at once, or 10 seconds after the last answer if that is later, even while it is waiting after a failed ask. When home is shown again, it reads its first page again, as today, and asks about its other waiting rows at the same times. When the connection returns after a failed or turned-away ask, it asks at the same times, but only while it still asks every 10 seconds, and only once until an answer it can use comes. After a new save is answered, it asks within 10 seconds, unless a limit's wait, a pause or a wait after a failed ask holds it. When a pause's known end passes, it asks then, but never sooner than 13 minutes after the previous answer.
 
 On screen, through all of these:
 
