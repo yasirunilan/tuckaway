@@ -37,9 +37,16 @@ type Options = {
   say(text: string): void;
 };
 
-/** The rows of `items` that wait and that the server has stored. An image still uploading isn't stored yet. */
+/**
+ * The rows of `items` that wait and that the server has stored. An image
+ * still uploading isn't stored yet. A row saved in this visit keeps its
+ * place among this visit's saves (`savedHere`) until the server's copy of it
+ * takes its place.
+ */
 function waitingOf(items: readonly ListItem[]): WaitingRow[] {
-  return items.filter((item) => item.status === "pending").map((item) => ({ id: item.id, kind: item.kind, createdAt: item.createdAt }));
+  return items
+    .filter((item) => item.status === "pending")
+    .map((item) => ({ id: item.id, kind: item.kind, createdAt: item.createdAt, ...(item.savedHere === undefined ? {} : { savedHere: item.savedHere }) }));
 }
 
 /**

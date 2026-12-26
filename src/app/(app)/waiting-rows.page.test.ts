@@ -1,10 +1,11 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetLiveHalt } from "@/lib/items/live";
 import { handOffFor, resetOpened, type SeenRow } from "@/lib/items/opened";
 import { toListItem, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
+import type { ShrunkImage } from "@/lib/save/shrink";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { AddControl } from "./add-control";
@@ -23,6 +24,11 @@ vi.mock("next/link", () => ({
     createElement("a", { href: String(href), className, onClick: (event: Event) => (event.preventDefault(), onNavigate?.()) }, children),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, replace() {} }) }));
+// A chosen image is made smaller at once, with no small copy to send.
+vi.mock("@/lib/save/shrink", async (original) => ({
+  ...(await original<typeof import("@/lib/save/shrink")>()),
+  shrinkImage: async (): Promise<ShrunkImage> => ({ blob: new Blob(["x"], { type: "image/webp" }), contentType: "image/webp", width: 10, height: 10, small: null }),
+}));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const OTHER = "22222222-2222-4222-8222-222222222222";
@@ -73,9 +79,16 @@ function server() {
   const asked: { path: string; ids: string[]; account: string | null; at: number }[] = [];
   const pages: ((response: Response) => void)[] = [];
   const world = { finished: {} as Finished, reply: null as Reply | null, owner: OWNER };
+  /** The ids of the items saved through the sheet, in order. */
+  const saved: string[] = [];
   vi.stubGlobal("fetch", (input: string, init: RequestInit) => {
     const url = new URL(input, "https://tuckaway.example");
     asked.push({ path: url.pathname, ids: url.searchParams.getAll("id"), account: new Headers(init.headers).get("x-tuckaway-account"), at: Date.now() });
+    if (url.pathname === "/api/capture/upload") return Promise.resolve(new Response(null, { status: 201 }));
+    if (url.pathname === "/api/capture") {
+      saved.push((JSON.parse(String(init.body)) as { id: string }).id);
+      return Promise.resolve(Response.json({ skipAi: false }, { status: 201 }));
+    }
     if (url.pathname !== "/api/items/status") return new Promise<Response>((resolve) => pages.push(resolve));
     if (world.reply) return Promise.resolve(Response.json(world.reply.body ?? {}, { status: world.reply.status ?? 200, headers: world.reply.headers }));
     const items = url.searchParams.getAll("id").map((id) => (world.finished[id] ? { id, status: world.finished[id].status, savedAt: "2026-12-05T12:50:00.000000Z", row: world.finished[id] } : { id, status: "pending", savedAt: "2026-12-05T12:59:00.000000Z" }));
@@ -84,6 +97,7 @@ function server() {
   return {
     asked,
     world,
+    saved,
     statusAsks: () => asked.filter((one) => one.path === "/api/items/status"),
     async answerPage(body: Record<string, unknown>) {
       pages.shift()?.(Response.json({ importBacklog: null, budget: null, owner: OWNER, nextCursor: null, ...body }));
@@ -121,6 +135,28 @@ function drawnFinished(n: number, row: SeenRow): string {
   const html = rowOf(n).outerHTML;
   view.unmount();
   return html;
+}
+
+/** Saves a note through the add sheet, as a person does: its row is the one this page builds. */
+async function saveNote(text: string) {
+  await act(async () => void fireEvent.click(document.querySelector<HTMLButtonElement>("main > button")!));
+  const dialog = document.querySelector("dialog")!;
+  await act(async () => void fireEvent.change(dialog.querySelector("textarea")!, { target: { value: text } }));
+  await act(async () => void fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!));
+  await wait(0);
+}
+
+/** Saves an image through the add sheet, as a person does. */
+async function saveImage() {
+  vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:made-for-this-draft");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  await act(async () => void fireEvent.click(document.querySelector<HTMLButtonElement>("main > button")!));
+  const dialog = document.querySelector("dialog")!;
+  const picker = dialog.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => void fireEvent.change(picker, { target: { files: [new File(["x"], "photo.jpg", { type: "image/jpeg" })] } }));
+  await wait(0);
+  await act(async () => void fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!));
+  await wait(0);
 }
 
 function setVisibility(state: "visible" | "hidden") {
@@ -227,6 +263,100 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
     expect(rowOf(9).textContent).toContain("Made-up page 9");
     await wait(REGION_GAP_MS);
     expect(texts).toContain("A page you saved is ready.");
+  });
+});
+
+describe("a save on a device whose clock is slow (USE-336, QA's finding)", () => {
+  // 30 rows wait that the server dated 12:50 to 12:53; the device's clock
+  // says 12:45, 15 minutes behind the server's 13:00, so a row saved here is
+  // dated before all of them. It is still named in the first ask after it.
+  const waiting = (from: number, count: number) => Array.from({ length: count }, (_, n) => item(from + n));
+  const SLOW = LOADED_AT - 15 * 60_000;
+
+  it("names a row saved through the sheet, before home's first answer, in the first status ask", async () => {
+    vi.setSystemTime(SLOW);
+    const network = server();
+    render(home("visible", { initial: { items: waiting(1, 30), nextCursor: null } }));
+    await wait(5_000);
+    await saveNote("A made-up note saved on a slow clock");
+    expect(network.saved).toHaveLength(1);
+    await wait(10_000);
+    const [first] = network.statusAsks();
+    expect(first.ids).toHaveLength(25);
+    expect(first.ids[0]).toBe(network.saved[0]);
+  });
+
+  it("names an image saved through the sheet, before home's first answer, in the first status ask once it is stored", async () => {
+    vi.setSystemTime(SLOW);
+    const network = server();
+    render(home("visible", { initial: { items: waiting(1, 30), nextCursor: null } }));
+    await wait(5_000);
+    await saveImage();
+    expect(network.saved).toHaveLength(1);
+    await wait(10_000);
+    const [first] = network.statusAsks();
+    expect(first.ids).toHaveLength(25);
+    expect(first.ids[0]).toBe(network.saved[0]);
+  });
+
+  it("names a row saved through the sheet after Show more first in the next status ask", async () => {
+    vi.setSystemTime(SLOW);
+    const network = server();
+    render(home("visible", { initial: { items: waiting(31, 30), nextCursor: "made-up-cursor" } }));
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    // Older rows, waiting, that no answer has named.
+    await act(async () => document.querySelector<HTMLButtonElement>("main section button")!.click());
+    await network.answerPage({ items: waiting(1, 30) });
+    await saveNote("Another made-up note saved on a slow clock");
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(2);
+    expect(network.statusAsks()[1].ids[0]).toBe(network.saved[0]);
+  });
+});
+
+describe("what QA found no test held (USE-336)", () => {
+  const PAUSED = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user" as const, resumesAt: "2026-12-06T00:00:00.000Z" };
+  const CLEAR = { spentUsd: 0.1, ceilingUsd: 0.3, paused: null, resumesAt: null };
+  /** Home's pause notice itself, not a status region. */
+  const pauseNoticeShown = () => [...document.querySelectorAll("main p")].some((p) => p.getAttribute("role") !== "status" && /Reading is paused/.test(p.textContent ?? ""));
+
+  it("asks nothing about an image saved in this visit while it uploads, and asks about it once its upload is answered", async () => {
+    const network = server();
+    render(home("visible"));
+    const image = { ...item(9), kind: "image" as const, status: "uploading" as const, thumbUrl: null };
+    act(() => save({ type: "add", key: 1, item: image, announce: "Uploading…" }));
+    await wait(30_000);
+    const whileUploading = network.statusAsks().flatMap((ask) => ask.ids);
+    expect(whileUploading.length).toBeGreaterThan(0);
+    expect(whileUploading).not.toContain(idOf(9));
+    act(() => save({ type: "update", key: 1, id: idOf(9), change: { status: "pending" }, announce: "Saved." }));
+    network.world.finished[idOf(9)] = READY(9);
+    await wait(11_000);
+    expect(network.statusAsks().flatMap((ask) => ask.ids)).toContain(idOf(9));
+    expect(linkOf(9).textContent).toContain("Made-up page 9");
+  });
+
+  it("shows home's pause notice when an answer says reading is now paused, and says a pause once a visit", async () => {
+    const network = server();
+    const texts = heard();
+    render(home("visible"));
+    const pending = (ids: string[]) => ids.map((id) => ({ id, status: "pending", savedAt: "2026-12-05T12:59:00.000000Z" }));
+    const replyWith = (budget: unknown) => (network.world.reply = { body: { items: pending([idOf(3), idOf(1)]), now: new Date(Date.now()).toISOString(), owner: OWNER, budget } });
+    expect(pauseNoticeShown()).toBe(false);
+    replyWith(PAUSED);
+    await wait(10_500);
+    await wait(REGION_HOLD_MS + REGION_GAP_MS);
+    expect(pauseNoticeShown()).toBe(true);
+    // The pause ends by an answer, then starts again: not said a second time in this visit.
+    replyWith(CLEAR);
+    await wait(14 * 60_000 + 500);
+    expect(pauseNoticeShown()).toBe(false);
+    replyWith({ ...PAUSED, resumesAt: "2026-12-06T01:00:00.000Z" });
+    await wait(15 * 60_000);
+    await wait(REGION_HOLD_MS + REGION_GAP_MS);
+    expect(pauseNoticeShown()).toBe(true);
+    expect(texts.filter((text) => /^Reading paused/.test(text))).toHaveLength(1);
   });
 });
 

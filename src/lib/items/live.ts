@@ -54,9 +54,11 @@ export const holdsRows = (budget: BudgetStatus | null | undefined): boolean => b
 /**
  * A row home draws as waiting, that the server has stored. `createdAt`
  * orders it as the list does, and never ages it: for a row saved in this
- * visit it is the device's clock.
+ * visit it is the device's clock. `savedHere`: set on a row saved in this
+ * visit until the server's copy of it takes its place, the how-manyth save
+ * of this document it was, which orders the asks and is never drawn.
  */
-export type WaitingRow = { id: string; kind: ItemKind; createdAt: string };
+export type WaitingRow = { id: string; kind: ItemKind; createdAt: string; savedHere?: number };
 
 /** A waiting row with its save time on the server's clock (`savedAt`, in ms), once a status answer has named it. */
 export type PacedRow = WaitingRow & { savedAt?: number };
@@ -153,17 +155,25 @@ function young(state: PaceState, rows: readonly PacedRow[]): boolean {
 
 /**
  * The rows the next ask names: the newest `mostIds` by the server's save
- * time, then id. A row no answer has named yet comes first, as the newest:
- * the device may have dated it, so its own time can't place it, and the
- * answer then gives it the server's. Those rows are placed among themselves
- * by the time home drew them with.
+ * time, then id. The rows no answer has named yet come first, as the newest,
+ * and the answer then gives them the server's time: first the rows saved in
+ * this visit, newest save first, by the order this document counted them
+ * (`savedHere`) and not by the device's clock, which dated them; then the
+ * other unnamed rows by the time the server sent for them (`createdAt`).
+ * Every row is so named within one ask per 25 rows (`young`).
  */
 export function askedRows<Row extends PacedRow>(rows: readonly Row[]): Row[] {
+  // 0: unnamed and saved here; 1: unnamed, dated by the server; 2: named.
+  const group = (row: Row) => (row.savedAt !== undefined ? 2 : row.savedHere !== undefined ? 0 : 1);
   const newer = (a: Row, b: Row) => {
-    const [x, y] = [a.savedAt ?? Infinity, b.savedAt ?? Infinity];
-    if (x !== y) return x > y;
-    const [drawnA, drawnB] = [Date.parse(a.createdAt), Date.parse(b.createdAt)];
-    if (drawnA !== drawnB) return drawnA > drawnB;
+    const [groupA, groupB] = [group(a), group(b)];
+    if (groupA !== groupB) return groupA < groupB;
+    if (groupA === 0 && a.savedHere !== b.savedHere) return a.savedHere! > b.savedHere!;
+    if (groupA === 2 && a.savedAt !== b.savedAt) return a.savedAt! > b.savedAt!;
+    if (groupA !== 0) {
+      const [drawnA, drawnB] = [Date.parse(a.createdAt), Date.parse(b.createdAt)];
+      if (drawnA !== drawnB) return drawnA > drawnB;
+    }
     return a.id > b.id;
   };
   return [...rows]
