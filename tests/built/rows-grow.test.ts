@@ -12,12 +12,19 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // under the floating Save button (USE-336 with USE-297's rule; docs/DESIGN.md,
 // "Save button" and "Home's waiting rows"), in Chrome with the built app's
 // styles, on a 320 by 640 phone at 100% and 200% text:
-// - a waiting row above the focused row turns ready with a title of two
+// - a waiting row above the focused row is finished with a title of two
 //   lines, so it grows by a line, and pushes the focused row down;
-// - the focused row itself turns ready and grows, its last line ending under
+// - the focused row itself is finished and grows, its last line ending under
 //   the Save button unless the page moves;
 // - on the screen for a list that couldn't be loaded, at 200% text, the
-//   focused "Added in this visit" row turns ready and grows.
+//   focused "Added in this visit" row is finished and grows.
+// Each is finished as one that couldn't be read. Since USE-172 a waiting row's
+// line says it is saved, then that it is being read ("Saved just now ·
+// Reading this note…"), which takes more lines on a phone than a ready
+// row's, which gives only the time after the kind. So a row turning ready
+// can grow by less than its title's new line, or get shorter. A row that
+// couldn't be read keeps a line as long ("Saved just now · Note couldn't be
+// read"), so it grows by the line.
 // Each time the focused row starts 2px clear of the room the rule keeps
 // (12px above the button at 100% text, 28px at 200%), so the growth alone
 // would leave it short of that; the page then moves just enough that the
@@ -148,12 +155,12 @@ async function waitingRow(user: TestUser, at: number): Promise<string> {
   return row.id;
 }
 
-/** The row finished as the worker finishes it: its title, sealed with the account's key, then its state. */
+/** The row finished as the worker finishes one it couldn't read: its title, sealed with the account's key, then its state. */
 async function finish(user: { id: string }, id: string) {
   const content = await admin.from("item_content").insert(await sealedContent({ item_id: id, user_id: user.id, title: TWO_LINES }));
   if (content.error) throw new Error(`content: ${content.error.message}`);
-  const done = await admin.from("items").update({ status: "ready" }).eq("id", id);
-  if (done.error) throw new Error(`ready: ${done.error.message}`);
+  const done = await admin.from("items").update({ status: "failed" }).eq("id", id);
+  if (done.error) throw new Error(`failed: ${done.error.message}`);
 }
 
 /** Focus on `focusId`'s link, with no scroll, then the page scrolled so that its row ends `clear` px above the Save button. */
