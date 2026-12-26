@@ -73,7 +73,10 @@ describe("the built-app tests' parts", () => {
     .map((name) => path.join(root, "tests", "built", name));
   /** What vitest hands the sequencer: one specification for each file. */
   const specs = ids.map((moduleId) => ({ moduleId }) as TestSpecification);
-  const shardOf = (index: number, count: number) => new SizeShards({ config: { shard: { index, count } } } as ConstructorParameters<typeof SizeShards>[0]).shard(specs);
+  // `root` as vitest resolves it, so a sequencer that falls back on vitest's
+  // own split runs that split here instead of failing on a missing setting.
+  const shardOf = (index: number, count: number) =>
+    new SizeShards({ config: { root: path.resolve(root), shard: { index, count } } } as ConstructorParameters<typeof SizeShards>[0]).shard(specs);
 
   it("is the sequencer vitest is given, for every run", () => {
     expect(config.test?.sequence?.sequencer).toBe(SizeShards);

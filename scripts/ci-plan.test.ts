@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import { promisify } from "node:util";
 
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { TestSpecification } from "vitest/node";
+
+import config from "../vitest.config.mjs";
 
 import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
 
@@ -761,6 +764,31 @@ describe("the workflow", () => {
     const once = expected.filter((check) => check !== "pnpm test:built" && check !== "pnpm build");
     const builds = expected.includes("pnpm build") ? Math.max(parts.length, 1) : 0;
     expect(ran.toSorted()).toEqual([...once, ...Array(builds).fill("pnpm build"), ...parts.map(() => "pnpm test:built")].toSorted());
+  });
+
+  // USE-345: the parts the built-app tests' jobs name, each split as vitest
+  // splits it with the sequencer the configuration gives it, run every
+  // built-app test file once between them: none is left out, and none runs
+  // in two jobs.
+  it("runs every built-app test file in exactly one of the built-app tests' jobs", async () => {
+    const parts = [...jobs.keys()].flatMap((job) => partOf(job) ?? []);
+    expect(parts).toEqual(["1/2", "2/2"]);
+    const folder = fileURLToPath(new URL("../tests/built/", import.meta.url));
+    const files = readdirSync(folder, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".test.ts"))
+      .map((name) => path.join(folder, name));
+    expect(files.length).toBeGreaterThan(parts.length);
+    const Sequencer = config.test?.sequence?.sequencer;
+    if (!Sequencer) throw new Error("vitest.config.mts gives vitest no sequencer");
+    const ran: string[] = [];
+    for (const part of parts) {
+      const [index, count] = part.split("/").map(Number);
+      const sequencer = new Sequencer({ config: { root: path.resolve(folder, "../.."), shard: { index, count } } } as ConstructorParameters<typeof Sequencer>[0]);
+      const kept = await sequencer.shard(files.map((moduleId) => ({ moduleId }) as TestSpecification));
+      expect(kept.length, part).toBeGreaterThan(0);
+      ran.push(...kept.map((spec) => spec.moduleId));
+    }
+    expect(ran.toSorted()).toEqual(files.toSorted());
   });
 
   // USE-294: every job keeps a limit, so a hung step stops the run, and none
