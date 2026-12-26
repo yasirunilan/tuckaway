@@ -233,7 +233,7 @@ describe("askStatus (USE-336)", () => {
     for (const row of [titled, untitled]) {
       const answer = await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row }] }), [id(1)], OWNER);
       expect(answer).toMatchObject({ items: [{ row: { site } }] });
-      expect(toItem({ id: id(1), kind: "link", status: "ready", createdAt: SAVED, ...row })).toMatchObject({ site });
+      expect(toItem({ ...row, id: id(1), kind: "link", createdAt: SAVED })).toMatchObject({ site });
     }
     expect(await askStatus(ok({ items: [{ id: id(1), status: "ready", savedAt: SAVED, row: { ...READY, site: 438 } }] }), [id(1)], OWNER)).toBe("failed");
   });
