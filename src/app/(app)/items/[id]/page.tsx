@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { backupsKept } from "@/lib/backups-kept";
 import { loadItemPage } from "@/lib/items/deps";
 
+import { PageChange } from "../../page-change";
 import { SessionWatch } from "../../session-watch";
 import { ItemTopBar } from "../../top-bar";
 import { ItemArrival, ItemFirstFrame } from "./first-frame";
@@ -19,19 +20,21 @@ export default function ItemPage({ params }: PageProps<"/items/[id]">) {
   return (
     <>
       <ItemTopBar />
-      <main className="mx-auto w-full pb-16 md:w-[640px]">
-        {/* The id and the session both need the request, so the item sits
-            inside a boundary. The boundary and ItemArrival are the page's
-            empty frame, the same for every item, which the router keeps and
-            draws at a tap (USE-313): ItemArrival draws the tapped row's
-            heading there, and the fallback is the loading state for every
-            other way in. */}
-        <Suspense fallback={<ItemFirstFrame />}>
-          <ItemArrival>
-            <SavedItem params={params} />
-          </ItemArrival>
-        </Suspense>
-      </main>
+      <PageChange>
+        <main className="mx-auto w-full grow pb-16 md:w-[640px]">
+          {/* The id and the session both need the request, so the item sits
+              inside a boundary. The boundary and ItemArrival are the page's
+              empty frame, the same for every item, which the router keeps and
+              draws at a tap (USE-313): ItemArrival draws the tapped row's
+              heading there, and the fallback is the loading state for every
+              other way in. */}
+          <Suspense fallback={<ItemFirstFrame />}>
+            <ItemArrival>
+              <SavedItem params={params} />
+            </ItemArrival>
+          </Suspense>
+        </main>
+      </PageChange>
     </>
   );
 }
