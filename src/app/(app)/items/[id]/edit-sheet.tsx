@@ -24,6 +24,7 @@ import type { ItemDetail } from "@/lib/items/detail";
 import { correctItem, type Fetcher } from "@/lib/items/detail-client";
 
 import { BusyLine } from "../../busy-line";
+import { WORDS_AFTER_MS, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
@@ -81,6 +82,16 @@ type EditTitleAndTagsProps = {
 export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChanged, onGone, initial }: EditTitleAndTagsProps) {
   const [sheet, setSheet] = useState<EditSheet | null>(initial ?? null);
   const working = useRef(false);
+  // An answer waiting to be shown: a failure that landed while the dialog
+  // was closed, its page hidden or not yet open again (USE-201). It is let go
+  // on the owner's next action in the sheet, never by an effect: Strict Mode
+  // runs the hide's clean-up again as the page is shown.
+  const unseen = useRef(false);
+  // The sheet was kept through the hide, and opens by itself once its page is shown and it may.
+  const reopen = useRef(false);
+  // A sheet that opens by itself with a failure puts the failure's words in a moment after it is open, so they are read after its name.
+  const [quiet, setQuiet] = useState(false);
+  const wordsLater = useRef<ReturnType<typeof setTimeout>>(undefined);
   const composing = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -97,20 +108,44 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   useEffect(() => {
     const element = dialog.current;
     if (!element) return;
-    if (open && !element.open) element.showModal();
-    else if (!open && element.open) element.close();
+    if (open && !element.open) {
+      if (!reopen.current) {
+        element.showModal();
+        return;
+      }
+      // Shown again with its save out or its failure unseen, it opens by
+      // itself once no page change runs and no other sheet is open. Until
+      // then focus is on its button, as after it closes (docs/DESIGN.md 2d).
+      opener.current?.focus({ preventScroll: true });
+      return whenSheetMayOpen(element, () => {
+        reopen.current = false;
+        element.showModal();
+        // Busy, on "Saving…", which says so; after a failure, where opening puts it.
+        (working.current ? save : heading).current?.focus();
+        wordsLater.current = setTimeout(() => setQuiet(false), WORDS_AFTER_MS);
+      });
+    }
+    if (!open && element.open) element.close();
   }, [open]);
 
-  // Leaving the page (it is kept, hidden, by the router) closes the sheet and
-  // drops what was typed. The dialog's close event comes after the page is
-  // hidden, before React draws it again, so its handler still sees the sheet open.
+  // Leaving the page (it is kept, hidden, by the router) closes the dialog.
+  // It drops the sheet and what was typed, unless its save is out or its
+  // failure unseen: then the sheet keeps what was sent, and its answer lands
+  // in it as if the owner had never left (USE-201). The dialog's close event
+  // comes after the page is hidden, before React draws it again, so its
+  // handler still sees the sheet open.
   const hidden = useRef(false);
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
     return () => {
       hidden.current = true;
-      setSheet(null);
+      clearTimeout(wordsLater.current);
+      if (working.current || unseen.current) {
+        reopen.current = true;
+        // Its words go in again a moment after it opens.
+        if (unseen.current) setQuiet(true);
+      } else setSheet(null);
       element?.close();
     };
   }, []);
@@ -137,6 +172,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
     const onAdd = (event: InputEvent) => {
       if (!breaks(event)) return;
       event.preventDefault();
+      unseen.current = false;
       setSheet((now) => (now ? addTyped(now) : now));
     };
     title.addEventListener("beforeinput", onTitle);
@@ -148,18 +184,29 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   }, [open]);
 
   function openIt() {
+    // Kept, it is on its way open by itself.
+    if (sheet !== null) return;
+    setQuiet(false);
     setSheet(openSheet(item));
+  }
+
+  /** What the owner does in the sheet. A failure waiting to be shown has been seen by then. */
+  function edit(change: (now: EditSheet) => EditSheet) {
+    unseen.current = false;
+    setSheet((now) => (now ? change(now) : now));
   }
 
   /** Cancel, the close button, Escape and the scrim: every change is dropped, without asking. */
   function close() {
     if (working.current) return;
+    unseen.current = false;
     setSheet(null);
     opener.current?.focus();
   }
 
   async function saveIt() {
     if (working.current || !sheet) return;
+    unseen.current = false;
     const step = startSave(sheet);
     if (step.step === "close") {
       close();
@@ -173,31 +220,46 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
     setSheet(step.sheet);
     const answer = await correctItem(browserFetch, item.id, owner, step.change);
     working.current = false;
+    // Whether the owner sees the answer land: the dialog is open on a page that is shown (USE-201).
+    const seen = dialog.current?.open === true;
+    const failed = (problem: SaveProblem) => {
+      if (seen) {
+        setQuiet(false);
+        setSheet((now) => (now ? saveFailed(now, problem) : now));
+        return;
+      }
+      // Shown once the sheet opens by itself; focus goes where opening puts it then.
+      unseen.current = true;
+      setQuiet(true);
+      setSheet((now) => (now ? { ...saveFailed(now, problem), focus: null } : now));
+    };
     switch (answer.result) {
       case "saved":
+        reopen.current = false;
         setSheet(null);
-        opener.current?.focus();
+        // Focus moves only out of the sheet it was in.
+        if (seen) opener.current?.focus();
         onSaved(answer.item, savedWords(step.titleSaid, step.tagsSaid));
         return;
       case "account_changed":
+        reopen.current = false;
         setSheet(null);
         onAccountChanged();
         return;
       case "not_found":
+        reopen.current = false;
         setSheet(null);
         onGone();
         return;
       case "signed_out":
-      case "session_busy": {
+      case "session_busy":
         // Nothing was saved, and the read after it is not made: busy would meet it too (USE-226).
-        const problem = answer.result;
-        setSheet((now) => (now ? saveFailed(now, problem) : now));
+        failed(answer.result);
         return;
-      }
       default:
         // The page behind shows what the read found; the sheet keeps the list it opened with.
         if (answer.item) onItem(answer.item);
-        setSheet((now) => (now ? saveFailed(now, answer.result) : now));
+        failed(answer.result);
     }
   }
 
@@ -238,6 +300,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
           // arriving once the sheet has been opened again, is about that close:
           // the sheet stays open (USE-332).
           if (event.currentTarget.open) return;
+          // The hide's close, come once the page is shown again: the sheet opens by itself when it may (USE-201).
+          if (reopen.current) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
@@ -277,7 +341,10 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 readOnly={busy}
                 aria-invalid={titleMessage ? true : undefined}
                 aria-describedby={titleMessage ? ids.titleNote : undefined}
-                onChange={(event) => setSheet((now) => (now ? typeTitle(now, event.target.value) : now))}
+                onChange={(event) => {
+                  const text = event.target.value;
+                  edit((now) => typeTitle(now, text));
+                }}
                 onKeyDown={(event) => {
                   // Enter never saves: on Android the action key is often pressed only to close the keyboard.
                   if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
@@ -308,7 +375,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                           crosses.current[index] = element;
                         }}
                         type="button"
-                        onClick={() => setSheet((now) => (now ? removeTag(now, index) : now))}
+                        onClick={() => edit((now) => removeTag(now, index))}
                         aria-disabled={busy || undefined}
                         className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:text-foreground ${PRESS} ${FOCUS}`}
                       >
@@ -340,7 +407,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   aria-describedby={ids.addNote}
                   onChange={(event) => {
                     const text = event.target.value;
-                    setSheet((now) => (now ? typeAdd(now, text, composing.current) : now));
+                    edit((now) => typeAdd(now, text, composing.current));
                   }}
                   onCompositionStart={() => {
                     composing.current = true;
@@ -348,19 +415,19 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   onCompositionEnd={(event) => {
                     composing.current = false;
                     const text = event.currentTarget.value;
-                    setSheet((now) => (now ? typeAdd(now, text) : now));
+                    edit((now) => typeAdd(now, text));
                   }}
                   onKeyDown={(event) => {
                     // Enter adds, and never saves. Backspace only ever edits the text.
                     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                     event.preventDefault();
-                    setSheet((now) => (now ? addTyped(now) : now));
+                    edit(addTyped);
                   }}
                   className={`min-h-[3.25rem] min-w-[min(10rem,100%)] flex-1 ${FIELD} ${tagMessage ? FIELD_ERROR : FIELD_BORDER}`}
                 />
                 <Button
                   variant="outlined"
-                  onClick={() => setSheet((now) => (now ? addTyped(now) : now))}
+                  onClick={() => edit(addTyped)}
                   aria-disabled={busy || undefined}
                   className="min-h-[3.25rem] w-auto! shrink-0 aria-disabled:text-muted"
                 >
@@ -389,7 +456,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {view.problem === "signed_out" ? (
+                {quiet ? null : view.problem === "signed_out" ? (
                   <>
                     <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
                     {/* A plain link, so the sign-in page loads as a new document. */}

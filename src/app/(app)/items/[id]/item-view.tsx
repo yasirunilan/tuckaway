@@ -27,7 +27,7 @@ import {
   shortAddress,
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
-import { dropHandOff, noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import { dropHandOff, goneFor, noteDeleted, noteGone, noteSeen, openedFromList, watchSeen } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -42,6 +42,7 @@ import { BusyLine } from "../../busy-line";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
 import { BACK_CHANGE } from "../../page-change-types";
+import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { SlowDownLine } from "../../slow-down-line";
@@ -207,12 +208,29 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const deleted = useDeleted(owner).has(initial.id);
   const [leaving, setLeaving] = useState(false);
   useLayoutEffect(() => () => setLeaving(false), []);
+  // Found gone by an answer, here or while hidden (USE-201): noted in the
+  // document's memory, which outlives this page when the router draws it
+  // afresh, as after "Page not found" and Forward.
+  const goneHere = useSyncExternalStore(
+    watchSeen,
+    () => goneFor(owner).has(initial.id),
+    () => false,
+  );
+  // An answer acts only on this page, and navigates or speaks only while it is shown (USE-201).
+  const shown = usePageShown();
 
   // Deleted, or already gone. Came from home or search in this visit: one
   // step back, exactly as "Back" does. Opened directly: home takes this
   // entry's place, so the browser's Back does not land on the deleted address,
-  // and it looks like a step back (BACK_CHANGE).
+  // and it looks like a step back (BACK_CHANGE). Deleted while this page is
+  // hidden, the owner stays where they went: home leaves the row out and says
+  // "Item deleted.", read out and never focused, and this page, shown again,
+  // says "Page not found" (USE-201).
   function leaveDeleted() {
+    if (!shown()) {
+      noteDeleted(owner, item.id, "announce");
+      return;
+    }
     setLeaving(true);
     const back = openedFromList(window.location.pathname);
     noteDeleted(owner, item.id, back ? "announce" : "focus");
@@ -284,6 +302,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
       return null;
     }
     if (refusal === "not_found") {
+      noteGone(owner, item.id);
       setGone(true);
       return null;
     }
@@ -291,7 +310,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   };
 
   // The item is not there any more: the same screen as for any other missing item.
-  if (gone || (deleted && !leaving)) notFound();
+  if (gone || goneHere || (deleted && !leaving)) notFound();
   if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
 
   const onAccountChangedOnDelete = () => {
@@ -329,14 +348,18 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
         owner={owner}
         onSaved={(saved, words) => {
           takeItem(saved);
-          say(words);
+          // Saved while the page is hidden: shown, and nothing is said later.
+          if (shown()) say(words);
         }}
         onItem={takeItem}
         onAccountChanged={() => {
           setCorrectRefused(true);
           dispatch({ type: "account_changed" });
         }}
-        onGone={() => setGone(true)}
+        onGone={() => {
+          noteGone(owner, item.id);
+          setGone(true);
+        }}
       />
       <p role="status" className="sr-only">
         {announcement}

@@ -24,6 +24,7 @@ import { callServer } from "@/lib/tokens/call";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
 import { useRegion } from "../live-region";
+import { usePageShown } from "../page-shown";
 import { SignedOut } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
@@ -191,6 +192,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // call, the React Compiler takes this component's press handlers for render.
   const hold = dataBudget?.reached && paused !== "off" && paused !== "credit" && Date.parse(dataBudget.resetsAt) > clock.now ? dataBudget : null;
   const router = useRouter();
+  // "Done" goes home only from the page it was pressed on, if it is still shown when the record has gone (USE-201).
+  const shown = usePageShown();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
   const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null }>({ busy: false, error: null });
@@ -623,7 +626,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             }}
             onDone={() => {
               over.current = true;
-              void dropRecord(record.importId).then(() => router.push("/"));
+              void dropRecord(record.importId).then(() => {
+                if (shown()) router.push("/");
+              });
             }}
           />
         )}

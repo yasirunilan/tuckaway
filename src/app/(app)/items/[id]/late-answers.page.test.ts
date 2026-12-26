@@ -1,0 +1,565 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Activity, Component, createElement, StrictMode, type ActivityProps, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
+import type { ItemDetail } from "@/lib/items/detail";
+import { deletedFor, deletedNoticeFor, goneFor, noteOpened, resetOpened, seenFor } from "@/lib/items/opened";
+
+import { STEP_MARK } from "../../page-change";
+import { BACK_CHANGE } from "../../page-change-types";
+import { SaveProvider } from "../../save-provider";
+import { ItemScreen } from "./item-view";
+
+// USE-201: an answer that lands after the item page was left acts only on the
+// item page, and navigates, opens a sheet or moves focus only once that page
+// is shown (docs/DESIGN.md, 2d of "Correcting an item's title and tags", and
+// "Delete an item", its answers). The router keeps a page that is left hidden
+// in <Activity>, and React runs effect clean-ups when it hides it and the
+// effects again when it shows it; Strict Mode runs the clean-up once more as
+// the page is shown. Each case runs with and without it.
+//
+// Chrome sends a dialog's `close` event a task after close(), as the USE-187
+// cases in item-view.page.test.ts say; close() does so here too. The address
+// is the history's own: Back and Forward change it, and then the router hides
+// or shows the page.
+
+const router = vi.hoisted(() => ({ back: vi.fn(), replace: vi.fn(), push: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => router,
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND");
+  },
+}));
+
+const OWNER = "11111111-1111-4111-8111-111111111111";
+const OTHER_OWNER = "22222222-2222-4222-8222-222222222222";
+const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
+const ITEM = `/items/${ID}`;
+const ANOTHER_ITEM = "/items/0c1d2e3f-4a5b-4b6f-9a7e-3f2b8c1e5d4a";
+const NEW_TITLE = "A made-up new title";
+const SAVE_FAILED = "Couldn't save your changes. Something went wrong on our side. Try again.";
+
+function detail(change: Partial<ItemDetail> = {}): ItemDetail {
+  return {
+    id: ID,
+    kind: "note",
+    status: "ready",
+    readFailure: null,
+    createdAt: "2026-11-12T14:05:09.000000Z",
+    skipAi: false,
+    title: "A made-up note",
+    titleChanged: false,
+    tagsChanged: false,
+    url: null,
+    finalUrl: null,
+    note: "kept",
+    summary: null,
+    tags: [],
+    text: null,
+    tokenLabel: null,
+    image: null,
+    unreadable: false,
+    ...change,
+  };
+}
+const INITIAL = detail();
+const CORRECTED = detail({ title: NEW_TITLE, titleChanged: true });
+
+const reply = (body: unknown) => Response.json(body, { status: 200 });
+const missing = () => Response.json({ error: "not_found", message: "There is nothing at this address." }, { status: 404 });
+
+/** What Next.js's not-found boundary does: "Page not found" in place of the page, until the address changes and it is drawn afresh. */
+class NotFound extends Component<{ children?: ReactNode }, { error: unknown }> {
+  state = { error: null as unknown };
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+  render() {
+    if (this.state.error === null) return this.props.children;
+    if (this.state.error instanceof Error && this.state.error.message === "NEXT_NOT_FOUND") return createElement("h1", null, "Page not found");
+    throw this.state.error;
+  }
+}
+
+/** A fetch whose answers the test gives, one request at a time. */
+function heldFetch() {
+  const answers: ((response: Response) => void)[] = [];
+  const stub = vi.fn<typeof fetch>(() => new Promise<Response>((resolve) => answers.push(resolve)));
+  vi.stubGlobal("fetch", stub);
+  return {
+    stub,
+    /** Answers the oldest open request, and lets the page take it in. */
+    async answer(response: Response) {
+      const next = answers.shift();
+      if (!next) throw new Error("no request is open");
+      await act(async () => {
+        next(response);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    },
+  };
+}
+
+// Opened by showModal() only, so an open one is modal: everything outside it is inert.
+const openDialogs = () => [...document.querySelectorAll("dialog")].filter((dialog) => dialog.open);
+/** The page's own status region, directly in the article. */
+const pageStatus = () => document.querySelector('article > p[role="status"]')?.textContent ?? null;
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+/** A page change, a link's, that the test ends. */
+function linkChange() {
+  let end: () => void = () => {};
+  const finished = new Promise<void>((resolve) => (end = resolve));
+  Object.defineProperty(document, "activeViewTransition", { configurable: true, get: () => ({ finished, skipTransition() {} }) });
+  return async () => {
+    delete (document as { activeViewTransition?: unknown }).activeViewTransition;
+    await act(async () => {
+      end();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetOpened();
+  for (const spy of Object.values(router)) spy.mockClear();
+  window.history.replaceState(null, "", "/");
+  vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
+    if (!this.open) return;
+    this.removeAttribute("open");
+    setTimeout(() => {
+      this.dispatchEvent(Object.assign(new Event("toggle"), { oldState: "open", newState: "closed" }));
+      this.dispatchEvent(new Event("close"));
+    }, 0);
+  });
+});
+
+afterEach(() => {
+  delete (document as { activeViewTransition?: unknown }).activeViewTransition;
+  document.documentElement.removeAttribute(STEP_MARK);
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  window.history.replaceState(null, "", "/");
+});
+
+describe.each([
+  ["without Strict Mode", false],
+  ["in Strict Mode", true],
+])("the item page's answers after it was left, %s", (_mode, strict) => {
+  /** The item page as the router keeps it. `drawn` changes when the router draws it afresh, as after the address changes under "Page not found". */
+  const page = (mode: "visible" | "hidden", drawn = 0) => {
+    const kept = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(NotFound, { key: drawn }, createElement(ItemScreen, { owner: OWNER, initial: INITIAL }))));
+    return strict ? createElement(StrictMode, null, kept) : kept;
+  };
+
+  /** The item page, opened from home's row (`fromList`) or by its address. */
+  function open(fromList: boolean) {
+    if (fromList) noteOpened(ID);
+    window.history.pushState(null, "", ITEM);
+    return render(page("visible"));
+  }
+
+  /** The address changes to `path`, then the router hides or shows the page in one commit, the dialog's events come next, and then React draws it. */
+  async function go(view: ReturnType<typeof render>, mode: "visible" | "hidden", path: string, drawn = 0) {
+    window.history.replaceState(null, "", path);
+    await act(async () => {
+      flushSync(() => view.rerender(page(mode, drawn)));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+  }
+
+  /** "Edit title and tags", a new title, "Save": the save is on its way. */
+  async function saveNewTitle() {
+    await user().click(screen.getByRole("button", { name: "Edit title and tags" }));
+    const title = screen.getByLabelText("Title");
+    await user().clear(title);
+    await user().type(title, NEW_TITLE);
+    await user().click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy();
+    expect(openDialogs()).toHaveLength(1);
+  }
+
+  /** "Delete item", "Delete": the delete is on its way. */
+  async function deleteIt() {
+    await user().click(screen.getByRole("button", { name: "Delete item" }));
+    await user().click(screen.getByRole("button", { name: "Delete" }));
+    expect(screen.getByRole("button", { name: "Deleting…" })).toBeTruthy();
+  }
+
+  const noNavigation = () => {
+    expect(router.back).not.toHaveBeenCalled();
+    expect(router.replace).not.toHaveBeenCalled();
+    expect(router.push).not.toHaveBeenCalled();
+  };
+
+  describe("a delete", () => {
+    it("answered after Back to home: no step and no address change; home leaves the row out and says Item deleted., read out and never focused; Forward shows Page not found", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      noNavigation();
+      expect(deletedFor(OWNER).has(ID)).toBe(true);
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible", ITEM);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      expect(openDialogs()).toEqual([]);
+      noNavigation();
+    });
+
+    it("answered after Back and another item opened from home: the owner stays on that item", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", ANOTHER_ITEM);
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      noNavigation();
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+    });
+
+    it("answered once the owner went to Settings with a sheet open there: no navigation, and that sheet keeps focus", async () => {
+      const network = heldFetch();
+      const view = open(false);
+      await deleteIt();
+      await go(view, "hidden", "/settings");
+      // Settings, shown: a sheet open, with focus in its field.
+      const other = document.createElement("dialog");
+      const field = document.createElement("input");
+      other.append(field);
+      document.body.append(other);
+      other.showModal();
+      field.focus();
+
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      noNavigation();
+      expect(other.open).toBe(true);
+      expect(document.activeElement).toBe(field);
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+      other.remove();
+    });
+
+    it("answered between Back's change of address and the hide: no navigation", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      // Back: the address has changed, and the router hasn't hidden the page yet.
+      window.history.replaceState(null, "", "/");
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      noNavigation();
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      noNavigation();
+    });
+
+    // The positive cases: on the page shown, a delete leaves it as before.
+    it("answered while the page is shown, opened from home: one step back, and home says Item deleted. on its way back", async () => {
+      const network = heldFetch();
+      open(true);
+      await deleteIt();
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      expect(router.back).toHaveBeenCalledTimes(1);
+      expect(router.replace).not.toHaveBeenCalled();
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+      // Drawn as it was while it leaves: never "Page not found" for what was just deleted.
+      expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
+    });
+
+    it("answered while the page is shown, opened by its address: home takes its place, and its line takes focus", async () => {
+      const network = heldFetch();
+      open(false);
+      await deleteIt();
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      expect(router.replace).toHaveBeenCalledWith("/", { transitionTypes: BACK_CHANGE });
+      expect(router.back).not.toHaveBeenCalled();
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("focus");
+    });
+  });
+
+  describe("a save of the title and tags", () => {
+    it("opened again while it is out: as soon as the page is shown, the sheet opens by itself with Saving… and the title sent, focus on Saving…, and the answer lands in it", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+
+      await go(view, "visible", ITEM);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      const saving = within(sheet).getByRole("button", { name: "Saving…" });
+      expect(document.activeElement).toBe(saving);
+      const title = within(sheet).getByLabelText("Title") as HTMLTextAreaElement;
+      expect(title.value).toBe(NEW_TITLE);
+      expect(title.readOnly).toBe(true);
+      expect(network.stub).toHaveBeenCalledTimes(1);
+
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit title and tags" }));
+      expect(pageStatus()).toBe("Title saved.");
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+    });
+
+    it.each([
+      ["a server error", async (network: ReturnType<typeof heldFetch>) => {
+        await network.answer(new Response("down", { status: 500 }));
+        // The read after it finds the title as it was.
+        await network.answer(reply({ owner: OWNER, item: INITIAL }));
+      }, SAVE_FAILED],
+      ["Tuckaway being busy (B29)", (network: ReturnType<typeof heldFetch>) => network.answer(sessionBusyResponse()), BUSY_EDIT_TEXT],
+    ])("failing with %s while the page is hidden: shown again, the sheet opens by itself with what was sent, and its words go in a moment after, with focus on its heading", async (_how, fail, words) => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await fail(network);
+      // Nothing opens while the page is hidden, and nothing on the page shown.
+      expect(openDialogs()).toEqual([]);
+      noNavigation();
+
+      await go(view, "visible", ITEM);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      expect(document.activeElement).toBe(within(sheet).getByRole("heading", { name: "Edit title and tags" }));
+      expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      const alert = within(sheet).getAllByRole("alert").at(-1)!;
+      expect(alert.textContent).toBe("");
+      await wait(100);
+      expect(alert.textContent).toContain(words);
+      expect(within(sheet).getByRole("button", { name: "Save" }).getAttribute("aria-disabled")).toBeNull();
+
+      // Seen and closed, it is not kept again: not even once it is opened afresh, and left with nothing typed.
+      await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+      expect(openDialogs()).toEqual([]);
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      await wait(100);
+      expect(openDialogs()).toEqual([]);
+      await user().click(screen.getByRole("button", { name: "Edit title and tags" }));
+      expect(openDialogs()).toHaveLength(1);
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+    });
+
+    it("failing while hidden, shown, and left again with the failure unanswered: it opens by itself again", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "visible", ITEM);
+      await wait(100);
+      expect(openDialogs()).toHaveLength(1);
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+      await go(view, "visible", ITEM);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      const alert = within(sheet).getAllByRole("alert").at(-1)!;
+      expect(alert.textContent).toBe("");
+      await wait(100);
+      expect(alert.textContent).toContain(BUSY_EDIT_TEXT);
+    });
+
+    it("Back and Forward within a frame, its failure still unanswered: the hide's close event, come once the page is shown, leaves it to open by itself again", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "visible", ITEM);
+      await wait(100);
+      expect(openDialogs()).toHaveLength(1);
+
+      await act(async () => {
+        window.history.replaceState(null, "", "/");
+        flushSync(() => view.rerender(page("hidden")));
+        window.history.replaceState(null, "", ITEM);
+        flushSync(() => view.rerender(page("visible")));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      expect(document.activeElement).toBe(within(sheet).getByRole("heading", { name: "Edit title and tags" }));
+      expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      await wait(100);
+      expect(within(sheet).getAllByRole("alert").at(-1)!.textContent).toContain(BUSY_EDIT_TEXT);
+    });
+
+    it("saved while the page is hidden: shown again, the page shows the item as stored, the sheet stays closed, and nothing is said", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(seenFor(OWNER).get(ID)?.title).toBe(NEW_TITLE);
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+      expect(pageStatus()).toBe("");
+    });
+
+    it("waits for the page change: a link's, until it ends, with focus on Edit title and tags meanwhile", async () => {
+      heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      const end = linkChange();
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit title and tags" }));
+      await end();
+      expect(openDialogs()).toHaveLength(1);
+      expect(document.activeElement?.textContent).toBe("Saving…");
+    });
+
+    it("waits for the page change: a step's fade, until its mark goes", async () => {
+      heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      document.documentElement.setAttribute(STEP_MARK, "");
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      await act(async () => {
+        document.documentElement.removeAttribute(STEP_MARK);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(openDialogs()).toHaveLength(1);
+      expect(document.activeElement?.textContent).toBe("Saving…");
+    });
+
+    it("saved while the page is shown and its sheet still waits to open: says Title saved. once, focus stays, and the sheet stays closed", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      const end = linkChange();
+      await go(view, "visible", ITEM);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit title and tags" }));
+      // The owner has moved on, by Tab, to the page's next button.
+      const next = screen.getByRole("button", { name: "Delete item" });
+      next.focus();
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(pageStatus()).toBe("Title saved.");
+      expect(document.activeElement).toBe(next);
+      await end();
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(next);
+    });
+
+    it("waits for another sheet open on the page: until it has closed and slid out", async () => {
+      heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      // A sheet the owner opened as the page came back, before this one could.
+      const other = document.createElement("dialog");
+      document.body.append(other);
+      other.showModal();
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([other]);
+
+      let slid: () => void = () => {};
+      const slide = { playState: "running", finished: new Promise<void>((resolve) => (slid = resolve)) };
+      Object.defineProperty(other, "getAnimations", { configurable: true, value: () => (slide.playState === "running" ? [slide] : []) });
+      await act(async () => {
+        other.close();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      // Closed, and still sliding out: two sheets never show at once.
+      expect(openDialogs()).toEqual([]);
+      await act(async () => {
+        slide.playState = "finished";
+        slid();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(openDialogs()).toHaveLength(1);
+      expect(document.activeElement?.textContent).toBe("Saving…");
+      other.remove();
+    });
+
+    it("answered not found while the page is hidden: shown again, Page not found; drawn afresh, the same", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(missing());
+      expect(goneFor(OWNER).has(ID)).toBe(true);
+      // Home is not told: it reads its list again when it is shown.
+      expect(deletedFor(OWNER).has(ID)).toBe(false);
+      expect(deletedNoticeFor(OWNER)).toBeNull();
+
+      await go(view, "visible", ITEM);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      expect(openDialogs()).toEqual([]);
+      // The boundary lets go once the address changes, and the router draws the page afresh from the item it was read with.
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM, 1);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+    });
+  });
+
+  it('"Check now" answered not found while the page is hidden: shown again, Page not found; drawn afresh, the same', async () => {
+    const network = heldFetch();
+    window.history.pushState(null, "", ITEM);
+    const kept = (mode: "visible" | "hidden", drawn: number) => {
+      const element = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(NotFound, { key: drawn }, createElement(ItemScreen, { owner: OWNER, initial: detail({ status: "pending" }) }))));
+      return strict ? createElement(StrictMode, null, element) : element;
+    };
+    const view = render(kept("visible", 0));
+    await user().click(screen.getByRole("button", { name: "Check now" }));
+    window.history.replaceState(null, "", "/");
+    await act(async () => {
+      flushSync(() => view.rerender(kept("hidden", 0)));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    await network.answer(missing());
+    await wait(1_000);
+    expect(goneFor(OWNER).has(ID)).toBe(true);
+
+    window.history.replaceState(null, "", ITEM);
+    await act(async () => {
+      flushSync(() => view.rerender(kept("visible", 0)));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+    await act(async () => {
+      flushSync(() => view.rerender(kept("visible", 1)));
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+  });
+
+  // The positive case for the note above: an item page drawn for another account is not told.
+  it("an item found gone is never gone for another account", async () => {
+    const network = heldFetch();
+    const view = open(true);
+    await saveNewTitle();
+    await network.answer(missing());
+    expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+    view.unmount();
+    render(createElement(SaveProvider, null, createElement(NotFound, null, createElement(ItemScreen, { owner: OTHER_OWNER, initial: INITIAL }))));
+    expect(screen.queryByRole("heading", { name: "Page not found" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
+  });
+});

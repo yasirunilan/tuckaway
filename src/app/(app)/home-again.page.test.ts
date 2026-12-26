@@ -592,6 +592,41 @@ describe("focus on home shown again by Back", () => {
     expect(document.activeElement).toBe(heading());
   });
 
+  // USE-201: Back pressed while "Deleting…" showed, and the delete finished
+  // with home shown. The item page, hidden, tells home; it moves no focus.
+  describe("when a delete that an item page left hidden finished takes a row away", () => {
+    it.each([
+      ["", false],
+      [" under StrictMode", true],
+    ])("moves at once to the row that took its place when that row had focus, and says Item deleted. without focusing it%s", async (_how, strict) => {
+      const network = server(firstPage(pageOf([3, 2, 1])), firstPage(pageOf([3, 2, 1])));
+      const props = { initial: pageOf([3, 2, 1]) };
+      const view = render(page("visible", props, strict));
+      await awayAndBack(view, `/items/${item(2).id}`, { props, strict });
+      for (let answered = network.asked.length; answered > 0; answered -= 1) await network.answer();
+      rowLink(item(2))!.focus();
+      await act(async () => noteDeleted(OWNER, item(2).id, "announce"));
+      expect(titles()).toEqual(["Item 3", "Item 1"]);
+      expect(document.activeElement).toBe(rowLink(item(1)));
+      // Read out from its status region a moment after the line is in, as after any Back from a delete.
+      await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 150))));
+      expect([...document.querySelectorAll('[role="status"]')].map((region) => region.textContent)).toContain("Item deleted.");
+      expect(document.activeElement).toBe(rowLink(item(1)));
+    });
+
+    it("leaves focus where it is when another row goes", async () => {
+      const network = server(firstPage(pageOf([3, 2, 1])));
+      const props = { initial: pageOf([3, 2, 1]) };
+      const view = render(page("visible", props));
+      await awayAndBack(view, `/items/${item(2).id}`, { props });
+      await network.answer();
+      rowLink(item(3))!.focus();
+      await act(async () => noteDeleted(OWNER, item(2).id, "announce"));
+      expect(titles()).toEqual(["Item 3", "Item 1"]);
+      expect(document.activeElement).toBe(rowLink(item(3)));
+    });
+  });
+
   it("is left alone when the answer keeps the control that has it", async () => {
     const network = server(firstPage(pageOf([4, 3, 2, 1])));
     const view = render(page("visible", start));

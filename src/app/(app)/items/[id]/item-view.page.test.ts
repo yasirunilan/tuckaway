@@ -1689,7 +1689,9 @@ describe("a sheet at work when the page is left", () => {
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up new title");
     });
 
-    it("Edit title and tags: leaves no dialog open when the save then fails", async () => {
+    // Shown again, the failure is shown in its sheet, which opens by itself
+    // (USE-201): late-answers.page.test.ts has the rest of that rule.
+    it("Edit title and tags: leaves no dialog open while the page is hidden when the save then fails, and opens it with the failure once the page is shown", async () => {
       const network = heldFetch();
       const view = render(page("visible", strict));
       await saveNewTitle();
@@ -1702,7 +1704,7 @@ describe("a sheet at work when the page is left", () => {
       expect(openDialogs()).toEqual([]);
 
       await go(view, "visible");
-      expect(openDialogs()).toEqual([]);
+      expect(openDialogs()).toHaveLength(1);
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
     });
 

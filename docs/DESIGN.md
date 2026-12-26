@@ -2455,6 +2455,10 @@ Stitch: Settings - Sign out everywhere, working, dark. The danger button reads "
 - **"Nothing changed: you're still signed in on every device."** is in every failure, as "It is still active." is in a failed revoke. Someone whose phone was just stolen must not believe it worked.
 - **A refusal never looks like Done.** The architect's plan sends `signed_out` straight to sign-in; this design keeps the sheet open instead, because a sign-in page right after pressing would read as success while every other device is still signed in. This needs the architect's and developer's agreement.
 - **An answer that was lost after the server acted.** If the request reached the sign-in service and only the reply was lost, the other sessions are gone though the sheet says "Nothing changed". After a no-usable-answer failure the page asks the session check once; if it says signed out, the page loads sign-in **without** the done line (the app cannot confirm it). The next device to be used then shows that it worked.
+- **Leaving while "Signing out…" shows** (USE-201). Settings is left as with any sheet open, and the request carries on. Its answer lands as if the owner had never left, but only on Settings, and only once it is shown:
+  - **Opened again while it is out:** as soon as Settings is shown again, by Forward or from the top bar's "Settings", the sheet opens by itself and shows "Signing out…". It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Sign out everywhere" while the page change runs.
+  - **Done** acts on the whole tab, wherever the owner is, as now: this device's session has ended too, so the tab loads sign-in with the done line. So does a lost answer after which the session check says signed out, as above, but without the done line.
+  - **A failure,** Tuckaway being busy included (B24): with the sheet open, as the table says. With it closed, the sheet opens by itself as it stays after that failure, as soon as Settings is shown: at once, or when Settings is shown again. The failure's words are read out once, and focus goes where opening puts it, "Cancel". If another sheet is open on Settings then, it opens when that one closes. It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Sign out everywhere" while the page change runs. Nothing shows on other pages, and a Settings page the app drew afresh shows nothing of it.
 
 ### After signing out everywhere
 
@@ -2496,7 +2500,7 @@ USE-105 puts two more lines in the same place: "Your account is deleted." and "Y
 
 ### Focus and announcements
 
-- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description.
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description. Opened again while "Signing out…" shows, focus goes to "Signing out…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without acting.** Focus returns to "Sign out everywhere". After the token link, focus goes to the "Capture tokens" heading.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button. If the message pushes it out of view, the sheet scrolls so it is in view.
 - **Done line and ended line on sign-in.** In a polite status region, filled after the page loads so each is announced once. Focus goes where the sign-in page already puts it.
@@ -4261,6 +4265,10 @@ Contents, top to bottom:
 - **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
 - **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
 - **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
+- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. Its answer lands as if the owner had never left, but only on the item page, and only once that page is shown. It never moves the owner off the page they went to (USE-201):
+  - **Opened again while the delete is out:** as soon as the page is shown again, by Forward or from its row, the sheet opens by itself and shows "Deleting…". It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs.
+  - **Deleted** with the page shown: as the table says. With the page hidden, home leaves the row out and shows the "Item deleted." line, read out once from its polite status region and never focused. Focus moves only if it was in that row: to the row now in its place, else the row above, else the empty state's heading or the "No matches" line, as rule 3 of [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188) says for a row that is gone. In search results the count line drops by one and nothing else is said. If home is hidden too, this happens when home is shown again, as after any delete in this visit. The item page, shown again, says "Page not found".
+  - **A failure,** Tuckaway being busy included (B30): with the sheet open, as the table says. With it closed, the sheet opens by itself as it stays after that failure, as soon as the item page is shown: at once, or when the page is shown again. The failure's words are read out once, and focus goes where opening puts it, "Cancel", as in every confirmation of something that cannot be undone. Until then the row stays on home. If another sheet is open on the page then, it opens when that one closes. It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs. A page the app drew afresh shows the item and nothing else.
 
 ### After deleting
 
@@ -4298,7 +4306,7 @@ None of these says the item was deleted: the same answer is given for an id used
 
 ### Focus and announcements
 
-- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description. Opened again while "Deleting…" shows, focus goes to "Deleting…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without deleting.** Focus returns to "Delete item".
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
@@ -6202,7 +6210,13 @@ Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pres
 - **Nothing changed:** the title has not changed and no tag was added or removed. The sheet closes as "Cancel" closes it. Nothing is sent and nothing is said.
 - **"Cancel", the close button, Escape and a tap on the scrim** close the sheet and drop every change, without asking. Focus returns to "Edit title and tags". The next opening starts from the item as the page shows it.
 - **While "Saving…" shows** nothing closes the sheet and nothing in it changes (section 3).
-- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet goes with it. The save carries on: once it is stored, the item page and home's row show it; if it is not, the item stays as it was, and the sheet that would have said why is gone. The page shown next can be used at once (USE-187).
+- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet closes with it. The save carries on, and the page shown next can be used at once (USE-187). Its answer lands as if the owner had never left, but only on the item page, and only once that page is shown (USE-201):
+  - **Opened again while the save is out:** as soon as the page is shown again, by Forward or from its row, the sheet opens by itself, as "How a sheet opens by itself" says below. It shows "Saving…" with the values that were sent, read-only as while saving, and the answer lands in it.
+  - **Saved:** with the sheet open, as section 3 says. With the sheet closed and the page shown, the page shows the item as stored and says "Title saved.", "Tags saved." or "Title and tags saved." once; focus doesn't move. With the page hidden, the page and home's row show the item as stored, and nothing is said later.
+  - **A failure,** Tuckaway being busy included (B29 in [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226)): with the sheet open, as section 3 says. With it closed, the sheet opens by itself as it stays after that failure, as soon as the page is shown: at once, or when the page is shown again. It holds the values that were sent and the failure's words, which are read out once, and focus goes where opening puts it, the heading. If another sheet is open on the page then, it opens when that one closes.
+  - **How a sheet opens by itself** (USE-332). Never while the page changes: on a page shown again, it opens as the page change ends (moment 1), and on a page already shown, at once. It then opens as any sheet does (moment 4): it slides up while the scrim fades in, and on desktop the dialog fades in while rising 8px. With reduced motion, it and the scrim fade in over 100ms. While the page change runs, focus is on "Edit title and tags", as after the sheet closes, and it goes into the sheet as the opening starts. The failure's words go in once the sheet is open, so they are read after its name, and they fade in as moment 14 says. After another sheet, it opens once that one has finished closing (moment 5).
+  - **Not found** (deleted elsewhere meanwhile) replaces the page with "Page not found", as section 3 says; a hidden page shows it when it is shown again. **Account changed** acts on the whole tab, as now.
+  - **A page the app drew afresh,** because it let the kept one go, shows the item as stored and nothing else.
 
 ### 3. Saving and the answers
 
@@ -6261,7 +6275,7 @@ Examples: "Found in your tags", "Found in your note and your tags". A match in t
 
 ### 6. Focus and announcements
 
-- **Opening.** Focus goes to the heading, so the keyboard does not cover the tags on a phone. The dialog is named by its heading. Tab order inside: close button, title field, each tag's cross in order, add field, "Add", "Save", "Cancel".
+- **Opening.** Focus goes to the heading, so the keyboard does not cover the tags on a phone. The dialog is named by its heading. Tab order inside: close button, title field, each tag's cross in order, add field, "Add", "Save", "Cancel". Opened again while "Saving…" shows, focus goes to "Saving…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without saving.** Focus returns to "Edit title and tags".
 - **Saved.** Focus returns to "Edit title and tags", and the page's status region says "Title saved.", "Tags saved." or "Title and tags saved." once, after the sheet has closed.
 - **In the sheet**, a visually hidden polite status region of its own, inside the dialog so it is heard while the dialog is modal, says: "Tag added." for one tag; "{n} tags added." for several at once; "Tag removed."; "Already a tag."
