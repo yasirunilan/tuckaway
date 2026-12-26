@@ -39,6 +39,8 @@ export const SIZES = [
 // "Show more"'s focus ring is a 2px outline 2px outside it (FOCUS in src/components/button.tsx). A row's is drawn just inside the row.
 const RING = 4;
 export const ADDED = "Made-up note saved elsewhere";
+// The note saved from the add sheet whose save fails (USE-172), one line long.
+export const SAVING = "Made-up note on its way";
 // Each title fills two lines on a phone, at either text size, where it is
 // cut, as most of the rows the designer measured did: so one row added at the top
 // pushes the fourth row under the button at 100%, as it did there. A one-line
@@ -58,6 +60,8 @@ export const PARTS = `
   const more = () => [...document.querySelectorAll("main section button")].find((b) => b.textContent.trim() === "Show more");
   const notice = () => [...document.querySelectorAll("main p")].some((p) => p.textContent.startsWith("Images are paused until") && p.checkVisibility());
   const scrollTo = (top) => window.scrollTo({ top, behavior: "instant" });
+  const savingRow = () => [...document.querySelectorAll("main li")].find((li) => li.textContent.includes(${JSON.stringify(SAVING)}));
+  const sheet = () => document.querySelector('dialog[aria-labelledby="save-heading"]');
 `;
 
 /** Two frames, for the page to settle. */
@@ -106,6 +110,23 @@ export async function searchFor(tab: ChromeTab) {
 
 export type Where = { same: boolean; nothing: boolean; moved: number; shifted: number; top: number; clear: number; below: boolean };
 
+// Where the control in `window.before` is now, as `Where` says.
+const WHERE = `
+  const element = window.before.element;
+  const row = element.matches?.("li a") ? element.closest("li") : element;
+  const rect = row.getBoundingClientRect();
+  const ring = row === element && element !== document.body ? rect.bottom + ${RING} : rect.bottom;
+  return {
+    same: document.activeElement === element,
+    nothing: document.activeElement === document.body,
+    moved: Math.round(scrollY - window.before.scrollY),
+    shifted: Number((element.getBoundingClientRect().top - window.before.top).toFixed(1)),
+    top: Math.round(rect.top),
+    clear: Number(((save()?.getBoundingClientRect().top ?? innerHeight) - ring).toFixed(1)),
+    below: rect.top >= innerHeight,
+  };
+`;
+
 /**
  * Lets the held first page go and waits until its `change` is drawn. Then
  * where the control that had focus is: whether focus is still on it, how far
@@ -123,21 +144,60 @@ export async function release(tab: ChromeTab, change: Change): Promise<Where> {
   const drawn = change === "row" ? `links()[0]?.textContent.includes(${JSON.stringify(ADDED)})` : "notice()";
   await tab.waitFor(`(() => { ${PARTS} return ${drawn}; })()`, "the change drawn");
   await settle(tab);
-  return (await tab.run(`(() => { ${PARTS}
-    const element = window.before.element;
-    const row = element.matches?.("li a") ? element.closest("li") : element;
-    const rect = row.getBoundingClientRect();
-    const ring = row === element && element !== document.body ? rect.bottom + ${RING} : rect.bottom;
-    return {
-      same: document.activeElement === element,
-      nothing: document.activeElement === document.body,
-      moved: Math.round(scrollY - window.before.scrollY),
-      shifted: Number((element.getBoundingClientRect().top - window.before.top).toFixed(1)),
-      top: Math.round(rect.top),
-      clear: Number(((save()?.getBoundingClientRect().top ?? innerHeight) - ring).toFixed(1)),
-      below: rect.top >= innerHeight,
-    };
-  })()`)) as Where;
+  return (await tab.run(`(() => { ${PARTS} ${WHERE} })()`)) as Where;
+}
+
+/**
+ * A note saved from the add sheet, with its save held by the page's fetch:
+ * the sheet closes at the tap, and the row reads "Saving…" at the top of the
+ * list until `failSave` answers it (USE-172). Nothing reaches the server.
+ */
+export async function saveHeld(tab: ChromeTab) {
+  await tab.run(`(() => { ${PARTS}
+    window.saves = [];
+    const before = window.fetch;
+    window.fetch = (input, init) => (String(input) === "/api/capture" && init?.method === "POST" ? new Promise((answer) => window.saves.push(answer)) : before(input, init));
+    save().focus();
+    save().click();
+    return true;
+  })()`);
+  await tab.waitFor(`(() => { ${PARTS} return sheet().open && document.activeElement?.id === "save-text"; })()`, "the add sheet open, with focus in its field");
+  await tab.send("Input.insertText", { text: SAVING });
+  await tab.run(`(() => { ${PARTS} sheet().querySelector('button[type="submit"]').click(); return true; })()`);
+  await tab.waitFor(
+    `(() => { ${PARTS} return !sheet().open && !sheet().checkVisibility() && window.saves.length === 1 && savingRow()?.textContent.includes("Saving…"); })()`,
+    "the sheet gone, and the row saving",
+  );
+  await settle(tab);
+}
+
+/** How many rows, from the first, end wholly on screen and at least `clearance` above the Save button, less a pixel; at least 1. */
+export const rowsClearOfSave = (tab: ChromeTab, clearance: number) =>
+  tab.run(`(() => { ${PARTS}
+    const room = save().getBoundingClientRect().top - ${clearance - 1};
+    return Math.max(1, links().filter((a) => { const box = a.closest("li").getBoundingClientRect(); return box.top >= 0 && box.bottom <= room; }).length);
+  })()`) as Promise<number>;
+
+/** Whether the row still saving is wholly on screen, with its top below the top of the screen. */
+export const savingRowOnScreen = (tab: ChromeTab) =>
+  tab.run(`(() => { ${PARTS} const box = savingRow().getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; })()`) as Promise<boolean>;
+
+/**
+ * Answers the held save with a server error and waits until its row reads
+ * "Not saved", with its reason and buttons. Then where the control that had
+ * focus is, as `release` says, and how many pixels taller the row grew.
+ */
+export async function failSave(tab: ChromeTab): Promise<Where & { grew: number }> {
+  await tab.run(`(() => { ${PARTS}
+    const element = document.activeElement;
+    window.before = { element, scrollY, top: element.getBoundingClientRect().top, height: savingRow().getBoundingClientRect().height };
+    for (const answer of window.saves.splice(0)) answer(new Response(null, { status: 500 }));
+    return true;
+  })()`);
+  await tab.waitFor(`(() => { ${PARTS} return savingRow()?.textContent.includes("Not saved") && savingRow().querySelector("button") !== null; })()`, "the row turned Not saved");
+  await settle(tab);
+  const where = `(() => { ${WHERE} })()`;
+  return (await tab.run(`(() => { ${PARTS} return { ...${where}, grew: Math.round(savingRow().getBoundingClientRect().height - window.before.height) }; })()`)) as Where & { grew: number };
 }
 
 /** The answer to `call` as text, or that none came within `ms`. */
