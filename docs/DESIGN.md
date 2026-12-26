@@ -8116,7 +8116,6 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 
 * The numbers and times follow Limits, section 0: from the reply, never written into code, left out when the reply doesn't carry them.
 * **Busy is checked first.** It comes before a 5xx and before the signed-out reply, as on the sheet (USE-162, section 3). So a busy answer never shows the words or the icon of a limit or a failure. Its reason is in `foreground`, as every row's reason is, and only the clock is `pending`.
-* **Motion.** When a row turns "Not saved", for any cause, its status line, reason and buttons fade in together, by moment 14, and show at once with reduced motion. The row itself doesn't move, and its tint doesn't play again.
 * **"Try again"** sends the same save again, with the same id, so it saves once, never twice. The row goes back to "Saving…" in place. It shows only where another try could work (USE-207's rule), and the limits never try again by themselves.
 * **As a row turns "Not saved",** it takes its new height at once, and its "Not saved" line, the reason and the buttons fade in over 100ms `ease-arrive`, as a message does (look A's moment 14). The title and the right side don't fade. With reduced motion they show at once. "Try again" turns it back to "Saving…" at once.
 * **"Discard"** removes the row and what was added, with no confirmation, as the share page's Discard. Nothing was saved, so nothing is deleted.
