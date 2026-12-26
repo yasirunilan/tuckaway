@@ -5,11 +5,12 @@ import path from "node:path";
 
 import { platformOf } from "@/lib/share/install";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import {
   afterLoad,
   ANDROID_USER_AGENT,
+  askedFrom,
   APP_WINDOW,
   chromeArguments,
   chromeEnvironment,
@@ -194,6 +195,222 @@ echo ran > '${ran}'
   });
 });
 
+// A run that hangs is ended at RUN_MS, and fails. Upper bounds, not
+// measurements: a run takes well under a second, and on a busy machine, about
+// a load of 57 on 10 cores, the first one went past the old 3 seconds
+// (USE-200).
+const RUN_MS = 15_000;
+
+// CI's Chrome has hung as it started, answering nothing, so launchChrome
+// kills a start that gives no answer and starts Chrome once more (USE-340).
+// A made-up Chrome, which CHROME_PATH names, does at each start what the
+// case's plan says: hangs (never reads the pipe, and leaves a helper process
+// running with its profile folder on its command line, as Chrome's own
+// helpers have), answers, answers once and then exits, or exits at once. It
+// writes a line to stderr, and writes down its process, its helper's and its
+// profile folder.
+describe("a Chrome that does not answer as it starts", { timeout: 40_000 }, () => {
+  // Short, so the cases are quick; still long enough for the made-up Chrome
+  // to answer on a busy machine.
+  const START_MS = 4_000;
+  let folder = "";
+  let launcher = "";
+  let temp = "";
+  const saved = { CHROME_PATH: process.env.CHROME_PATH, TMPDIR: process.env.TMPDIR };
+
+  beforeAll(() => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-start-test-"));
+    const fake = path.join(folder, "made-up-chrome.mjs");
+    writeFileSync(
+      fake,
+      `import { spawn } from "node:child_process";
+import { appendFileSync, createReadStream, createWriteStream, readFileSync } from "node:fs";
+if (process.argv.includes("--warm")) process.exit(0);
+const folder = ${JSON.stringify(folder)};
+const done = readFileSync(folder + "/starts", { encoding: "utf8", flag: "a+" }).split("\\n").filter(Boolean).length;
+const how = readFileSync(folder + "/plan", "utf8").trim().split("\\n")[done] ?? "hang";
+const profile = process.argv.find((one) => one.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+let helper = null;
+if (how === "hang") {
+  const one = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--", "--user-data-dir=" + profile], { detached: true, stdio: "ignore" });
+  one.unref();
+  helper = one.pid;
+}
+appendFileSync(folder + "/starts", JSON.stringify({ pid: process.pid, helper, profile }) + "\\n");
+process.stderr.write("made-up Chrome, start " + (done + 1) + "\\n");
+// A made-up Chrome that is never killed still ends.
+setTimeout(() => process.exit(0), 60_000);
+if (how === "exit") process.exit(1);
+if (how === "answer" || how === "answer-then-exit") {
+  const from = createReadStream("", { fd: 3 });
+  const to = createWriteStream("", { fd: 4 });
+  let held = Buffer.alloc(0);
+  from.on("data", (chunk) => {
+    held = Buffer.concat([held, chunk]);
+    for (let end = held.indexOf(0); end !== -1; end = held.indexOf(0)) {
+      const { id, method } = JSON.parse(held.subarray(0, end).toString("utf8"));
+      held = held.subarray(end + 1);
+      if (method === "Browser.close") process.exit(0);
+      if (method !== "Browser.getVersion" && how === "answer-then-exit") process.exit(1);
+      to.write(JSON.stringify({ id, result: method === "Browser.getVersion" ? { product: "Made-up/1" } : {} }) + "\\0");
+    }
+  });
+  from.on("end", () => process.exit(0));
+}
+`,
+    );
+    launcher = path.join(folder, "made-up-chrome");
+    writeFileSync(launcher, `#!/bin/sh\nexec '${process.execPath}' '${fake}' "$@"\n`, { mode: 0o755 });
+    // Run once here, not first inside a case's time: macOS checks a newly written program the first time it runs (USE-200).
+    spawnSync(launcher, ["--warm"], { timeout: RUN_MS });
+  }, RUN_MS + 5_000);
+
+  let warned: MockInstance<typeof console.warn>;
+  beforeEach(() => {
+    temp = path.join(folder, "temp");
+    mkdirSync(temp);
+    rmSync(path.join(folder, "starts"), { force: true });
+    process.env.CHROME_PATH = launcher;
+    process.env.TMPDIR = temp;
+    warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warned.mockRestore();
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    for (const { pid, helper } of starts()) for (const one of [pid, helper]) if (one !== null && alive(one)) process.kill(one, "SIGKILL");
+    rmSync(temp, { recursive: true, force: true });
+  });
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+  type Start = { pid: number; helper: number | null; profile: string };
+  const plan = (...steps: ("hang" | "answer" | "answer-then-exit" | "exit")[]) => writeFileSync(path.join(folder, "plan"), steps.join("\n"));
+  const starts = (): Start[] => {
+    const file = path.join(folder, "starts");
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as Start) : [];
+  };
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const warnings = () => warned.mock.calls.map((args) => args.join(" "));
+  /** Nothing of `start` runs, and its profile folder is gone. */
+  const goneEntirely = (start: Start) => {
+    expect(alive(start.pid)).toBe(false);
+    if (start.helper !== null) expect(alive(start.helper)).toBe(false);
+    expect(existsSync(start.profile)).toBe(false);
+  };
+
+  it("starts Chrome once, and says nothing, when it answers", async () => {
+    plan("answer");
+    const chrome = await launchChrome({ startMs: START_MS });
+    expect(chrome.version).toBe("Made-up/1");
+    await chrome.close();
+    expect(starts()).toHaveLength(1);
+    expect(warnings()).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("kills a start that gives no answer with every process of its profile, says so in one line, and starts Chrome once more with a new profile", async () => {
+    plan("hang", "answer");
+    const began = Date.now();
+    const chrome = await launchChrome({ startMs: START_MS });
+    // About one wait: the hung Chrome is killed, not asked to close and waited for.
+    expect(Date.now() - began).toBeLessThan(2 * START_MS);
+    expect(starts()).toHaveLength(2);
+    const [first, second] = starts();
+    expect(first.helper).not.toBeNull();
+    goneEntirely(first);
+    expect(second.profile).not.toBe(first.profile);
+    expect(existsSync(second.profile)).toBe(true);
+    expect(chrome.version).toBe("Made-up/1");
+    expect(warnings()).toEqual([`tests/chrome.test.ts: Chrome gave no answer within ${START_MS / 1000} seconds of its start, so it was stopped; starting it once more, with a new profile.`]);
+    await chrome.close();
+    expect(alive(second.pid)).toBe(false);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("fails when the second start gives no answer either, with what each start wrote to stderr, and starts no third", async () => {
+    plan("hang", "hang", "answer");
+    await expect(launchChrome({ startMs: START_MS })).rejects.toMatchObject({
+      message: `Chrome did not start from ${launcher}: neither of two starts gave an answer within ${START_MS / 1000} seconds.
+The end of what Chrome wrote to stderr at the first start:
+made-up Chrome, start 1
+
+The end of what Chrome wrote to stderr at the second start:
+made-up Chrome, start 2
+`,
+    });
+    expect(starts()).toHaveLength(2);
+    for (const start of starts()) goneEntirely(start);
+    expect(warnings()).toHaveLength(1);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("does not start a Chrome that exits again", async () => {
+    plan("exit", "answer");
+    // Its pipe closes as it exits, and either may be heard first.
+    await expect(launchChrome({ startMs: START_MS })).rejects.toThrow(
+      /^Chrome did not start from .*: Chrome (closed its pipe|exited \(code 1\))\.\nThe end of what Chrome wrote to stderr:\nmade-up Chrome, start 1\n$/,
+    );
+    expect(starts()).toHaveLength(1);
+    expect(warnings()).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("does not start again a program that can't be started", async () => {
+    const notAProgram = path.join(folder, "not-a-program");
+    writeFileSync(notAProgram, "", { mode: 0o644 });
+    process.env.CHROME_PATH = notAProgram;
+    await expect(launchChrome({ startMs: START_MS })).rejects.toThrow(`Chrome did not start from ${notAProgram}: Chrome could not be started from ${notAProgram}:`);
+    expect(warnings()).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+
+  it("does not start Chrome again for a failure after it has answered", async () => {
+    plan("answer-then-exit", "answer");
+    const chrome = await launchChrome({ startMs: START_MS });
+    await expect(chrome.newTab()).rejects.toThrow(/^Chrome (closed its pipe|exited \(code 1\))\.$/);
+    await chrome.close();
+    expect(starts()).toHaveLength(1);
+    expect(warnings()).toEqual([]);
+    expect(readdirSync(temp)).toEqual([]);
+  });
+});
+
+describe("the file that asked for Chrome", () => {
+  const here = "/repo/tests/built/chrome.ts";
+  it("is the first file on the stack that is neither chrome.ts nor a package's, as a path from the working folder", () => {
+    const stack = `Error
+    at askedFrom (/repo/tests/built/chrome.ts:500:10)
+    at launchChrome (file:///repo/tests/built/chrome.ts:526:18)
+    at freshChrome (/repo/tests/built/page-change.test.ts:90:18)
+    at /repo/tests/built/page-change.test.ts:337:11
+    at file:///repo/node_modules/@vitest/runner/dist/index.js:1:1`;
+    expect(askedFrom(stack, here, "/repo")).toBe("tests/built/page-change.test.ts");
+  });
+
+  it("is read from a file URL, from a frame with no function name, past a package's frames", () => {
+    const stack = `Error
+    at launchChrome (/repo/tests/built/chrome.ts:526:18)
+    at new Promise (<anonymous>)
+    at file:///repo/node_modules/@vitest/runner/dist/index.js:1:1
+    at node:internal/process/task_queues:105:5
+    at file:///repo/scripts/live-policy.mjs:190:19`;
+    expect(askedFrom(stack, here, "/repo")).toBe("scripts/live-policy.mjs");
+  });
+
+  it("says so when no file on the stack asked", () => {
+    expect(askedFrom("Error\n    at launchChrome (/repo/tests/built/chrome.ts:526:18)", here, "/repo")).toBe("(a file not on the stack)");
+  });
+});
+
 describe("Chrome's environment", () => {
   const secretish = (name: string) => /KEY|SECRET|TOKEN/i.test(name);
   const shell: NodeJS.ProcessEnv = {
@@ -235,12 +452,6 @@ describe("Chrome's environment", () => {
     expect(() => chromeEnvironment("home", shell)).toThrow("Chrome needs a home folder of its own, as an absolute path.");
   });
 });
-
-// A run that hangs is ended at RUN_MS, and fails. Upper bounds, not
-// measurements: a run takes well under a second, and on a busy machine, about
-// a load of 57 on 10 cores, the first one went past the old 3 seconds
-// (USE-200).
-const RUN_MS = 15_000;
 
 describe("the reaper", { timeout: RUN_MS + 15_000 }, () => {
   // Stand-ins named pgrep, pkill, rm and sleep, alone on the reaper's PATH,

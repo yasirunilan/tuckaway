@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 // The installed Google Chrome or Chromium, headless, driven over Chrome's own
 // debugging pipe (USE-167, decision 170), for two checks of the built app:
@@ -302,6 +303,29 @@ type TargetInfo = { targetId: string; type: string; browserContextId?: string };
 type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Waiter = { match: (message: Message) => boolean; resolve: (message: Message) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
+/** A call Chrome did not answer in time, while its pipe was still open. */
+class NoAnswer extends Error {}
+
+/**
+ * A start that failed: `reason` in this file's words or Chrome's, and the end
+ * of what Chrome wrote to stderr. `hung`: Chrome was running but gave its
+ * first call no answer, so it was killed.
+ */
+// No parameter properties: scripts run this file in Node, which only strips types.
+class StartFailed extends Error {
+  readonly reason: string;
+  readonly stderr: string;
+  readonly hung: boolean;
+  constructor(program: string, reason: string, stderr: string, hung: boolean) {
+    super(`Chrome did not start from ${program}: ${reason}${stderrPart(stderr)}`);
+    this.reason = reason;
+    this.stderr = stderr;
+    this.hung = hung;
+  }
+}
+
+const stderrPart = (stderr: string, which = "") => (stderr.trim() ? `\nThe end of what Chrome wrote to stderr${which}:\n${stderr}` : "");
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {});
@@ -365,14 +389,14 @@ function connect(toChrome: Writable, fromChrome: Readable) {
   // Writing after Chrome has gone fails here; the calls waiting fail through `end`.
   toChrome.on("error", (error) => end(new Error(`Chrome's pipe failed: ${error.message}`)));
 
-  function call<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<T> {
+  function call<T>(method: string, params: Record<string, unknown> = {}, sessionId?: string, ms = CALL_MS): Promise<T> {
     if (ended) return Promise.reject(ended);
     const id = nextId++;
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         calls.delete(id);
-        reject(new Error(`Chrome did not answer ${method} within ${CALL_MS / 1000} seconds.`));
-      }, CALL_MS);
+        reject(new NoAnswer(`Chrome did not answer ${method} within ${ms / 1000} seconds.`));
+      }, ms);
       calls.set(id, { method, resolve: resolve as (result: unknown) => void, reject, timer });
       toChrome.write(`${JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) })}\0`);
     });
@@ -462,14 +486,69 @@ export type Chrome = {
   close: () => Promise<void>;
 };
 
+export type LaunchOptions = {
+  /** As in `chromeArguments`; checked before anything is made. */
+  hosts?: readonly string[];
+  mouse?: boolean;
+  /** How long a start waits for Chrome's first answer: CALL_MS, unless a test of the start itself sets it shorter. */
+  startMs?: number;
+};
+
+/**
+ * The file that asked for Chrome, relative to the working folder: the first
+ * file on `stack` that is neither this one nor a package's. The retry's line
+ * names it, so a run's output says which test file's Chrome was started again.
+ */
+export function askedFrom(stack: string, here = fileURLToPath(import.meta.url), from = process.cwd()): string {
+  for (const line of stack.split("\n").slice(1)) {
+    const found = /(?:^at |\()((?:file:\/\/)?\/[^()\s]+):\d+:\d+\)?$/.exec(line.trim());
+    if (!found) continue;
+    const file = found[1].startsWith("file://") ? fileURLToPath(found[1]) : found[1];
+    if (file === here || file.includes("/node_modules/")) continue;
+    return path.relative(from, file);
+  }
+  return "(a file not on the stack)";
+}
+
 /**
  * Starts Chrome headless with a new empty profile, and waits until it answers.
- * `hosts` and `mouse`: as in `chromeArguments`; `hosts` is checked before anything is made.
+ *
+ * A Chrome that is still running but has not answered within `startMs` is
+ * killed with every process of its profile, the profile removed, and Chrome
+ * started once more with a new one (USE-340), after one line on stderr that
+ * says so. CI's Chrome hung like this at its start in two runs on 26 December
+ * 2026, before any test had run, when every other start in those runs
+ * answered. A second start that fails fails the launch, with what each start
+ * wrote to stderr. Nothing else is tried again: a Chrome that exits or can't
+ * be started is not hung, and anything after Chrome has answered is the
+ * test's own.
  */
-export async function launchChrome(options: { hosts?: readonly string[]; mouse?: boolean } = {}): Promise<Chrome> {
+export async function launchChrome(options: LaunchOptions = {}): Promise<Chrome> {
+  // Read now, while the caller is still on the stack.
+  const caller = askedFrom(new Error().stack ?? "");
   const program = findChrome();
   // Checked before the profile folder is made, so a refusal leaves nothing behind.
   chromeArguments(path.resolve(tmpdir()), options.hosts);
+  const startMs = options.startMs ?? CALL_MS;
+  let first: StartFailed;
+  try {
+    return await startChrome(program, options, startMs);
+  } catch (error) {
+    if (!(error instanceof StartFailed && error.hung)) throw error;
+    first = error;
+    console.warn(`${caller}: Chrome gave no answer within ${startMs / 1000} seconds of its start, so it was stopped; starting it once more, with a new profile.`);
+  }
+  try {
+    return await startChrome(program, options, startMs);
+  } catch (error) {
+    if (!(error instanceof StartFailed)) throw error;
+    const why = error.hung ? `neither of two starts gave an answer within ${startMs / 1000} seconds` : `the first start gave no answer within ${startMs / 1000} seconds, and the second failed: ${error.reason}`;
+    throw new Error(`Chrome did not start from ${program}: ${why}.${stderrPart(first.stderr, " at the first start")}${stderrPart(error.stderr, " at the second start")}`);
+  }
+}
+
+/** One start of Chrome, in a profile folder of its own. */
+async function startChrome(program: string, options: LaunchOptions, startMs: number): Promise<Chrome> {
   // Resolved, so the profile's path begins with exactly what the reaper is told is the temporary folder.
   const temp = path.resolve(tmpdir());
   const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
@@ -541,11 +620,25 @@ export async function launchChrome(options: { hosts?: readonly string[]; mouse?:
 
   let version: string;
   try {
-    version = text((await pipe.call<{ product?: unknown }>("Browser.getVersion")).product);
+    version = text((await pipe.call<{ product?: unknown }>("Browser.getVersion", {}, undefined, startMs)).product);
   } catch (error) {
-    await close();
-    const said = stderrTail.trim() ? `\nThe end of what Chrome wrote to stderr:\n${stderrTail}` : "";
-    throw new Error(`Chrome did not start from ${program}: ${(error as Error).message}${said}`);
+    // A Chrome that has not answered is not asked to close, which would only
+    // wait CLOSE_MS for nothing: it is killed, and so is every other process
+    // with its profile folder on its command line (as the reaper finds them),
+    // so that nothing of this start runs on beside the next.
+    const hung = error instanceof NoAnswer && running();
+    if (running()) {
+      child.kill("SIGKILL");
+      await exitedWithin(CLOSE_MS);
+    }
+    const ofProfile = profile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    spawnSync("pkill", ["-KILL", "-f", ofProfile], { stdio: "ignore", timeout: CLOSE_MS });
+    // A killed process takes a moment to go.
+    const left = () => spawnSync("pgrep", ["-f", ofProfile], { stdio: "ignore", timeout: CLOSE_MS }).status === 0;
+    for (const until = Date.now() + CLOSE_MS; left() && Date.now() < until; ) await sleep(POLL_MS);
+    process.off("exit", killNow);
+    removeProfile();
+    throw new StartFailed(program, (error as Error).message, stderrTail, hung);
   }
   // Started: stderr is read from here on only so that Chrome never waits on a full pipe.
   child.stderr?.off("data", keepStderr);
