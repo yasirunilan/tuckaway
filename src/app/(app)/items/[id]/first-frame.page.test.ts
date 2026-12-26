@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { createElement, startTransition, StrictMode, Suspense, use, useLayoutEffect, type ReactNode } from "react";
+import { Activity, createElement, startTransition, StrictMode, Suspense, use, useLayoutEffect, type ActivityProps, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -196,6 +196,49 @@ describe("the item page's first frame, after a tap on a row", () => {
     cleanup();
     await drawPage(heldAnswer().Answer);
     expect(main().innerHTML).toBe(renderToString(createElement(ItemSkeleton)));
+  });
+});
+
+describe("the item page the router keeps, shown again (USE-201)", () => {
+  /** The page as the router keeps it, with `answer` as the server's answer in it. */
+  const kept = (mode: "visible" | "hidden", answer: ReactNode, strict: boolean) => {
+    const page = createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(Suspense, { fallback: createElement(Fallback) }, createElement(ItemArrival, null, answer))));
+    return strict ? createElement(StrictMode, null, page) : page;
+  };
+
+  it.each([
+    ["with a new answer, as at a tap on its row after Back", true, false],
+    ["with a new answer, as at a tap on its row after Back, in Strict Mode", true, true],
+    ["with the same answer, as by Forward", false, false],
+  ])("%s: keeps the item it drew, and never draws the first frame over it", async (_how, push, strict) => {
+    noteOpened(ID, rowOf("note", { title: "A made-up title" }));
+    const first = createElement("article", null, "the item");
+    const view = render(kept("visible", first, strict));
+    await act(async () => {});
+    const article = main().querySelector("article");
+    expect(article?.textContent).toBe("the item");
+    view.rerender(kept("hidden", first, strict));
+    await act(async () => {});
+
+    // The row hands over its heading again at the tap.
+    if (push) noteOpened(ID, rowOf("note", { title: "A made-up title" }));
+    const frames: string[] = [];
+    const observer = new MutationObserver(() => {
+      if (main().querySelector(".loading-bar")) frames.push(main().innerHTML);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      await act(async () => {
+        view.rerender(kept("visible", push ? createElement("article", null, "the item, read again") : first, strict));
+      });
+    } finally {
+      observer.disconnect();
+    }
+    expect(article!.isConnected).toBe(true);
+    expect(main().querySelector("article")).toBe(article);
+    expect(article!.textContent).toBe(push ? "the item, read again" : "the item");
+    expect(frames).toEqual([]);
+    expect(drawn.fallbacks).toBe(0);
   });
 });
 

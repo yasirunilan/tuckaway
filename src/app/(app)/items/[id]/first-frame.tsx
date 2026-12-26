@@ -43,12 +43,23 @@ const FIRST = Symbol("the first frame");
  * the same first frame, and the item then waits for that hold, as before.
  * With nothing handed over, the item is drawn as before: the boundary's
  * fallback, then the item.
+ *
+ * Once the item is drawn, the page has had its first frame (USE-201). The
+ * router keeps the page when it is left; a tap on its row after Back shows
+ * that page again with the server's new answer, and React draws a hidden
+ * page shown with a new value as if it were new, with the value for a first
+ * drawing. The first frame would then take the kept item's place, and a
+ * sheet or a save still out with it.
  */
 export function ItemArrival({ children }: { children: ReactNode }) {
   const given = useHandOff();
+  const [drawn, setDrawn] = useState(false);
+  const first = given !== null && !drawn;
   // The first frame first, then the item when it has arrived; until then
   // the first frame stays, and the boundary's fallback is never drawn.
-  const shown = useDeferredValue<ReactNode | typeof FIRST>(children, given ? FIRST : undefined);
+  const shown = useDeferredValue<ReactNode | typeof FIRST>(children, first ? FIRST : undefined);
+  // Set as the item is drawn, so a drawing that is thrown away leaves it unset.
+  if (first && shown !== FIRST) setDrawn(true);
   if (shown === FIRST) return given ? <FrameDrawing given={given} /> : children;
   return shown;
 }

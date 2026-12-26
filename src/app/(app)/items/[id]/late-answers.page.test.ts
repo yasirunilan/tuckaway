@@ -1,6 +1,6 @@
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, Component, createElement, StrictMode, type ActivityProps, type ReactNode } from "react";
+import { Activity, Component, createElement, StrictMode, Suspense, use, type ActivityProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -8,10 +8,12 @@ import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { ItemDetail } from "@/lib/items/detail";
 import { deletedFor, deletedNoticeFor, goneFor, noteOpened, resetOpened, seenFor } from "@/lib/items/opened";
+import { toListItem } from "@/lib/items/summary";
 
 import { STEP_MARK } from "../../page-change";
 import { BACK_CHANGE } from "../../page-change-types";
 import { SaveProvider } from "../../save-provider";
+import { ItemArrival, ItemFirstFrame } from "./first-frame";
 import { ItemScreen } from "./item-view";
 
 // USE-201: an answer that lands after the item page was left acts only on the
@@ -30,6 +32,7 @@ import { ItemScreen } from "./item-view";
 const router = vi.hoisted(() => ({ back: vi.fn(), replace: vi.fn(), push: vi.fn(), refresh: vi.fn(), prefetch: vi.fn() }));
 vi.mock("next/navigation", () => ({
   useRouter: () => router,
+  useParams: () => ({ id: ID }),
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND");
   },
@@ -67,6 +70,8 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
   };
 }
 const INITIAL = detail();
+/** Home's row for the item, which hands the page its heading at a tap (USE-313). */
+const ROW = toListItem({ id: ID, kind: "note", status: "ready", sourceUrl: null, note: INITIAL.note, skipAi: false, createdAt: INITIAL.createdAt, title: INITIAL.title });
 const CORRECTED = detail({ title: NEW_TITLE, titleChanged: true });
 
 const reply = (body: unknown) => Response.json(body, { status: 200 });
@@ -152,17 +157,57 @@ describe.each([
   ["without Strict Mode", false],
   ["in Strict Mode", true],
 ])("the item page's answers after it was left, %s", (_mode, strict) => {
-  /** The item page as the router keeps it. `drawn` changes when the router draws it afresh, as after the address changes under "Page not found". */
+  /**
+   * The server's answer that the router draws in the page: the same one
+   * through Back and Forward, which show the page it keeps, and a new one at
+   * a tap on the item's row, a push, which shows the kept page with it.
+   */
+  let answer: ReactNode = null;
+  beforeEach(() => {
+    answer = createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+  });
+
+  /** The item page as the router keeps it, in its boundary as page.tsx draws it. `drawn` changes when the router draws it afresh, as after the address changes under "Page not found". */
   const page = (mode: "visible" | "hidden", drawn = 0) => {
-    const kept = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(NotFound, { key: drawn }, createElement(ItemScreen, { owner: OWNER, initial: INITIAL }))));
+    const item = createElement(Suspense, { fallback: createElement(ItemFirstFrame) }, createElement(ItemArrival, null, answer));
+    const kept = createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(NotFound, { key: drawn }, item)));
     return strict ? createElement(StrictMode, null, kept) : kept;
   };
 
-  /** The item page, opened from home's row (`fromList`) or by its address. */
-  function open(fromList: boolean) {
-    if (fromList) noteOpened(ID);
+  /** The item page, opened from home's list (`fromList`), with the heading its row hands over at a tap (`row`), or by its address. */
+  function open(fromList: boolean, row?: typeof ROW) {
+    if (fromList) noteOpened(ID, row);
     window.history.pushState(null, "", ITEM);
     return render(page("visible"));
+  }
+
+  /** A tap on the item's row on home: the row hands over its heading, the address is the item's, and the router shows the kept page with the server's new answer. */
+  async function tapRow(view: ReturnType<typeof render>) {
+    noteOpened(ID, ROW);
+    answer = createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+    await go(view, "visible", ITEM);
+  }
+
+  /** The same tap with the page's empty frame in the tab: the router shows the kept page with that frame first, the item's part still on its way, and the answer once it comes. */
+  async function tapRowWithFrame(view: ReturnType<typeof render>) {
+    let give!: () => void;
+    const coming = new Promise<void>((resolve) => (give = resolve));
+    function OnItsWay() {
+      use(coming);
+      return createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+    }
+    noteOpened(ID, ROW);
+    answer = createElement(OnItsWay);
+    await go(view, "visible", ITEM);
+    return async () => {
+      answer = createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+      await act(async () => {
+        give();
+        await coming;
+        flushSync(() => view.rerender(page("visible")));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+    };
   }
 
   /** The address changes to `path`, then the router hides or shows the page in one commit, the dialog's events come next, and then React draws it. */
@@ -263,6 +308,22 @@ describe.each([
       noNavigation();
     });
 
+    it("answered between Forward's change of address and the show: no navigation, and Page not found once shown", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      // Forward: the address is the item's again, and the router hasn't shown the page yet.
+      window.history.replaceState(null, "", ITEM);
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      noNavigation();
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+
+      await go(view, "visible", ITEM);
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      noNavigation();
+    });
+
     // The positive cases: on the page shown, a delete leaves it as before.
     it("answered while the page is shown, opened from home: one step back, and home says Item deleted. on its way back", async () => {
       const network = heldFetch();
@@ -310,6 +371,73 @@ describe.each([
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit title and tags" }));
       expect(pageStatus()).toBe("Title saved.");
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+    });
+
+    it("opened from its row, left while it is out, and opened again from its row: the kept page is shown, the sheet opens by itself on Saving…, and the answer lands in it", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      const article = document.querySelector("article");
+      expect(article).toBeTruthy();
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+
+      await tapRow(view);
+      expect(article!.isConnected).toBe(true);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Saving…" }));
+      const title = within(sheet).getByLabelText("Title") as HTMLTextAreaElement;
+      expect(title.value).toBe(NEW_TITLE);
+      expect(title.readOnly).toBe(true);
+      expect(network.stub).toHaveBeenCalledTimes(1);
+
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(pageStatus()).toBe("Title saved.");
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+    });
+
+    it("opened again from its row with the page's empty frame in the tab: the kept page waits under the first frame, no sheet opens over it, and once the answer is in the sheet opens by itself", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      const article = document.querySelector("article")!;
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+
+      const arrive = await tapRowWithFrame(view);
+      await wait(1_000);
+      expect(article.isConnected).toBe(true);
+      expect(openDialogs()).toEqual([]);
+      expect(document.querySelectorAll(".loading-bar")).toHaveLength(3);
+
+      await arrive();
+      expect(document.querySelector("article")).toBe(article);
+      expect(document.querySelectorAll(".loading-bar")).toHaveLength(0);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Saving…" }));
+      expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(pageStatus()).toBe("Title saved.");
+    });
+
+    it("opened from its row, failing while hidden, and opened again from its row: the sheet opens by itself with what was sent, and its words go in a moment after", async () => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      expect(openDialogs()).toEqual([]);
+
+      await tapRow(view);
+      const [sheet] = openDialogs();
+      expect(sheet).toBeTruthy();
+      expect(document.activeElement).toBe(within(sheet).getByRole("heading", { name: "Edit title and tags" }));
+      expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      await wait(100);
+      expect(within(sheet).getAllByRole("alert").at(-1)!.textContent).toContain(BUSY_EDIT_TEXT);
     });
 
     it.each([
@@ -444,6 +572,68 @@ describe.each([
       });
       expect(openDialogs()).toHaveLength(1);
       expect(document.activeElement?.textContent).toBe("Saving…");
+    });
+
+    it("waits for a step's fade whose mark goes on just after the page is shown: the router draws the page inside the step's popstate, before the page's own listener marks it", async () => {
+      heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      window.history.replaceState(null, "", ITEM);
+      await act(async () => {
+        flushSync(() => view.rerender(page("visible")));
+        document.documentElement.setAttribute(STEP_MARK, "");
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      await act(async () => {
+        document.documentElement.removeAttribute(STEP_MARK);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(openDialogs()).toHaveLength(1);
+      expect(document.activeElement?.textContent).toBe("Saving…");
+    });
+
+    it("Edit title and tags pressed while the kept Saving… sheet waits for the page change: the kept sheet opens, still on Saving…, and the answer lands in it", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      const end = linkChange();
+      await go(view, "visible", ITEM);
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit title and tags" }));
+      await user().keyboard("{Enter}");
+      await end();
+      await wait(100);
+      const [sheet] = openDialogs();
+      expect(openDialogs()).toHaveLength(1);
+      expect(within(sheet).getByRole("button", { name: "Saving…" })).toBeTruthy();
+      const title = within(sheet).getByLabelText("Title") as HTMLTextAreaElement;
+      expect(title.value).toBe(NEW_TITLE);
+      expect(title.readOnly).toBe(true);
+      await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
+      expect(openDialogs()).toEqual([]);
+      expect(pageStatus()).toBe("Title saved.");
+    });
+
+    it("Edit title and tags pressed while the kept failure waits for the page change: the kept sheet opens with what was typed and the failure", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await saveNewTitle();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      const end = linkChange();
+      await go(view, "visible", ITEM);
+      expect(openDialogs()).toEqual([]);
+      await user().keyboard("{Enter}");
+      await end();
+      await wait(200);
+      const [sheet] = openDialogs();
+      expect(openDialogs()).toHaveLength(1);
+      expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      expect(within(sheet).getAllByRole("alert").at(-1)!.textContent).toContain(BUSY_EDIT_TEXT);
     });
 
     it("saved while the page is shown and its sheet still waits to open: says Title saved. once, focus stays, and the sheet stays closed", async () => {

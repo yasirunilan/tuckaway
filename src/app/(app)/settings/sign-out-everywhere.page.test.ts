@@ -215,6 +215,39 @@ describe.each([
     expect(alertIn(dialog).textContent).toContain(PROBLEM_TEXT.server_error);
   });
 
+  it("its button pressed while the kept failure waits for a step's fade: the sheet opens on Cancel with its words a moment after, as without the press", async () => {
+    const view = render(page("visible", strict));
+    await signOutEverywhere();
+    await go(view, "hidden");
+    await act(async () => {
+      server.answer?.({ ok: false, error: "failed" });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    document.documentElement.setAttribute(STEP_MARK, "");
+    try {
+      await go(view, "visible");
+      expect(openDialogs()).toEqual([]);
+      const opener = screen.getByRole("button", { name: "Sign out everywhere" });
+      expect(document.activeElement).toBe(opener);
+      await act(async () => {
+        opener.click();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      await act(async () => {
+        document.documentElement.removeAttribute(STEP_MARK);
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    } finally {
+      document.documentElement.removeAttribute(STEP_MARK);
+    }
+    const [dialog] = openDialogs();
+    expect(dialog).toBeTruthy();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(alertIn(dialog).textContent).toBe("");
+    await wait(100);
+    expect(alertIn(dialog).textContent).toContain(PROBLEM_TEXT.server_error);
+  });
+
   // What the close handler is for, which stays: on a page that is shown, the
   // browser closes the dialog itself while it signs out, as after a second
   // close request with no press in between. The sheet comes back, also once
