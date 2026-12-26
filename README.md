@@ -645,6 +645,14 @@ Do the steps in this order. Each one says what you should see. If you see someth
 4. **Set up your own mail provider.** Follow "Sign-in emails" below: verify your domain with the provider, then enter its SMTP settings under Authentication > Emails > SMTP Settings. Do this before step A5: on the free plan Supabase refuses every change to the email templates (`entitlement_required`) until custom SMTP is set.
 5. **Apply the sign-in settings.** Work through every row of the table under "On a hosted Supabase project" above, under Authentication in the dashboard, then run `pnpm hosted:auth <project ref>`, as described below the table, and check what it prints. Leave Site URL and Redirect URLs until step B5, when you know the address.
 6. **Leave the JWT expiry as it is** (Project Settings > JWT Keys, 3600 seconds), unless you have decided to lower it (threat 89). For the project's own deployment it stays at 3600, decided by the owner on 6 December 2026. A shorter expiry multiplies the session refreshes the app's server makes, which share one allowance at the sign-in service (threat 253). Each comes 90 seconds before the token runs out, so 600 seconds makes nearly seven times as many: one every 510 seconds of use, against one every 3,510.
+
+   **Check the signing key's type** on the same page. The current key should be an asymmetric one, ECC (P-256) or RSA; this project's own is ECC (ES256). The app's proxy then checks a session cookie's signature itself, with the project's public keys, before it asks the sign-in service anything, so made-up session cookies can't use up the service's allowance for refreshes (threats 253 and 280). With the legacy JWT secret as the current key, the proxy checks only the cookie's shape and holds each network address to a budget.
+
+   After "Migrate JWT secret", Supabase keeps signing with the legacy secret and advertises a new standby key. Rotate to the standby key soon. Until you do, Tuckaway's refresh guard protects sessions only as it does on a project with legacy keys (threat 280).
+
+   Before you rotate to a standby key, wait at least 20 minutes after making it, so that Tuckaway's copy of your key set lists it. Revoke the old key no sooner than 1 hour and 15 minutes after rotating, as Supabase advises.
+
+   After you rotate away from the legacy secret, each session still on a token signed with it is renewed once through a small shared allowance (6 at once, then 1 a minute on each server instance). Rotate at a quiet time: until their session is renewed, some people may see the busy page. Nobody is signed out.
 7. **Prepare the keys.** Open Project Settings > API Keys.
    - Copy the publishable key (`sb_publishable_...`). It is not secret.
    - Create a new secret key and name it after the deployment, for example "vercel". Copy it once into Vercel in step B2 and nowhere else. Its own key can be revoked without touching anything else.

@@ -118,6 +118,56 @@ describe("while the service is unreachable", () => {
   });
 });
 
+describe("while the gate plays the hosted allowance (USE-225)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("passes 30 refreshes on at once, then one every 2 seconds, refusing the rest as the service does, and starts full under a new name", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-26T00:00:00Z"), toFake: ["Date"] });
+    const inner = vi.fn<typeof fetch>(async () => new Response(null, { status: 400 }));
+    const gated = gatedFetch(inner, folder);
+    writeFileSync(path.join(folder, "mode"), "bucket first");
+    const statuses = async (count: number) => {
+      const seen: number[] = [];
+      for (let i = 0; i < count; i += 1) seen.push((await gated(REFRESH, refreshInit())).status);
+      return seen;
+    };
+    expect(await statuses(32)).toEqual([...Array(30).fill(400), 429, 429]);
+    vi.advanceTimersByTime(1999);
+    expect(await statuses(1)).toEqual([429]);
+    vi.advanceTimersByTime(1);
+    expect(await statuses(2)).toEqual([400, 429]);
+    vi.advanceTimersByTime(60_000);
+    expect(await statuses(31)).toEqual([...Array(30).fill(400), 429]);
+    writeFileSync(path.join(folder, "mode"), "bucket second");
+    expect(await statuses(30)).toEqual(Array(30).fill(400));
+    expect(inner).toHaveBeenCalledTimes(91);
+    expect(calls().filter((line) => line === "429")).toHaveLength(5);
+  });
+});
+
+describe("counting the calls the refresh guard must not cause (USE-225)", () => {
+  const others = () => (existsSync(path.join(folder, "others")) ? readFileSync(path.join(folder, "others"), "utf8").split("\n").filter(Boolean) : []);
+
+  it("records each /user, /logout and key set call by name alone, and passes them on untouched", async () => {
+    const answer = new Response(null, { status: 204 });
+    const inner = vi.fn<typeof fetch>(async () => answer);
+    const gated = gatedFetch(inner, folder);
+    const sent: [Parameters<typeof fetch>[0], RequestInit | undefined][] = [
+      [`${SERVICE}/auth/v1/user`, { method: "GET" }],
+      [new URL(`${SERVICE}/auth/v1/logout?scope=local`), { method: "POST" }],
+      [new Request(`${SERVICE}/auth/v1/.well-known/jwks.json`), undefined],
+      [`${SERVICE}/auth/v1/token?grant_type=password`, { method: "POST", body: "{}" }],
+      [`${SERVICE}/rest/v1/rpc/session_state`, { method: "POST", body: "{}" }],
+    ];
+    for (const [input, init] of sent) expect(await gated(input, init)).toBe(answer);
+    expect(inner.mock.calls).toEqual(sent);
+    expect(others()).toEqual(["user", "logout", "keys"]);
+    expect(calls()).toEqual([]);
+  });
+});
+
 describe("installing itself", () => {
   const original = globalThis.fetch;
 
