@@ -240,6 +240,58 @@ describe("the item page the router keeps, shown again (USE-201)", () => {
     expect(frames).toEqual([]);
     expect(drawn.fallbacks).toBe(0);
   });
+
+  /** The item as the server reads it: drawn once `words` is in. */
+  function Read({ words }: { words: Promise<string> }) {
+    return createElement("article", null, use(words));
+  }
+  /** Words already in, which `use` reads without waiting. */
+  const ready = (words: string) => Object.assign(Promise.resolve(words), { status: "fulfilled", value: words });
+
+  it.each([
+    ["", false],
+    [", in Strict Mode", true],
+  ])("with a new answer still on its way, as at a tap on its row with the page's empty frame in the tab%s: the kept item shows at once, whole, and the answer takes its place once in", async (_how, strict) => {
+    noteOpened(ID, rowOf("note", { title: "A made-up title" }));
+    const first = createElement(Read, { words: ready("the item") });
+    const view = render(kept("visible", first, strict));
+    await act(async () => {});
+    const article = main().querySelector("article")!;
+    expect(article.textContent).toBe("the item");
+    view.rerender(kept("hidden", first, strict));
+    await act(async () => {});
+
+    noteOpened(ID, rowOf("note", { title: "A made-up title" }));
+    let give!: (words: string) => void;
+    const coming = new Promise<string>((resolve) => (give = resolve));
+    const hidden = () => {
+      for (let at: HTMLElement | null = article; at; at = at.parentElement) if (at.style.display === "none") return true;
+      return false;
+    };
+    const frames: string[] = [];
+    const observer = new MutationObserver(() => {
+      if (main().querySelector(".loading-bar") || hidden()) frames.push(main().innerHTML);
+    });
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+    try {
+      await act(async () => {
+        view.rerender(kept("visible", createElement(Read, { words: coming }), strict));
+      });
+      expect(main().querySelector("article")).toBe(article);
+      expect(article.textContent).toBe("the item");
+      expect(hidden()).toBe(false);
+      await act(async () => {
+        give("the item, read again");
+        await coming;
+      });
+    } finally {
+      observer.disconnect();
+    }
+    expect(main().querySelector("article")).toBe(article);
+    expect(article.textContent).toBe("the item, read again");
+    expect(frames).toEqual([]);
+    expect(drawn.fallbacks).toBe(0);
+  });
 });
 
 describe("the item page's loading state, with nothing usable handed over", () => {

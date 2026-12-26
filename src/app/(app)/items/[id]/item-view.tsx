@@ -273,6 +273,17 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   // item's replies can't, so none of them turns the page back.
   const pictureUnreadable = useRef(false);
   const kept = (next: ItemDetail): ItemDetail => (pictureUnreadable.current && !next.unreadable ? { ...next, unreadable: true } : next);
+
+  // The server's answer. The router keeps this page when it is left, and a
+  // tap on its row shows it again as it was, with a new answer on its way
+  // (USE-201; S3): once in, the answer wins, in place, as A5's "A different
+  // title" says. Nothing is said and focus stays. Forward brings the same
+  // answer, which changes nothing.
+  const [answer, setAnswer] = useState(initial);
+  if (answer !== initial) {
+    setAnswer(initial);
+    setItem(() => kept(initial));
+  }
   const pictureCantBeRead = () => {
     pictureUnreadable.current = true;
     // The effect above tells the list, and the one below moves focus.

@@ -44,6 +44,8 @@ const ID = "3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b";
 const ITEM = `/items/${ID}`;
 const ANOTHER_ITEM = "/items/0c1d2e3f-4a5b-4b6f-9a7e-3f2b8c1e5d4a";
 const NEW_TITLE = "A made-up new title";
+/** A title given to the item somewhere else while its page was hidden. */
+const ELSEWHERE = "A made-up title from another device";
 const SAVE_FAILED = "Couldn't save your changes. Something went wrong on our side. Try again.";
 
 function detail(change: Partial<ItemDetail> = {}): ItemDetail {
@@ -114,6 +116,11 @@ const openDialogs = () => [...document.querySelectorAll("dialog")].filter((dialo
 /** The page's own status region, directly in the article. */
 const pageStatus = () => document.querySelector('article > p[role="status"]')?.textContent ?? null;
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** Whether React hides the element, as it hides what a hidden <Activity> or a boundary's fallback covers. */
+const hiddenIn = (element: Element) => {
+  for (let at: HTMLElement | null = element as HTMLElement; at; at = at.parentElement) if (at.style.display === "none") return true;
+  return false;
+};
 const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
 /** A page change, a link's, that the test ends. */
@@ -188,19 +195,19 @@ describe.each([
     await go(view, "visible", ITEM);
   }
 
-  /** The same tap with the page's empty frame in the tab: the router shows the kept page with that frame first, the item's part still on its way, and the answer once it comes. */
-  async function tapRowWithFrame(view: ReturnType<typeof render>) {
+  /** The same tap with the page's empty frame in the tab: the router shows the kept page with that frame first, the item's part still on its way, and the answer (`then`, the server's read of the item) once it comes. */
+  async function tapRowWithFrame(view: ReturnType<typeof render>, then: () => ReactNode = () => createElement(ItemScreen, { owner: OWNER, initial: INITIAL })) {
     let give!: () => void;
     const coming = new Promise<void>((resolve) => (give = resolve));
     function OnItsWay() {
       use(coming);
-      return createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+      return then();
     }
     noteOpened(ID, ROW);
     answer = createElement(OnItsWay);
     await go(view, "visible", ITEM);
     return async () => {
-      answer = createElement(ItemScreen, { owner: OWNER, initial: INITIAL });
+      answer = then();
       await act(async () => {
         give();
         await coming;
@@ -398,7 +405,7 @@ describe.each([
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
     });
 
-    it("opened again from its row with the page's empty frame in the tab: the kept page waits under the first frame, no sheet opens over it, and once the answer is in the sheet opens by itself", async () => {
+    it("opened again from its row with the page's empty frame in the tab: the kept page shows at once as it was, with no first frame, the sheet opens by itself on Saving…, and the answer, once in, leaves it open", async () => {
       const network = heldFetch();
       const view = open(true, ROW);
       const article = document.querySelector("article")!;
@@ -406,21 +413,68 @@ describe.each([
       await go(view, "hidden", "/");
 
       const arrive = await tapRowWithFrame(view);
-      await wait(1_000);
-      expect(article.isConnected).toBe(true);
-      expect(openDialogs()).toEqual([]);
-      expect(document.querySelectorAll(".loading-bar")).toHaveLength(3);
-
-      await arrive();
       expect(document.querySelector("article")).toBe(article);
+      expect(hiddenIn(article)).toBe(false);
       expect(document.querySelectorAll(".loading-bar")).toHaveLength(0);
       const [sheet] = openDialogs();
       expect(sheet).toBeTruthy();
       expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Saving…" }));
       expect((within(sheet).getByLabelText("Title") as HTMLTextAreaElement).value).toBe(NEW_TITLE);
+      await wait(1_000);
+      expect(document.querySelectorAll(".loading-bar")).toHaveLength(0);
+
+      await arrive();
+      expect(document.querySelector("article")).toBe(article);
+      expect(document.querySelectorAll(".loading-bar")).toHaveLength(0);
+      expect(openDialogs()).toEqual([sheet]);
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Saving…" }));
       await network.answer(reply({ result: "saved", owner: OWNER, item: CORRECTED }));
       expect(openDialogs()).toEqual([]);
       expect(pageStatus()).toBe("Title saved.");
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(`Note: ${NEW_TITLE}`);
+    });
+
+    it("opened again from its row with the page's empty frame in the tab, its title changed elsewhere meanwhile: the kept page shows at once as it was, and the answer changes the title in place, with nothing said and focus kept", async () => {
+      heldFetch();
+      const view = open(true, ROW);
+      const article = document.querySelector("article")!;
+      const heading = screen.getByRole("heading", { level: 1 });
+      await go(view, "hidden", "/");
+
+      const arrive = await tapRowWithFrame(view, () => createElement(ItemScreen, { owner: OWNER, initial: detail({ title: ELSEWHERE }) }));
+      expect(document.querySelector("article")).toBe(article);
+      expect(hiddenIn(article)).toBe(false);
+      expect(heading.textContent).toBe("Note: A made-up note");
+      expect(document.querySelectorAll(".loading-bar")).toHaveLength(0);
+      const focused = document.activeElement;
+      await arrive();
+      expect(document.querySelector("article")).toBe(article);
+      expect(screen.getByRole("heading", { level: 1 })).toBe(heading);
+      expect(heading.textContent).toBe(`Note: ${ELSEWHERE}`);
+      expect(document.activeElement).toBe(focused);
+      for (const region of document.querySelectorAll('[role="status"], [role="alert"]')) expect(region.textContent).toBe("");
+      expect(openDialogs()).toEqual([]);
+      expect(seenFor(OWNER).get(ID)?.title).toBe(ELSEWHERE);
+      noNavigation();
+    });
+
+    it("opened again from its row with the page's empty frame in the tab, its item deleted elsewhere meanwhile: the kept page shows at once, and the answer puts Page not found in its place", async () => {
+      heldFetch();
+      const view = open(true, ROW);
+      const article = document.querySelector("article")!;
+      await go(view, "hidden", "/");
+
+      function Missing(): ReactNode {
+        throw new Error("NEXT_NOT_FOUND");
+      }
+      const arrive = await tapRowWithFrame(view, () => createElement(Missing));
+      expect(document.querySelector("article")).toBe(article);
+      expect(hiddenIn(article)).toBe(false);
+      await arrive();
+      expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+      expect(document.querySelector("article")).toBeNull();
+      expect(openDialogs()).toEqual([]);
+      noNavigation();
     });
 
     it("opened from its row, failing while hidden, and opened again from its row: the sheet opens by itself with what was sent, and its words go in a moment after", async () => {
