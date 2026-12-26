@@ -59,10 +59,11 @@ beforeAll(async () => {
 
 // A Chrome for each case: headless Chrome on a Mac whose display is asleep
 // stops drawing frames about a minute after it starts, and every case here
-// reads frames.
+// reads frames. The project's own hook limit, which leaves room for a second
+// start after one that gave no answer in 15 seconds (USE-340).
 beforeEach(async () => {
   chrome = await launchChrome();
-}, 30_000);
+}, 60_000);
 
 afterEach(async () => {
   await chrome?.close();

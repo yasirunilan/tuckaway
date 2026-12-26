@@ -27,6 +27,8 @@ import { shrinkImage } from "@/lib/save/shrink";
 
 import { PausedNotice, usePauseClock } from "../budget-notice";
 import { useRegion } from "../live-region";
+import { ReloadOrHome } from "../reload-or-home";
+import { useSave } from "../save-provider";
 import { allowanceHold, AllowanceNotice, AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, FailureList, Heading, Note, Page, ProgressBar, SECTION_LABEL, StartNoteLine, StatusLine, StoppedNote } from "./parts";
 
 // A running import, and everything after it starts: paused, connection lost,
@@ -213,6 +215,8 @@ type Props = {
 
 export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, onPhase, budget: firstBudget = null, dataBudget: firstDataBudget = null, serverNow = 0 }: Props) {
   const router = useRouter();
+  // The shared state of saves made on home: another account puts the whole tab out of date (USE-172).
+  const { dispatch: tell } = useSave();
   const [store] = useState(() => createImportStore(started.batch));
   const [driver] = useState(() =>
     createDriver(store, started.files, {
@@ -451,14 +455,17 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       const turnedAway = now !== last && (now === "signed_out" || now === "account_changed");
       last = now;
       if (turnedAway && writer.signedOut()) return giveWay("signed_out");
-      if (now === "account_changed") gate.accountChanged();
+      if (now === "account_changed") {
+        gate.accountChanged();
+        tell({ type: "account_changed" });
+      }
     };
     told();
     const stop = store.subscribe(told);
     return () => void stop();
     // `giveWay` acts once in this view's life, whichever drawing it comes from.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate, store, writer]);
+  }, [gate, store, writer, tell]);
 
   // --- "Resume" and the other ways on, after their checks --------------------
   /**
@@ -852,11 +859,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
             Sign in again
           </a>
         ) : null}
-        {phase === "account_changed" ? (
-          <Button variant="primary" onClick={() => window.location.reload()} className={BUTTON_WIDTH}>
-            Reload
-          </Button>
-        ) : null}
+        {phase === "account_changed" ? <ReloadOrHome variant="primary" className={BUTTON_WIDTH} /> : null}
         {phase === "limited" ? (
           // The device's record stays: choosing the same images carries the import on another day.
           <Link href="/" prefetch={false} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>

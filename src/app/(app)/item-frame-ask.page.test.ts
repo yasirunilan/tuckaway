@@ -122,9 +122,9 @@ describe("a touch on a row on home", () => {
     expect(handOffFor(idOf(40))).toEqual({ id: idOf(40), kind: saved.kind, heading, unreadable: false });
   });
 
-  it("asks for nothing and hands nothing over for an image still uploading, which has no page", () => {
-    const uploading = { ...row(31), kind: "image", status: "uploading" } as ListItem;
-    drawHome([uploading]);
+  it("asks for nothing and hands nothing over for an image still saving, which has no page", () => {
+    const saving = { ...row(31), kind: "image", status: "saving" } as ListItem;
+    drawHome([saving]);
     for (const link of document.querySelectorAll("a")) fireEvent.pointerDown(link);
     expect(document.querySelector(`a[href="${itemPath(idOf(31))}"]`)).toBeNull();
     expect(prefetch).not.toHaveBeenCalled();
