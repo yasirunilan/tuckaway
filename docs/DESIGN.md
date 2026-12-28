@@ -7196,7 +7196,7 @@ Header, paragraph, "Delete item". Nothing else.
 - **The confirmation** is Delete's, with one change: its title line reads "This item can't be shown", as the `h1` does. Its paragraph, pending line and provider line keep their own rules, and so do its answers and what happens after deleting.
 - **Tab title:** "Saved item · Tuckaway", as for every item.
 - **Unchanged:** loading, "Couldn't load this item", "Page not found", signed out and the out-of-date notice. "Couldn't load this item" is a fault to try again. This state is not, and the two share no words.
-- **A reply that brings the item back in this state** (after "Check now", "Try again", "Analyze this", or the read after a save): the page redraws as above, an open edit sheet closes and keeps nothing, and focus goes to the `h1` (tabindex -1, no visible outline), which is read out. Nothing else is announced.
+- **A reply that brings the item back in this state** (after "Check now", "Try again", "Analyze this", or the read after a save): the page redraws as above, an open edit sheet closes and keeps nothing, and focus goes to the `h1` (tabindex -1, no visible outline), which is read out. Nothing else is announced. If "Delete this item?" is open, it stays open and keeps focus, so focus doesn't go to the `h1`, and its title line becomes "This item can't be shown". A delete that is out still says "Deleting…", and its answer lands there as on any item page (USE-376).
 
 ### 3. Export, the Done screen
 
