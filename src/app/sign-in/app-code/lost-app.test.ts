@@ -1,34 +1,34 @@
+import { readFileSync } from "node:fs";
+
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { readContactEmail } from "@/lib/auth/contact-email";
-import { LOST_APP_WAIT_APPROVED, lostAppMailto } from "@/lib/auth/second-step-state";
+import { lostAppMailto } from "@/lib/auth/second-step-state";
 
 import { LostAuthenticatorApp } from "./lost-app";
 
 // "Lost your authenticator app?" (USE-221, docs/DESIGN.md "5. A lost phone"):
-// the designer's words, which the owner approves word for word, with this
-// Tuckaway's contact address as a link, or "whoever runs this Tuckaway" when
-// it has none. The app-code step and Settings draw this same panel
-// (app-code-form.test.ts, second-step.test.ts).
+// the designer's words, which the owner approved, with this Tuckaway's contact
+// address as a link, or "whoever runs this Tuckaway" when it has none. The
+// app-code step and Settings draw this same panel (app-code-form.test.ts,
+// second-step.test.ts).
 
 const render = (contactEmail: string | null) => renderToStaticMarkup(createElement(LostAuthenticatorApp, { contactEmail, className: "mt-3" }));
 const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 const paragraphs = (html: string) => [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((match) => text(match[1]));
 const links = (html: string) => html.match(/<a\s[^>]*>[\s\S]*?<\/a>/g) ?? [];
 
-// The table in docs/DESIGN.md, row by row. Paragraph 4 has its sentence in
-// braces only once the owner approves the 3-day wait.
+// The table in docs/DESIGN.md, row by row.
 const FIRST = "If you also added Tuckaway to another device or a password manager, use the code from there.";
 const ASK = (whom: string) => `If not, email ${whom} from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes.`;
 const CONFIRM = "You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply.";
-const REMOVED_AFTER_THE_WAIT = "Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in.";
-const REMOVED = "Within 7 days of your reply, the authenticator app is removed from your account. You'll get an email when it's done. Then a code from your email is enough to sign in.";
+const REMOVED = "Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in.";
 const NO_CODE = "No one from Tuckaway will ask you for a sign-in code, so don't send one.";
 const SUBJECT = "Remove the authenticator app from my Tuckaway account";
 
-const expected = (whom: string) => [FIRST, ASK(whom), CONFIRM, LOST_APP_WAIT_APPROVED ? REMOVED_AFTER_THE_WAIT : REMOVED, NO_CODE];
+const expected = (whom: string) => [FIRST, ASK(whom), CONFIRM, REMOVED, NO_CODE];
 
 describe("Lost your authenticator app?", () => {
   it("is closed until pressed", () => {
@@ -77,11 +77,13 @@ describe("Lost your authenticator app?", () => {
     }
   });
 
-  it("says the removal takes at least 3 days only when the owner approved the wait", () => {
-    const fourth = paragraphs(render(null))[3];
-    expect(fourth).toBe(LOST_APP_WAIT_APPROVED ? REMOVED_AFTER_THE_WAIT : REMOVED);
-    // The two versions differ by the sentence in braces alone.
-    expect(REMOVED_AFTER_THE_WAIT.replace(" This takes at least 3 days.", "")).toBe(REMOVED);
+  it("gives the wait and the limit that the README's \"Requests about an account\" keeps, with an address and without", () => {
+    const readme = readFileSync("README.md", "utf8");
+    const wait = readme.match(/^5\. \*\*The wait,\*\* for an account with an authenticator app .*? Wait (\d+) days after the answer before acting/m)?.[1];
+    const limit = readme.match(/^> .*We'll act within (\d+) days of your reply\.\{ Because your account uses an authenticator app/m)?.[1];
+    for (const html of [render(null), render("help@example.com")]) {
+      expect(paragraphs(html)[3]).toContain(`Within ${limit} days of your reply, the authenticator app is removed from your account. This takes at least ${wait} days.`);
+    }
   });
 });
 

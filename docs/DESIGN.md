@@ -32,7 +32,7 @@ Designed on 21 December 2026: a swipe on a row on home or in search results reve
 
 Designed on 22 December 2026 and built in USE-162's pull request 1, with the words the owner approved word for word on 26 December 2026: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
 
-Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
+Designed on 22 December 2026 and built in USE-221, with the words the owner approved on 22 December 2026: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
 
 Designed on 22 December 2026 and built in USE-226, with the words the owner approved word for word on 22 December 2026: while Tuckaway is busy, Settings, the item page, the Play test invitation, account deletion, the export's count, starting an import and reading its setting say so in their own places, and thumbnails load again once it isn't (USE-226), see [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226).
 
@@ -5983,7 +5983,7 @@ USE-31's code field, with 6 digits.
 
 There are no backup codes. The way back is the README's "If you lose your authenticator app", which whoever runs this Tuckaway follows in the Supabase dashboard (architect's plan, section 7), once the request has passed the README's "Requests about an account" (USE-118). The app's part is one disclosure, with the same words on the app-code step and in Settings while the authenticator app is on. Since USE-221 it tells the person whom to email, from which address, and what happens next. It no longer sends anyone to the README, which is written for whoever runs this Tuckaway, not for the people who use it. Stitch: Sign in - App code, lost authenticator app open, which shows the panel's earlier words; the table below is the text.
 
-The words await the owner's approval, word for word, on USE-221. The sentence in braces in paragraph 4 ships only if the owner approves the 3-day wait (USE-118's question 1), as the one in braces in email 2 does.
+The owner approved the words, and the 3-day wait that paragraph 4 gives (USE-118), on 22 December 2026.
 
 | Element | Text |
 |---|---|
@@ -5992,7 +5992,7 @@ The words await the owner's approval, word for word, on USE-221. The sentence in
 | Panel, paragraph 2, with a contact address | If not, email {contact address} from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
 | Panel, paragraph 2, with no contact address | If not, email whoever runs this Tuckaway from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes. |
 | Panel, paragraph 3 | You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply. |
-| Panel, paragraph 4 | Within 7 days of your reply, the authenticator app is removed from your account.{ This takes at least 3 days.} You'll get an email when it's done. Then a code from your email is enough to sign in. |
+| Panel, paragraph 4 | Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in. |
 | Panel, paragraph 5 | No one from Tuckaway will ask you for a sign-in code, so don't send one. |
 | Subject of the email the address starts | Remove the authenticator app from my Tuckaway account |
 
@@ -6001,13 +6001,13 @@ The words await the owner's approval, word for word, on USE-221. The sentence in
 - **With an address,** paragraph 2 shows it in full, exactly as set, as a text link inside the sentence. The link is `mailto:` that address with the subject above, and nothing else. It is `accent`, underlined 2px below the text (`underline-offset-2`), has the focus ring, and has `translate="no"`. It is the panel's only control. The address is the link's visible text, so on a computer with no email app the person can still select and copy it.
 - **A long address wraps; it never scrolls sideways.** The link has a break point (`<wbr>`) after the "@" and before each dot after it, and `overflow-wrap: anywhere` for any part longer than a line. A copied address has nothing added to it.
 - **With no address** (a local stack, or a deployment that hasn't set one), paragraph 2 says "whoever runs this Tuckaway" in its place. There is no link, no empty space and no address of any kind. The other paragraphs don't change.
-- **The words follow "Requests about an account" and its emails 2 and 4b** (USE-118). The request must come from the account's own address. The answer is a new email to that address, with a reference to keep in the reply. There is a wait only if the owner approved it, and the app is removed within 7 days of the reply. Changing one of these means changing the other.
+- **The words follow "Requests about an account" and its emails 2 and 4b** (USE-118). The request must come from the account's own address. The answer is a new email to that address, with a reference to keep in the reply. The app is removed at least 3 days after the reply, and within 7 days of it. Changing one of these means changing the other.
 - No link to the README, and no quote of its headings.
 - No account detail in the panel: it says "the address your account uses", never the address itself.
 - **Focus.** While the panel is open, the address is the next stop after the disclosure, and then the page goes on as before. A closed panel holds no stop.
 - **Measured** in Chrome with the app's styles:
-  - **390px, light, with the sentence in braces:** the open panel is 386px tall, and the address fits on one line.
-  - **320px with 200% text, dark:** the panel is about 2,170px tall with the sentence in braces, and about 2,120px without it, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
+  - **390px, light:** the open panel is 386px tall, and the address fits on one line.
+  - **320px with 200% text, dark:** the panel is about 2,170px tall, with or without an address. The address takes three lines, "hello@", "usetuckaway" and ".com", and nothing scrolls sideways.
 - **Contrast.** The link is `accent` on `background`: 7.0 to 1 in light, 9.4 in dark. The text around it is `muted`: 5.6 and 6.9. The underline marks the link, so colour is not the only sign.
 
 ### 6. Sign out everywhere and the ended line
@@ -6097,7 +6097,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - "Turned on." and "Turned off." both say other devices are signed out.
 - Every failure in a sheet that changed nothing says "Nothing changed", and only once the page knows it. A turn-off that may have signed the other devices out says so instead (decision 96).
 - Busy is never red and never marks the field. After busy or a failed request, "the newest code from your app", never "the same code".
-- The "Lost your authenticator app?" panel word for word, with paragraph 4's sentence in braces only if the owner approved the wait. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
+- The "Lost your authenticator app?" panel word for word. The contact address is shown exactly as set, or as "whoever runs this Tuckaway" when none is set; never an empty or broken link. No backup codes anywhere.
 - The ended line's "If you didn't expect this".
 
 ### 13. Where the words go
