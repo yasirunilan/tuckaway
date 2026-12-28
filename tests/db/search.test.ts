@@ -121,7 +121,8 @@ describe("search_sealed_items", () => {
       try {
         const [row] = await found(a.client, "tamarillo");
         expect(row.id).toBe(long[0]);
-        // No readable column since USE-143: the sealed values and the two titles apart.
+        // No readable column since USE-143: the sealed values and the two titles apart. Since
+        // USE-209 also why a link couldn't be read and the title its sharing app sent, sealed.
         expect(Object.keys(row).sort()).toEqual([
           "created_at",
           "file_path",
@@ -129,6 +130,8 @@ describe("search_sealed_items", () => {
           "kind",
           "matched",
           "owner_title_sealed",
+          "read_failure",
+          "shared_title_sealed",
           "skip_ai",
           // USE-115: the small copy's name, derived from the ids, never content.
           "small_file_path",
@@ -137,6 +140,7 @@ describe("search_sealed_items", () => {
           "title_sealed",
           "user_note_sealed",
         ]);
+        expect([row.read_failure, row.shared_title_sealed]).toEqual([null, null]);
         // The database cannot cut a sealed note, so it is sent whole.
         expect((await openHit(a.id, row)).note).toBe(`tamarillo ${"x".repeat(5000)}`);
         // A link's note is no row's title, so it is not sent.

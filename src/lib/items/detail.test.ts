@@ -114,6 +114,7 @@ describe("toItemDetail", () => {
       createdAt: "2026-11-12T14:05:09.500000Z",
       skipAi: false,
       title: "A title",
+      sharedTitle: null,
       titleChanged: false,
       tagsChanged: false,
       url: "https://example.com/page",
@@ -145,7 +146,7 @@ describe("toItemDetail", () => {
     expect(sent).not.toContain("file_path");
     expect(detail.text).toEqual({ start: "x".repeat(1200), more: true });
     expect(detail.image).toEqual({ url: `/api/items/${ID}/image`, small: false });
-    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "readFailure", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
+    expect(Object.keys(detail).sort()).toEqual(["createdAt", "finalUrl", "id", "image", "kind", "note", "readFailure", "sharedTitle", "skipAi", "status", "summary", "tags", "tagsChanged", "text", "title", "titleChanged", "tokenLabel", "unreadable", "url"]);
   });
 
   // USE-207: why a failed item couldn't be read, as one of the fixed values.
@@ -378,6 +379,7 @@ describe("an item with sealed content (USE-136)", () => {
     "source_url_sealed",
     "final_url_sealed",
     "user_note_sealed",
+    "shared_title_sealed",
     "title_sealed",
     "summary_sealed",
     "tags_sealed",
@@ -485,6 +487,7 @@ describe("an item with sealed content (USE-136)", () => {
       createdAt: "2026-11-12T14:05:09.500000Z",
       skipAi: true,
       title: null,
+      sharedTitle: null,
       titleChanged: false,
       tagsChanged: false,
       url: null,
@@ -519,6 +522,59 @@ describe("an item with sealed content (USE-136)", () => {
     expect(row?.read_failure).toBe("made_up_value");
     const opened = (await openItem(row!, keyGives(), () => {})) as ReadableItem;
     expect(toItemDetail(opened, USER).readFailure).toBeNull();
+  });
+
+  describe("the title a sharing app sent with a link (USE-209)", () => {
+    const sharedTitle = sealText(key, "items.shared_title", ID, "A shared page");
+    // Sealed with another account's key: opening it would make the item unreadable.
+    const neverOpened = sealText(openAccountKey(USER, newWrappedCandidate(USER)), "items.shared_title", ID, "x");
+    const failedLink = (change: Record<string, unknown> = {}, contentChange: Record<string, unknown> = {}) =>
+      sealedRow({ status: "failed", read_failure: "gone", final_url_sealed: null, shared_title_sealed: sharedTitle, ...change }, { title_sealed: null, summary_sealed: null, tags_sealed: null, extracted_text_sealed: null, ...contentChange });
+
+    it("is read with the item, and shown in place of the address once the page couldn't be read", async () => {
+      const { supabase, calls } = fakeSupabase({ rows: [storedRow({ status: "failed", read_failure: "gone", item_content: null, shared_title: "A shared page" })] });
+      const row = await loadItem(supabase, USER, ID);
+      expect(calls.columns[0].split(/[\s,()]+/)).toContain("shared_title_sealed");
+      const opened = (await openItem(row!, keyGives(), () => {})) as ReadableItem;
+      expect(toItemDetail(opened, USER)).toMatchObject({ title: null, sharedTitle: "A shared page", url: "https://example.com/page", titleChanged: false });
+      expect(toItemDetail((await openItem(failedLink(), keyGives(), () => {})) as ReadableItem)).toMatchObject({ title: null, sharedTitle: "A shared page" });
+    });
+
+    it.each([
+      ["while the link waits to be read", { status: "pending", read_failure: null }, {}],
+      ["when it failed with no stored reason", { read_failure: null }, {}],
+      ["once the reading gave a title", {}, { title_sealed: sealText(key, "item_content.title", ID, "A title") }],
+      ["once the owner gave a title", {}, { owner_title_sealed: sealText(key, "item_content.owner_title", ID, "Mine") }],
+      // From what is stored, as search decides: "don't analyze" hides the reading's title, which still counts.
+      ["for an item marked don't analyze whose reading gave a title", { skip_ai: true }, { title_sealed: sealText(key, "item_content.title", ID, "A title") }],
+    ])("is neither opened nor sent %s", async (_when, change, contentChange) => {
+      const lines: string[] = [];
+      const opened = await openItem(failedLink({ shared_title_sealed: neverOpened, ...change }, contentChange), keyGives(), (line) => lines.push(line));
+      expect(opened).not.toHaveProperty("unreadable");
+      expect(toItemDetail(opened as ReadableItem).sharedTitle).toBeNull();
+      expect(lines).toEqual([]);
+    });
+
+    it("is shown for an item marked don't analyze with no title, and makes an item unreadable as any field when it won't open", async () => {
+      expect(toItemDetail((await openItem(failedLink({ skip_ai: true }), keyGives(), () => {})) as ReadableItem).sharedTitle).toBe("A shared page");
+      const lines: string[] = [];
+      expect(await openItem(failedLink({ shared_title_sealed: neverOpened }), keyGives(), (line) => lines.push(line))).toEqual({ unreadable: "unreadable" });
+      expect(lines).toHaveLength(1);
+    });
+
+    it("is never a note's or an image's", async () => {
+      for (const kind of ["note", "image"]) {
+        const opened = await openItem(failedLink({ kind, shared_title_sealed: neverOpened }), keyGives(), () => {});
+        expect(toItemDetail(opened as ReadableItem).sharedTitle).toBeNull();
+      }
+      expect(toItemDetail({ ...stored({ kind: "note" }), shared_title: "A shared page" } as ReadableItem).sharedTitle).toBeNull();
+    });
+
+    it("is not the title, so a correction's words never hold it", async () => {
+      const detail = toItemDetail((await openItem(failedLink(), keyGives(), () => {})) as ReadableItem);
+      expect(detail.title).toBeNull();
+      expect(detail.titleChanged).toBe(false);
+    });
   });
 
   it("gives a content row's two stamps as the exact text the database sent, and none without a row", () => {

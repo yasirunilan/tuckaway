@@ -271,6 +271,17 @@ describe("saving with a token", () => {
     expect(await (await open())!.insertItem(note)).toEqual({ outcome, skipAi: null });
   });
 
+  it("asks the database nothing for an item with a shared title or an import, which a token can't send (USE-209, USE-24)", async () => {
+    const ctx = await open();
+    const asked = calls.length;
+    const shared_title_sealed = sealText(key, "items.shared_title", ID, "A page");
+    const sharedTitle = await ctx!.insertItem({ ...note, kind: "link", shared_title_sealed }).catch((error: unknown) => error);
+    expect(sharedTitle).toBeInstanceOf(CaptureBackendError);
+    const imported = await ctx!.insertItem({ ...note, import_id: ID }).catch((error: unknown) => error);
+    expect(imported).toBeInstanceOf(CaptureBackendError);
+    expect(calls.length).toBe(asked);
+  });
+
   it("passes on conflict", async () => {
     replies.capture_with_token = { data: "conflict", error: null };
     expect(await (await open())!.insertItem(note)).toEqual({ outcome: "conflict" });
