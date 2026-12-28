@@ -96,8 +96,8 @@ function indentation() {
       // `* * *` and `- - -` are thematic breaks, not list items.
       const rule = kind === "text" && THEMATIC_BREAK.test(raw);
       const marker = kind === "text" && !rule ? LIST_ITEM.exec(raw) : null;
-      // An empty list item can't interrupt a paragraph, so there `-` alone is a setext heading's underline (USE-331).
-      const item = marker && !(paragraph && !raw.slice(marker[0].length).trim()) ? marker : null;
+      // An empty list item can't interrupt a paragraph of the list item it is in, so there `-` alone is a setext heading's underline (USE-331).
+      const item = marker && !(paragraph && indent >= (items.at(-1) ?? 0) && !raw.slice(marker[0].length).trim()) ? marker : null;
       // A line that goes on with no paragraph is outside the list items it isn't indented into.
       if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
       if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
@@ -797,6 +797,7 @@ describe("the check itself", () => {
     ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block in an empty bullet after a list step", ["1. Step", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
