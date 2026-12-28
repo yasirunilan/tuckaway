@@ -22,17 +22,20 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // Chrome or Chromium (README, "Checks").
 
 const NOTES = 12;
-const SAVED = Array.from({ length: NOTES }, (_, n) => `Made-up note ${n + 1}`);
+/** The notes of the account that has them, less those a check has deleted: each row's address, and its title. */
+const saved = new Map<string, string>();
 
 let app: BuiltApp;
 let chrome: Chrome;
 let user: SessionUser;
 let empty: SessionUser;
 
-/** A note saved for `owner`, as from another device. */
+/** A note saved for `owner`, as from another device. Returns its row's address. */
 async function saveNote(owner: { id: string }, text: string) {
-  const { error } = await admin.from("items").insert(await sealedItem({ user_id: owner.id, kind: "note", user_note: text, skip_ai: true }));
+  const item = await sealedItem({ user_id: owner.id, kind: "note", user_note: text, skip_ai: true });
+  const { error } = await admin.from("items").insert(item);
   if (error) throw new Error(`${text}: ${error.message}`);
+  return `/items/${item.id}`;
 }
 
 beforeAll(async () => {
@@ -42,7 +45,7 @@ beforeAll(async () => {
   app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
   const owner = await createUserWithData("home-return");
   // Enough rows for home to scroll.
-  for (let n = 1; n <= NOTES; n++) await saveNote(owner, `Made-up note ${n}`);
+  for (let n = 1; n <= NOTES; n++) saved.set(await saveNote(owner, `Made-up note ${n}`), `Made-up note ${n}`);
   // And an account with nothing saved, which home greets with its guide.
   const nothing = await createUserWithData("home-return-empty");
   const { error } = await admin.from("items").delete().eq("user_id", nothing.id);
@@ -76,7 +79,7 @@ async function phoneHome(who = user, until = `document.querySelectorAll("main li
   if (who === user) {
     const titles = (await tab.run(ROW_TITLES)) as string[];
     expect(titles.filter((title) => title.includes(UNREADABLE_TITLE)), "rows that can't be read").toEqual([]);
-    expect(titles, "the notes saved here, by title").toEqual(expect.arrayContaining(SAVED));
+    expect(titles, "the notes saved here, by title").toEqual(expect.arrayContaining([...saved.values()]));
   }
   return tab;
 }
@@ -102,6 +105,7 @@ async function rowAddresses(tab: ChromeTab, from: number, count: number): Promis
 async function removeItem(href: string) {
   const { error } = await admin.from("items").delete().eq("id", href.slice("/items/".length));
   if (error) throw new Error(`delete: ${error.message}`);
+  saved.delete(href);
 }
 
 /** Presses home's "Settings" and waits for the settings page. */
