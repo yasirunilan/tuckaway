@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
@@ -12,6 +12,7 @@ import { detailTitle } from "@/lib/items/detail-view";
 import type { SheetItem } from "@/lib/items/row-delete";
 
 import { BusyLine } from "../../busy-line";
+import { WORDS_AFTER_MS, usePageShown, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
 
 // "Delete item" at the end of the item page, and its one confirmation
@@ -80,8 +81,15 @@ type DeleteItemProps = {
 export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups = false, initial }: DeleteItemProps) {
   const [open, setOpen] = useState(initial?.open ?? false);
   const opener = useRef<HTMLButtonElement>(null);
-  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
-  useLayoutEffect(() => () => setOpen(false), []);
+  const waitingRef = useRef(false);
+  // Leaving the page (it is kept, hidden, by the router) closes the sheet,
+  // unless its delete is out or its failure unseen (USE-351).
+  useLayoutEffect(
+    () => () => {
+      if (!waitingRef.current) setOpen(false);
+    },
+    [],
+  );
   // One object for as long as the item is the same: the sheet keeps what it drew, field by field, as it slides out (USE-332).
   const sheetItem = useMemo<SheetItem>(() => ({ id: item.id, kind: item.kind, status: item.status, skipAi: item.skipAi, title: detailTitle(item) }), [item]);
 
@@ -97,6 +105,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
         owner={owner}
         backups={backups}
         open={open}
+        waitingRef={waitingRef}
         onCancel={() => setOpen(false)}
         onDeleted={() => {
           setOpen(false);
@@ -104,7 +113,7 @@ export function DeleteItem({ item, owner, onDeleted, onAccountChanged, backups =
         }}
         onAccountChanged={onAccountChanged}
         // Focus goes back to "Delete item" when the sheet closes.
-        onClosed={() => opener.current?.focus()}
+        onClosed={(options) => opener.current?.focus(options)}
         initial={initial}
       />
     </section>
@@ -117,30 +126,53 @@ type DeleteSheetProps = {
   /** Whether this deployment keeps backups (USE-47). */
   backups: boolean;
   open: boolean;
+  /**
+   * Set here, and read by the opener as its page is left (the router keeps
+   * it, hidden): the delete is out, or its failure landed while the owner
+   * couldn't see it, its page left or the dialog not yet open again. The
+   * opener then keeps the sheet open, which opens by itself once the page is
+   * shown (USE-351). Let go on the owner's next press in the sheet, never by
+   * an effect: Strict Mode runs the hide's clean-up again as the page is
+   * shown.
+   */
+  waitingRef: RefObject<boolean>;
   /** Asked to close without deleting: "Cancel", "Close", Escape, the scrim, or Back. */
   onCancel(): void;
   /** The item is gone (or was already). */
   onDeleted(): void;
   /** The session is another account's now. Nothing was deleted. */
   onAccountChanged(): void;
-  /** The sheet has closed, while its page is shown: where the focus goes next. */
-  onClosed(): void;
+  /**
+   * The sheet is closed, while its page is shown: where the focus goes next.
+   * Also while a sheet that opens by itself waits to open (USE-351), when the
+   * page doesn't move with it: then with `options`.
+   */
+  onClosed(options?: FocusOptions): void;
   /** For tests: the sheet as it is drawn at a given moment. */
   initial?: { busy?: boolean; problem?: Problem };
 };
 
 /** The one confirmation, which "Delete item" and a row's Delete both open. Its words never change with where it was opened. */
-export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, onAccountChanged, onClosed, initial }: DeleteSheetProps) {
+export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, onDeleted, onAccountChanged, onClosed, initial }: DeleteSheetProps) {
   const [busy, setBusy] = useState(initial?.busy ?? false);
   const [problem, setProblem] = useState<Problem>(initial?.problem ?? null);
   const working = useRef(false);
+  // The sheet was kept through the hide, and opens by itself once its page is shown and it may.
+  const reopen = useRef(false);
+  // Opened by itself with a failure, the sheet puts the failure's words in a moment after it is open, so they are read after its name.
+  const [quiet, setQuiet] = useState(false);
+  const wordsLater = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pageShown = usePageShown();
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const danger = useRef<HTMLButtonElement>(null);
-  // The error pushes the button down: keep the focused button in view.
+  // The error pushes the buttons down: keep the focused one in view. That is
+  // "Delete", or "Cancel" in a sheet that opened by itself with the failure.
   useEffect(() => {
-    if (problem) danger.current?.scrollIntoView({ block: "nearest" });
-  }, [problem]);
+    if (!problem || quiet) return;
+    const focused = document.activeElement === cancel.current ? cancel : danger;
+    focused.current?.scrollIntoView({ block: "nearest" });
+  }, [problem, quiet]);
   // Hidden pages stay in the document, so every id is this sheet's own.
   const ids = { heading: useId(), text: useId(), pending: useId(), provider: useId() };
   const describedBy = [ids.text, item.status === "pending" ? ids.pending : null, item.skipAi ? null : ids.provider].filter(Boolean).join(" ");
@@ -159,35 +191,61 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
-      element.showModal();
-      showing.current = true;
-      cancel.current?.focus();
-    } else if (!open && showing.current) {
+      if (!reopen.current) {
+        element.showModal();
+        showing.current = true;
+        cancel.current?.focus();
+        return;
+      }
+      // Shown again with its delete out or its failure unseen, it opens by
+      // itself once no page change runs and no other sheet is open. Until
+      // then focus is where it goes when the sheet closes (docs/DESIGN.md,
+      // "Delete an item", its answers).
+      closed.current({ preventScroll: true });
+      return whenSheetMayOpen(element, () => {
+        reopen.current = false;
+        element.showModal();
+        showing.current = true;
+        // Busy, on "Deleting…", which says so; after a failure, on "Cancel".
+        (working.current ? danger : cancel).current?.focus();
+        wordsLater.current = setTimeout(() => setQuiet(false), WORDS_AFTER_MS);
+      });
+    }
+    if (!open && showing.current) {
       showing.current = false;
       if (element.open) element.close();
       closed.current();
     }
   }, [open]);
 
-  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
-  // The dialog's close event comes after the page is hidden, before React
-  // draws it again, so its handler still sees the sheet open.
+  // Leaving the page (it is kept, hidden, by the router) closes the dialog,
+  // and the sheet with it, unless its delete is out or its failure unseen:
+  // then the sheet stays as it was, and the answer lands in it as if the
+  // owner had never left (USE-351). The dialog's close event comes after the
+  // page is hidden, before React draws it again, so its handler still sees
+  // the sheet open.
   const hidden = useRef(false);
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
     return () => {
       hidden.current = true;
-      // Closed with the page: nothing is said about it when the page is shown again.
+      // Closed with the page: focus goes nowhere for it, now or when the page is shown again.
       showing.current = false;
-      setProblem(null);
+      clearTimeout(wordsLater.current);
+      if (waitingRef.current) {
+        reopen.current = true;
+        // A failure's words go in again a moment after it opens.
+        if (!working.current) setQuiet(true);
+      } else setProblem(null);
       element?.close();
     };
-  }, []);
+  }, [waitingRef]);
 
   function close() {
     // Nothing closes the sheet while "Deleting…" shows.
     if (working.current) return;
+    waitingRef.current = false;
     setProblem(null);
     onCancel();
   }
@@ -195,20 +253,26 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
   async function confirm() {
     if (working.current) return;
     working.current = true;
+    waitingRef.current = true;
     setBusy(true);
     setProblem(null);
     const result = await deleteItem(browserFetch, item.id, owner);
     working.current = false;
+    waitingRef.current = false;
     setBusy(false);
-    if (result === "deleted") {
-      onDeleted();
+    if (result === "deleted" || result === "account_changed") {
+      reopen.current = false;
+      if (result === "deleted") onDeleted();
+      else onAccountChanged();
       return;
     }
-    if (result === "account_changed") {
-      onAccountChanged();
-      return;
-    }
-    // Focus stays on the danger button, which reads "Delete" again.
+    // Focus stays on the danger button, which reads "Delete" again. With the
+    // dialog closed, the failure waits for the sheet to open by itself. One
+    // that lands as the page is being left, still on screen with its address
+    // gone, shows and isn't taken as seen either (USE-351).
+    const onScreen = dialog.current?.open === true;
+    waitingRef.current = !(onScreen && pageShown());
+    setQuiet(!onScreen);
     setProblem(result);
   }
 
@@ -239,6 +303,8 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
           // arriving once the sheet has been opened again, is about that close:
           // the sheet stays open (USE-332).
           if (event.currentTarget.open) return;
+          // The hide's close, come once the page is shown again: the sheet opens by itself when it may (USE-351).
+          if (reopen.current) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
@@ -281,7 +347,7 @@ export function DeleteSheet({ item, owner, backups, open, onCancel, onDeleted, o
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {shown.problem === "signed_out" ? (
+                {quiet ? null : shown.problem === "signed_out" ? (
                   <>
                     <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
                     {/* A plain link, so the sign-in page loads as a new document. */}
