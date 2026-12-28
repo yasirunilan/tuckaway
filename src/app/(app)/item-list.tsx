@@ -349,7 +349,7 @@ function LoadedList({
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
   const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
-  useReturnFocus(loaded, answers, skeleton);
+  useReturnFocus(owner, loaded, answers, skeleton);
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -654,7 +654,7 @@ function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
   const arrivals = useArrivals(added);
-  useReturnFocus(saved);
+  useReturnFocus(owner, saved);
   useClearDeletedOnLeave();
   const { now, timeZone } = useClock(serverNow);
   // The rows saved in this visit fill in by themselves here too, and are said
