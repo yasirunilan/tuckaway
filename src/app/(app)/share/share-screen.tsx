@@ -252,8 +252,9 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
   // Nothing to draw until the share has been read from the device: a moment at most.
   if (phase.name === "loading") return null;
 
+  // At 320px with 200% text "Tuckaway?" is wider than the column, so on a phone the heading may use a little of the right margin, as the status line does.
   const title = (text: string) => (
-    <h1 ref={heading} tabIndex={-1} className="mt-2 font-serif text-heading font-medium outline-none">
+    <h1 ref={heading} tabIndex={-1} className="mt-2 -mr-2 font-serif text-heading font-medium outline-none md:mr-0">
       {text}
     </h1>
   );
