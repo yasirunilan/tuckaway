@@ -9,9 +9,10 @@ import { LANDING_MS, useSaveRegion } from "./answer-region";
 import { REGION_GAP_MS, REGION_HOLD_MS, useRegion } from "./live-region";
 
 // The add sheet's live region (USE-358): TalkBack drops a long line that
-// comes while it lands on the Save button, as the sheet closes. What it holds
-// is checked here with the state's own steps; the sheet itself, in
-// not-saved.page.test.ts.
+// comes while it lands on the Save button, as the sheet closes, and Chrome
+// tells it nothing when "Not saved." is back a few milliseconds after a "Try
+// again". What it holds is checked here with the state's own steps; the sheet
+// and the row themselves, in not-saved.page.test.ts.
 
 const A = "00000000-0000-4000-8000-00000000000a";
 const B = "00000000-0000-4000-8000-00000000000b";
@@ -64,6 +65,10 @@ function sheet() {
 }
 
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** Until nothing waits any more. In steps, because each wait starts when React has drawn the one before. */
+const settle = async () => {
+  for (let n = 0; n < 3; n++) await wait(LANDING_MS);
+};
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -121,6 +126,88 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", "Saving…", words]);
   });
 
+  // With no network the answer came 4 to 5ms after "Saving…" at each second
+  // press in QA's run, and Chrome told TalkBack of neither.
+  it.each([
+    ["4 ms after it", 4],
+    ["a second after it", 1000],
+  ])("holds Saving… for the whole wait at every Try again, and the same Not saved. after it, when that comes %s", async (_when, ms) => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await settle();
+    page.texts.length = 0;
+    for (let press = 1; press <= 3; press++) {
+      page.step({ type: "retry", id: A });
+      expect(page.text()).toBe("Saving…");
+      await wait(ms);
+      page.fail(A);
+      await wait(LANDING_MS - ms - 1);
+      expect(page.text()).toBe("Saving…");
+      await wait(1);
+      expect(page.text()).toBe(FAILED);
+      await settle();
+    }
+    expect(page.texts).toEqual(["Saving…", FAILED, "Saving…", FAILED, "Saving…", FAILED]);
+  });
+
+  it("holds the answer to a Try again at once when it comes after the wait", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await settle();
+    page.step({ type: "retry", id: A });
+    await wait(LANDING_MS);
+    page.fail(A);
+    expect(page.text()).toBe(FAILED);
+  });
+
+  it("holds Saving… at once and the failure after the wait, when a Try again and its failure are drawn together", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await settle();
+    page.step({ type: "retry", id: A }, fails(A));
+    expect(page.text()).toBe("Saving…");
+    await wait(LANDING_MS);
+    expect(page.text()).toBe(FAILED);
+  });
+
+  it("starts the wait again at a second Try again during it, and holds only the newest answer", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await settle();
+    page.texts.length = 0;
+    page.step({ type: "retry", id: A });
+    page.fail(A);
+    await wait(1000);
+    page.step({ type: "retry", id: A });
+    page.fail(A);
+    await wait(LANDING_MS - 1);
+    expect(page.text()).toBe("Saving…");
+    await settle();
+    expect(page.texts).toEqual(["Saving…", "Saving…", FAILED]);
+  });
+
+  it.each([
+    ["Try again", { type: "retry", id: A }, "Saving…"],
+    ["Discard", { type: "discard", id: A }, "Discarded."],
+  ] as const)("holds another row's failure that comes just after a %s once the wait is up, because TalkBack lands then too", async (_name, press, words) => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    page.fail(A);
+    await settle();
+    page.step(press);
+    await wait(100);
+    page.fail(B);
+    await wait(LANDING_MS - 101);
+    expect(page.text()).toBe(words);
+    await wait(1);
+    expect(page.text()).toBe(FAILED);
+  });
+
   it("loses a failure to no other answer in the same wait, whichever comes first", async () => {
     const page = sheet();
     page.add(A);
@@ -158,6 +245,20 @@ describe("the add sheet's live region", () => {
     expect(other.text()).toBe(FAILED);
     await wait(1);
     expect(other.text()).toBe("Saved.");
+  });
+
+  // QA's case (qa301): the first answer went in when the wait was up.
+  it("replaces no answer that went in when the wait was up until as long again", async () => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    page.fail(A);
+    await wait(LANDING_MS);
+    page.saved(B);
+    await wait(LANDING_MS - 1);
+    expect(page.text()).toBe(FAILED);
+    await wait(1);
+    expect(page.text()).toBe("Saved.");
   });
 
   it("holds a failure drawn together with the close once the wait is up, and Saving… at once", async () => {

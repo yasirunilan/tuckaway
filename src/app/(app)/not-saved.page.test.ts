@@ -854,4 +854,49 @@ describe("what TalkBack speaks of a save, as the sheet closes", () => {
       expect(heard).toEqual(["Not saved. Something went wrong on our side. Try again. Saved."]);
     });
   });
+
+  // With no network, "Not saved." was back 4 to 5ms after "Saving…" at each
+  // second "Try again" in QA's run, and Chrome told TalkBack of neither. So
+  // here a line counts only if it stays for a frame and differs from the one
+  // seen before it. TalkBack lands after such a press too, up to 335ms after it.
+  it("with no network, says that the row isn't saved and why after every Try again, while the row shows it at once", async () => {
+    const FRAME_MS = 17;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    try {
+      answers(0);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      // In small steps, so that each text is drawn when it comes. Longer than two waits.
+      const settle = async () => {
+        for (let ms = 0; ms < 3000; ms += 10) await wait(10);
+      };
+      home();
+      await add(user, "a made-up note");
+      await settle();
+      const region = document.querySelector("dialog + p[role=status]")!;
+      const row = rowOf("a made-up note");
+
+      for (const press of ["first", "second", "third"]) {
+        const given = [{ text: region.textContent!, at: -Infinity }];
+        const observer = new MutationObserver(() => given.push({ text: region.textContent!, at: performance.now() }));
+        observer.observe(region, { subtree: true, childList: true, characterData: true });
+        const pressed = performance.now();
+        await user.click(within(row).getByRole("button", { name: "Try again" }));
+        await wait(0);
+        // The row is "Not saved" again before anything is said, with focus on it.
+        expect(within(row).getByText("Not saved")).toBeTruthy();
+        expect(document.activeElement).toBe(row);
+        await settle();
+        observer.disconnect();
+        const inAFrame = given.filter(({ at }, n) => (given[n + 1]?.at ?? Infinity) - at >= FRAME_MS);
+        const told = inAFrame.filter(({ text }, n) => n > 0 && text !== inAFrame[n - 1].text);
+        const spokenThen = told.map(({ text, at }) => ({ words: text.trim(), after: at - pressed })).filter(({ words, after }) => words.length <= PROTECTED_LENGTH || after > LAST_LANDING_MS);
+        expect(spokenThen.map(({ words }) => words), `the ${press} press`).toEqual(["Saving…", NO_NETWORK]);
+        // The product owner's limit (ea5f46bd).
+        expect(spokenThen[1].after).toBeLessThanOrEqual(1500);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
