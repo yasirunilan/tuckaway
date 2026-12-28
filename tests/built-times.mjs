@@ -8,6 +8,7 @@
 
 /** @type {Record<string, number>} */
 export const builtSeconds = {
+  "tests/built/tap-diagnosis.test.ts": 300,
   "tests/built/added-above-clear.test.ts": 33,
   "tests/built/added-above-holds.test.ts": 22,
   "tests/built/arrive-motion.test.ts": 48,
