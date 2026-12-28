@@ -12,7 +12,10 @@ import { isAuthStorageCookie, readStoredSession, stillValid } from "./session-co
 // refresh: the session is read from the cookies with @supabase/ssr's own
 // helpers, never loaded through the auth library, which refreshes a session
 // whose access token has run out. The proxy passes this address on with the
-// session's cookies as they are, whatever the session.
+// session's cookies as they are when the refresh guard has checked the token
+// (or, with legacy keys, the cookie's shape), and without them otherwise,
+// which the proxy clears on the reply (USE-225): this route then finds no
+// session to end.
 //
 // - A session whose access token still works (always, outside busy: the
 //   proxy has just refreshed it) is ended on the sign-in service with one
