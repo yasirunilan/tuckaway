@@ -4,6 +4,8 @@ import { Suspense } from "react";
 import { readSignUpSettings } from "@/lib/auth/sign-up-settings";
 import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 
+import { SignInHeader } from "../sign-in-header";
+
 import { ClosedView } from "./closed-view";
 import { CreateAccountForm } from "./create-account-form";
 
@@ -16,8 +18,7 @@ export const metadata: Metadata = { title: "Create an account · Tuckaway" };
 export default function CreateAccountPage({ searchParams }: PageProps<"/sign-in/create">) {
   return (
     <main className="mx-auto w-full px-6 pt-24 pb-10 md:w-[400px] md:px-0 md:pt-[20vh]">
-      <p className="font-serif text-display font-medium">Tuckaway</p>
-      <p className="mt-2 text-body-sm text-muted">Save it now, find it later.</p>
+      <SignInHeader />
       <Suspense fallback={null}>
         <Step searchParams={searchParams} />
       </Suspense>

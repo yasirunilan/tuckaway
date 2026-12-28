@@ -10,6 +10,8 @@ import { deletedFor, deletedNoticeFor, itemPath, noteDeleted, noteOpened, resetO
 import { toListItem, type ListItem } from "@/lib/items/summary";
 import { startSearch, type SearchState } from "@/lib/search/state";
 
+import { AddControl } from "./add-control";
+import { LANDING_MS } from "./answer-region";
 import { ItemList } from "./item-list";
 import { HomeHeading } from "./item-row";
 import { STEP_MARK } from "./page-change";
@@ -23,6 +25,8 @@ import { SaveProvider } from "./save-provider";
 // clean-up once more as the page is shown. close() sends its event a task
 // later here, as Chrome does.
 
+// Opening the add sheet warms the save's function with a request of its own.
+vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));
@@ -47,17 +51,25 @@ const results = (items: ListItem[]): SearchState => ({
   view: { kind: "results", query: "made-up", items: items.map((item) => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false } })), more: false },
 });
 
-/** The deletes sent, whose answers the test gives. Home's own ask as it is shown again stays unanswered. */
+/** The deletes sent, whose answers the test gives, and a save's. Home's own ask as it is shown again stays unanswered. */
 function heldDeletes() {
   const answers: ((response: Response) => void)[] = [];
+  const saves: ((response: Response) => void)[] = [];
   const sent: string[] = [];
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return new Promise<Response>((resolve) => saves.push(resolve));
     if (init?.method !== "DELETE") return new Promise<Response>(() => {});
     sent.push(url);
     return new Promise<Response>((resolve) => answers.push(resolve));
   });
   return {
     sent,
+    async failSave() {
+      await act(async () => {
+        saves.shift()!(new Response(null, { status: 500 }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    },
     async answer(response: Response) {
       const next = answers.shift();
       if (!next) throw new Error("no delete is out");
@@ -140,7 +152,7 @@ describe.each([
 
   const page = (mode: "visible" | "hidden", drawn = 0) => {
     const list = createElement(ItemList, { key: drawn, owner: OWNER, initial: { items: [A, B, C], nextCursor: null }, serverNow: NOW, ...props });
-    const kept = createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(HomeHeading), list)));
+    const kept = createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(HomeHeading), list, createElement(AddControl))));
     return strict ? createElement(StrictMode, null, kept) : kept;
   };
   const home = (change: Props = {}) => {
@@ -403,6 +415,45 @@ describe.each([
     expect(statuses()).toBe("");
     expect(screen.queryByText("Item deleted.")).toBeNull();
   });
+
+  // USE-359's rule: a line that a sheet over home would hide waits until the sheet has closed.
+  it.each(["while home is hidden", "while the confirmation waits for the page change", "once the confirmation has opened by itself"])(
+    "a save that fails %s: Not saved. is said once, after the confirmation has closed",
+    async (when) => {
+      const deletes = heldDeletes();
+      const view = home();
+      await user().click(document.querySelector<HTMLButtonElement>("main > button")!);
+      await user().keyboard("a made-up note");
+      await user().click(document.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!);
+      await wait(3_000);
+      await deleteFrom(B);
+      const region = document.querySelector("dialog + p[role=status]")!;
+      expect(region.textContent).toBe("");
+      const said: { words: string; under: boolean }[] = [];
+      new MutationObserver(() => {
+        const words = region.textContent!.trim();
+        if (words) said.push({ words, under: openDialogs().length > 0 });
+      }).observe(region, { subtree: true, childList: true, characterData: true });
+      await step(view, "hidden");
+      if (when === "while home is hidden") await deletes.failSave();
+      const end = linkChange();
+      await step(view, "visible");
+      if (when === "while the confirmation waits for the page change") await deletes.failSave();
+      await wait(5_000);
+      await end();
+      confirmation();
+      if (when === "once the confirmation has opened by itself") await deletes.failSave();
+      await wait(5_000);
+      expect(said).toEqual([]);
+      await deletes.answer(sessionBusyResponse());
+      await wait(5_000);
+      expect(said).toEqual([]);
+
+      await user().click(within(confirmation()).getByRole("button", { name: "Cancel" }));
+      await wait(LANDING_MS + 5_000);
+      expect(said).toEqual([{ words: "Not saved. Something went wrong on our side. Try again.", under: false }]);
+    },
+  );
 
   it("left with the confirmation open and nothing sent: it stays closed", async () => {
     heldDeletes();

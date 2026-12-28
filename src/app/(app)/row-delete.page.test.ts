@@ -108,6 +108,19 @@ function heldFetch() {
   };
 }
 
+/** Search results with A's confirmation open, and another search's answer, without A, come behind it. */
+async function resultGoneBehindSheet(user: ReturnType<typeof userEvent.setup>, network: ReturnType<typeof heldFetch>): Promise<HTMLDialogElement> {
+  home([A, B, C], { search: results([A, B, C]) });
+  await user.type(searchBox(), " item{Enter}");
+  expect(network.stub.mock.calls.map(([input]) => input)).toEqual(["/api/search"]);
+  await user.click(deleteOf(A));
+  await network.answer(Response.json({ items: [found(B), found(C)], more: false, owner: OWNER }));
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(B.id), itemPath(C.id)]);
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.open).toBe(true);
+  return dialog;
+}
+
 const linkTo = (item: ListItem) => screen.getAllByRole("link").find((link) => link.getAttribute("href") === itemPath(item.id)) as HTMLAnchorElement;
 const rowOf = (item: ListItem) => linkTo(item).closest("li") as HTMLLIElement;
 const deleteOf = (item: ListItem) => within(rowOf(item)).getByRole("button") as HTMLButtonElement;
@@ -334,6 +347,15 @@ describe("a row's Delete, without swiping", () => {
     expect(network.stub).toHaveBeenCalledTimes(1);
   });
 
+  // The same from a search result, which another search's answer takes away (USE-356).
+  it("closed without deleting in search results, focuses home's heading when another search settled behind the sheet and took the row away", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    const dialog = await resultGoneBehindSheet(user, network);
+    expect(await focusWhenClosed(dialog, () => within(dialog).getByRole("button", { name: "Cancel" }).click())).toBe(homeHeading());
+    expect(network.stub).toHaveBeenCalledTimes(1);
+  });
+
   it("says what goes for the row's kind, and the backups sentence only while backups are kept", async () => {
     const user = userEvent.setup();
     const link = row(A.id, "A made-up page", { kind: "link", sourceUrl: "https://example.com/made-up", note: null });
@@ -427,6 +449,17 @@ describe("after deleting from a row", () => {
     expect(status()).toBe("Item deleted.|2 matches");
   });
 
+  it("in search results, focuses home's heading when the row left the screen while the sheet was open: another search settled behind it (USE-356)", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    const dialog = await resultGoneBehindSheet(user, network);
+    await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(network.stub.mock.calls[1][0]).toBe(`/api/items/${A.id}`);
+    expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(homeHeading());
+    await wait(150);
+    expect(document.activeElement).toBe(homeHeading());
+  });
+
   it("focuses home's heading when no row is left and nothing stands in for one: the last row saved in this visit, under Couldn't load your items", async () => {
     const user = userEvent.setup();
     const network = heldFetch();
@@ -506,6 +539,20 @@ describe("after deleting from a row", () => {
     const user = userEvent.setup();
     const network = heldFetch();
     home([A]);
+    await user.click(deleteOf(A));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await network.answer(reply({ result: "deleted", owner: OTHER }));
+    expect(screen.getByRole("heading", { name: "This tab is out of date" })).toBeDefined();
+    expect(document.body.textContent).toContain("This item wasn't deleted.");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  it("says the item wasn't deleted under Couldn't load your items too, for a row saved in this visit (USE-356)", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    const page = createElement("main", null, createElement(HomeHeading), createElement(LoadError, { owner: OWNER, serverNow: NOW }));
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER, added: [A] } }, page));
+    expect(screen.getByRole("heading", { name: "Couldn't load your items" })).toBeDefined();
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
     await network.answer(reply({ result: "deleted", owner: OTHER }));
@@ -712,6 +759,56 @@ describe("the swipe, on a touch screen", () => {
     expect(isOpen(A)).toBe(false);
     swipe(rowOf(A), 80);
     pointer(screen.getByRole("textbox"), "pointerdown", 200, 20);
+    expect(isOpen(A)).toBe(false);
+  });
+
+  // In the next three the row itself stays on the list, so it closes only because the list or the page changed (USE-356).
+  it.each(["a link to home", "a step back to home"])("closes the open row when home reads its list again, after %s", async (how) => {
+    const list = (serverNow: number) =>
+      createElement(SaveProvider, null, createElement("main", null, createElement(HomeHeading), createElement(ItemList, { owner: OWNER, initial: { items: [A, B], nextCursor: null }, serverNow })));
+    const network = heldFetch();
+    let view = render(list(NOW));
+    if (how === "a step back to home") {
+      // Home made again from a page it has drawn before asks the server for its list.
+      view.unmount();
+      view = render(list(NOW));
+      expect(network.stub).toHaveBeenCalledTimes(1);
+    }
+    swipe(rowOf(A), 80);
+    const kept = rowOf(A);
+    expect(isOpen(A)).toBe(true);
+    if (how === "a link to home") view.rerender(list(NOW + 60_000));
+    else await network.answer(Response.json({ items: [A, B], nextCursor: null, owner: OWNER }));
+    expect(rowOf(A)).toBe(kept);
+    expect(isOpen(A)).toBe(false);
+  });
+
+  it("closes the open row when a search settles, also when the row is in the new results", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    home([A, B], { search: results([A, B]) });
+    await user.type(searchBox(), " item{Enter}");
+    swipe(rowOf(A), 80);
+    const kept = rowOf(A);
+    expect(isOpen(A)).toBe(true);
+    await network.answer(Response.json({ items: [found(A), found(B)], more: false, owner: OWNER }));
+    expect(rowOf(A)).toBe(kept);
+    expect(isOpen(A)).toBe(false);
+  });
+
+  it("closes the open row when the page is hidden, as when switching to another tab or app, and leaves it open while the page shows", () => {
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    const change = (to: DocumentVisibilityState) =>
+      act(() => {
+        visibility = to;
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    home([A]);
+    swipe(rowOf(A), 80);
+    change("visible");
+    expect(isOpen(A)).toBe(true);
+    change("hidden");
     expect(isOpen(A)).toBe(false);
   });
 
