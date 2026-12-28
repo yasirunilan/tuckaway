@@ -8,7 +8,7 @@ import { payloadText } from "@/lib/worker/backup/objects";
 import { EXPECTED_TRIGGERS, triggerAlarms, triggersField } from "@/lib/worker/backup/triggers";
 
 import { ACCOUNT_OBJECT_TABLES, brokenRule, ITEM_OBJECT_TABLES, loadRows, parsePayload } from "../../scripts/backup-restore.mjs";
-import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, type TestUser } from "./helpers";
+import { admin, anon, createUserWithData, deleteAccount, parkQueuedJobs, sealedFor, type TestUser } from "./helpers";
 
 // USE-47: the daily backup's side of the database (decisions 151 to 157,
 // threats 140 to 144 and 247 to 249). The read-only role tuckaway_backup
@@ -76,10 +76,17 @@ let a: TestUser | undefined;
 let b: TestUser | undefined;
 const departed: string[] = [];
 
+// A's link keeps the title its sharing app sent (USE-209), so the reads, the
+// fingerprints and the restore below cover that column too.
+let sharedTitle: string | undefined;
+
 beforeAll(async () => {
   [a, b] = [await createUserWithData("backup-a"), await createUserWithData("backup-b")];
   // Nothing else changes their rows while they are compared.
   await parkQueuedJobs(a, b);
+  sharedTitle = await sealedFor(a.id, "items.shared_title", a.itemId, "A made-up shared title");
+  const [kept] = await sql`update public.items set shared_title_sealed = ${Buffer.from(sharedTitle.slice(2), "hex")} where id = ${a.itemId} and user_id = ${a.id} returning id`;
+  if (!kept) throw new Error("no link to keep a shared title on");
 });
 
 afterAll(async () => {
@@ -435,6 +442,9 @@ describe("as the backup role", () => {
     expect(rowsIn(blocks.find((block) => block.table === "public.capture_tokens")!).map((row) => row.id)).toEqual([a!.tokenId]);
 
     expect([...read.itemBlocks.keys()].sort()).toEqual([a!.itemId, a!.imageItemId].sort());
+    // The title a link's sharing app sent is read as it is stored: sealed (USE-209).
+    const [link] = rowsIn(read.itemBlocks.get(a!.itemId)!.find((block) => block.table === "public.items")!);
+    expect(link.shared_title_sealed).toBe(sharedTitle!.replace("\\x", "\\\\x"));
     for (const [itemId, itemBlocks] of read.itemBlocks) {
       expect(itemBlocks.map((block) => block.table)).toEqual(Object.keys(ITEM_OBJECT_TABLES));
       expect(rowsIn(itemBlocks.find((block) => block.table === "public.items")!).map((row) => row.id)).toEqual([itemId]);
@@ -465,6 +475,13 @@ describe("as the backup role", () => {
     const third = await reader!.readAccount(a!.id, () => ({ account: false, items: [] }));
     expect(third.accountFingerprint).not.toEqual(second.accountFingerprint);
     expect(third.items).toEqual(second.items);
+    // A link's shared title is part of its item's fingerprint (USE-209).
+    const sealed = await sealedFor(a!.id, "items.shared_title", a!.itemId, "Another made-up shared title");
+    await sql`update public.items set shared_title_sealed = ${Buffer.from(sealed.slice(2), "hex")} where id = ${a!.itemId}`;
+    const fourth = await reader!.readAccount(a!.id, () => ({ account: false, items: [] }));
+    await sql`update public.items set shared_title_sealed = ${Buffer.from(sharedTitle!.slice(2), "hex")} where id = ${a!.itemId}`;
+    expect(fourth.items.get(a!.itemId)).not.toEqual(third.items.get(a!.itemId));
+    expect(fourth.items.get(a!.imageItemId)).toEqual(third.items.get(a!.imageItemId));
     // The other account's fingerprints did not move.
     const otherAgain = await reader!.readAccount(b!.id, () => ({ account: false, items: [] }));
     expect(otherAgain.accountFingerprint).toEqual(other.accountFingerprint);

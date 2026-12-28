@@ -80,10 +80,10 @@ beforeAll(async () => {
 // Saving, running and reading
 // ---------------------------------------------------------------------------
 
-type Saved = { note?: string; url?: string; image?: Uint8Array };
+type Saved = { note?: string; url?: string; image?: Uint8Array; sharedTitle?: string };
 
 /** Save an item as the app's own session does, its link and note sealed (USE-137); its job is queued. */
-async function save(user: SearchUser, { note, url, image }: Saved): Promise<string> {
+async function save(user: SearchUser, { note, url, image, sharedTitle }: Saved): Promise<string> {
   const id = randomUUID();
   if (image) {
     const file_path = `${user.id}/${id}.png`;
@@ -92,7 +92,8 @@ async function save(user: SearchUser, { note, url, image }: Saved): Promise<stri
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     files.push(file_path);
   }
-  const input = parseCapture(image ? { kind: "image", id, contentType: "image/png", note } : url ? { kind: "link", id, url, note } : { kind: "note", id, note });
+  const shared = sharedTitle === undefined ? {} : { sharedTitle };
+  const input = parseCapture(image ? { kind: "image", id, contentType: "image/png", note } : url ? { kind: "link", id, url, note, ...shared } : { kind: "note", id, note });
   if (!input.ok) throw new Error(`save: ${input.code}`);
   const ctx = sessionContext(user.id, user.client);
   const saved = await captureItem(ctx, await ctx.accountKey(), input.value);
@@ -321,6 +322,60 @@ describe("after the worker describes an item", () => {
     process.stdout.write(`largest store, ms: ${ms.toFixed(0)}\n`);
     expect(ms).toBeLessThan(5_000);
     expect((await openedContent(id))!.extracted_text).toBe(text);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The title a sharing app sent with a link (USE-209, decision 190, threat 273)
+// ---------------------------------------------------------------------------
+
+describe("a link with the title its sharing app sent", () => {
+  /** The fake models, with everything each one is sent recorded. */
+  function recordingAi() {
+    const meter = createFakeMeter();
+    const sent: string[] = [];
+    // The fake models are objects; the adapter's types also allow a model's name.
+    const record = <Model,>(model: Model, method: string): Model =>
+      new Proxy(model as unknown as object, {
+        get(target, name) {
+          const value = Reflect.get(target, name, target);
+          if (name !== method || typeof value !== "function") return value;
+          return (options: unknown) => (sent.push(JSON.stringify(options)), value.call(target, options));
+        },
+      }) as unknown as Model;
+    const ai = createAiAdapter({
+      describe: { model: record(createFakeLanguageModel({ meter }), "doGenerate"), id: "fake/describe-v1" },
+      embed: { model: record(createFakeEmbeddingModel({ meter }), "doEmbed"), id: "fake/embed-v2" },
+    });
+    return { ai, sent };
+  }
+  const sharedTitleOf = async (id: string) => (await admin.from("items").select("shared_title_sealed").eq("id", id).single()).data!.shared_title_sealed as string | null;
+
+  it("is never sent to a model, is deleted when the page is read, and is kept and shown when it can't be", async () => {
+    const pages = { "https://readable.test/page": page("Quokka harbour", "Persimmon orchards along the estuary."), "https://gone.test/page": { status: 404, body: "Not here" } };
+    const readable = await save(a, { url: "https://readable.test/page", sharedTitle: "Kumquat shared title" });
+    const gone = await save(a, { url: "https://gone.test/page", sharedTitle: "Quince shared title" });
+    for (const id of [readable, gone]) expect(await sharedTitleOf(id)).toMatch(/^\\x01[0-9a-f]{56,}$/);
+
+    const { ai, sent } = recordingAi();
+    const { result, lines } = await run(ai, pages);
+    expect(result).toMatchObject({ status: "ok", claimed: 2 });
+    // The models were asked about the page that was read, and never sent either title.
+    expect(sent.join("\n")).toContain("Persimmon");
+    expect(sent.join("\n")).not.toMatch(/kumquat|quince/i);
+    expect(JSON.stringify(lines)).not.toMatch(/kumquat|quince/i);
+
+    // The page that was read ends as it would have with no title sent: its words go with it.
+    expect(await statusOf(readable)).toBe("ready");
+    expect(await sharedTitleOf(readable)).toBeNull();
+    expect(await reasonsFor(a, "kumquat")).toEqual([]);
+    expect(await pageOf(a, readable)).toMatchObject({ sharedTitle: null, readFailure: null });
+    // The page that couldn't be read keeps it, shows it, and is found by it.
+    expect(await statusOf(gone)).toBe("failed");
+    expect(await pageOf(a, gone)).toMatchObject({ title: null, sharedTitle: "Quince shared title", readFailure: "gone" });
+    expect(await reasonsFor(a, "quince")).toEqual([{ id: gone, in: ["title"] }]);
+    // Positive for the first: the page's own words find the page that was read.
+    expect((await reasonsFor(a, "persimmon")).map((found) => found.id)).toEqual([readable]);
   });
 });
 

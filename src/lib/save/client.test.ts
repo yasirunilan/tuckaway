@@ -93,6 +93,14 @@ describe("saveText", () => {
     expect(calls).toEqual([{ url: "/api/capture", method: "POST", type: "application/json", body: { kind: "link", id: ID, url: "https://example.com/", skipAi: false } }]);
   });
 
+  it("posts a link's shared title only when it is given (USE-209)", async () => {
+    const { fetcher, calls } = fakeFetch([json(201, {}), json(201, {})]);
+    await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/", sharedTitle: "A page" });
+    await saveText(fetcher, { kind: "link", id: ID, url: "https://example.com/" });
+    expect(calls[0].body).toEqual({ kind: "link", id: ID, url: "https://example.com/", sharedTitle: "A page" });
+    expect(calls[1].body).toEqual({ kind: "link", id: ID, url: "https://example.com/" });
+  });
+
   it("posts a note with the switch", async () => {
     const { fetcher, calls } = fakeFetch([json(201, {})]);
     expect(await outcome(saveText(fetcher, { kind: "note", id: ID, note: "n", skipAi: true }))).toBe("saved");

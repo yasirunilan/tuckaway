@@ -127,12 +127,13 @@ export function writtenAddress(address: string): string {
 }
 
 /**
- * The page's heading: the enrichment title, or the host of a link (as
- * `linkTarget` gives it), or the kind's own word. Never the note or the
- * address. For an item that can't be read, the fixed words (USE-136). The
- * rule is `itemHeading`'s, which a row's heading follows too (USE-313).
+ * The page's heading: the enrichment title, or a link's shared title while
+ * the page shows it (USE-209), or the host of a link (as `linkTarget` gives
+ * it), or the kind's own word. Never the note or the address. For an item
+ * that can't be read, the fixed words (USE-136). The rule is
+ * `itemHeading`'s, which a row's heading follows too (USE-313).
  */
-export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { unreadable?: boolean }): string {
+export function detailTitle(item: Pick<ItemDetail, "kind" | "title" | "url"> & { sharedTitle?: string | null; unreadable?: boolean }): string {
   return itemHeading(item);
 }
 
