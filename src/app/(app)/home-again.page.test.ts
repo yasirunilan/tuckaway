@@ -572,6 +572,20 @@ describe("focus on home shown again by Back", () => {
     expect(document.activeElement).toBe(rowLink(item(1)));
   });
 
+  it("moves at once to the row that took its place when the answer takes away the row whose Delete has focus, and says nothing (USE-214)", async () => {
+    const network = server(reading);
+    const view = render(page("visible"));
+    await awayAndBack(view, "/settings");
+    const itsDelete = rowLink(image)!.closest("li")!.querySelector("button")!;
+    itsDelete.focus();
+    expect(document.activeElement).toBe(itsDelete);
+    await network.answer();
+    expect(itsDelete.isConnected).toBe(false);
+    expect(titles()).toEqual(["Reading 1 imported image", "Item 3", "Item 1"]);
+    expect(document.activeElement).toBe(rowLink(item(1)));
+    expect([...document.querySelectorAll('[role="status"]')].map((region) => region.textContent).join("")).toBe("");
+  });
+
   it("moves at once to the row above when the row that folds was the last", async () => {
     const last = item(1, { kind: "image", title: "Image" });
     const props = { initial: { items: [item(3), item(2), last], nextCursor: null } };
