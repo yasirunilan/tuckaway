@@ -225,6 +225,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * the AI note's block and the ways to save on the empty home and `/guide` (USE-316), and the magnifier on search's reason line (USE-317);
+  * 10px corners, pills for the search box and the Save buttons, the sheet's handle, and 48px controls (USE-320);
   * moments 4 and 5 for every other sheet (USE-332);
   * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
@@ -239,7 +240,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 **Changes.**
 1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318. A tapped item opens at once with its title (S3, and A5's first frame). USE-313.
 2. Labels in sentence case instead of 12px capitals, larger titles and headings, and serif section headings in Settings (A2, A3). USE-314.
-3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). USE-320.
+3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). Built in USE-320.
 4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). USE-323.
 5. Home in date groups instead of one "Recent" list (A4). USE-319. This needs new words (A8).
 6. The app icon tile beside the wordmark in the top bar and above the sign-in form, and a gear before "Settings" (A3, A5). USE-315.
@@ -306,19 +307,19 @@ Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the t
 
 `display`, `wordmark`, `body`, `body-sm`, `meta` and `code` don't change.
 
-**Shape.** Build issue: USE-320.
+**Shape.** Built in USE-320. The site tile, the "Don't analyze" block, the AI note block and the tag chips take these corners with the issues that build them.
 
-| Token | Today | Refined | Where |
+| Token | Before | Refined | Where |
 |---|---|---|---|
 | `--radius-control` | 6px | **10px** | Everything that uses it today (fields, buttons, thumbnails), and the site tile, the "Don't analyze" block, the AI note block and the skeleton square |
 | `--radius-sheet` | 12px | **20px** | The sheet's top corners and the desktop dialog's corners |
-| Pill | – | `rounded-full` | The search box, the floating Save button, tag chips and the sheet's handle. The switch is fully rounded already |
+| Pill | – | `rounded-full` | The search box and its clear button, the floating Save button, tag chips and the sheet's handle. The switch is fully rounded already |
 
-Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar and "Continue with Google".
+Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar, the checkbox and "Continue with Google".
 
-**Sizes.** Build issue: USE-320, except the row and its picture, which USE-323 builds.
+**Sizes.** Built in USE-320, except the row and its picture, which USE-323 builds.
 
-| What | Today | Refined |
+| What | Before | Refined |
 |---|---|---|
 | Search box | 3.25rem field, 6px corners | **3.5rem pill** |
 | Floating Save button | 3.5rem, 6px corners | 3.5rem **pill**. Same height and place |
@@ -326,7 +327,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Outlined and outlined danger buttons | 48px | **3.25rem** |
 | Outlined button inside a row | 44px | **3rem** |
 | Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide. The pressed fill reaches **8px** past the label and icon on each side, without moving them |
-| Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses | 44px square | **48px** square |
+| Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses, the trash icon that a mouse shows on a row | 44px square | **48px** square, at every text size. Search's clear is a circle |
 | Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
 | Switch row | At least 56px | Unchanged |
 
@@ -396,7 +397,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Button press, the Save pill's included (moment 3) | Built in USE-309 | The colour only. Nothing shrinks |
 | Page change (moment 1) | USE-310 | An instant swap, as today |
 | The sheet's slide and the scrim (moments 4 and 5) | Built in USE-311, for the add sheet, and in USE-332, for every other sheet | The sheet and scrim fade over 100ms, with no slide |
-| The sheet's 20px corners and grab handle | USE-320 | Nothing moves: the handle is still |
+| The sheet's 20px corners and grab handle | Built in USE-320 | Nothing moves: the handle is still |
 | The switch (moment 12) | Built in USE-311 | The thumb and the colour change at once |
 | Loading rows (moment 9) | USE-312 | Still bars, and rows at once |
 | A row arriving (moment 6) | USE-312 | The same tint fade, because it moves nothing |
@@ -404,7 +405,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Messages fading in (moment 14) | USE-312 | They show at once |
 | Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
 | The tag chip | USE-321 | Nothing moves |
-| The Save pill's shape | USE-320 | Nothing moves; its press is as above |
+| The Save pill's shape | Built in USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
 | A swiped row settling (moment 13) | Built in USE-318 | It follows the finger, then goes to where it settles at once |
 | Labels and headings | Built in USE-314 | Nothing moves |
@@ -418,7 +419,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * Home's "Settings" gets a 20px outline gear before the word, 8px apart, in `muted` like the word. "Back" doesn't change.
   * The gear is `aria-hidden`, and the button's name stays "Settings".
   * It is a new icon, drawn in the app's outline style (1.5px strokes on the 20px grid, as the other icons) and shipped with the app. It stays 20px at every text size.
-  * The button stays at least 44px tall, as today, until USE-320 makes it 3rem (A2's sizes), and it is at least 48px wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
+  * The button is at least 3rem tall and 48px wide (A2's sizes). The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
 * The hairline below the bar stays. A's render 01 draws none.
 * The bar's other rules stay:
   * it is 56px tall;
@@ -426,17 +427,17 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
   * the action moves to its own line when the two don't fit, as at 320px with 200% text. The bar then has 0.25rem of room above its first line and below its last, so the wordmark's focus ring shows whole (USE-273).
 * On an out-of-date page the bar keeps the wordmark with its mark.
 
-**Search box** (USE-320).
+**Search box** (built in USE-320).
 * A 3.5rem (56px) pill: `surface` fill, 1px `border-strong` border, fully rounded.
 * The magnifier is 20px, in `muted`, 16px from the left edge. The text starts 48px from the left edge, as today.
-* Once the box holds text, a clear button shows: 48px square (was 44px), 4px inside the right edge, with a 20px cross. The text stops 52px from the right edge.
+* Once the box holds text, a clear button shows: a 48px circle (was a 44px square), 4px inside the right edge, with a 20px cross. The text stops 52px from the right edge.
 * When focused it has the 2px `accent` border, and the text doesn't move (USE-75's rule).
 * At 200% text the pill grows taller with its text and stays a pill. The icons and the spaces kept for them stay in px.
 * On home's first load it is stood in for by a 3.5rem `sunken` pill.
 
 **Item row.**
 * 16px top and bottom padding (was 14px), and 16px side padding, as today (USE-323).
-* Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (USE-320).
+* Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (built in USE-320).
 * The title is in `title`, now 18px (built in USE-314).
 * On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (USE-323):
   * an image: its small copy (USE-115) or the placeholder, as today;
@@ -499,22 +500,23 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The first section sits 24px below the page heading, with no hairline above it. Once USE-322 is built, its heading is "What's sent to an AI provider", the owner's words (A8), in place of "New items", and the "Don't analyze new items" block sits under it (A5).
 * Side padding stays as today: 16px on a phone, none from 768px.
 
-**Buttons** (USE-320; presses built in USE-309).
+**Buttons** (built in USE-320; presses built in USE-309).
 * Primary, outlined, danger and outlined danger buttons have 10px corners (was 6px).
 * Heights are as in A2: 3.25rem for each of these, 3rem for an outlined button inside a row, and at least 3rem for a text button.
-* A text button's pressed fill reaches 8px past its label and icon on each side, without moving them.
-* The pressed state is moment 3 in A6. Hover keeps its colours and fades in and out over 100ms, as a press does, except on "Continue with Google". Disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
+* A text button's pressed fill reaches 8px past its label and icon on each side, without moving them. A control beside it sits at least 16px from the label, so the fill and the focus ring stay clear of it.
+* The pressed state is moment 3 in A6. Hover keeps the colours it had. Its fill fades in and out over 100ms, as a press does, except on "Continue with Google". Disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
 * "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
 * **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
 
-**Save button** (floating; the pill in USE-320, the press built in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
+**Save button** (floating; the pill built in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
 * From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
 
-**Sheet** (shape and handle in USE-320; motion built in USE-311, for the add sheet, and in USE-332, for every other sheet). Every sheet moves the same way ([Spacing, shape and motion](#spacing-shape-and-motion)).
+**Sheet** (shape and handle built in USE-320; motion built in USE-311, for the add sheet, and in USE-332, for every other sheet). Every sheet moves the same way ([Spacing, shape and motion](#spacing-shape-and-motion)).
 * The top corners are 20px (was 12px). The desktop dialog's corners are 20px too.
 * A handle: 32 by 4px, fully rounded, in `border-strong`, centred, 12px from the top edge. The header row starts 16px below it, so the sheet's top padding becomes 32px (was 20px).
 * The handle shows only on a sheet that a tap on the scrim closes.
-  * A sheet that can't be dismissed that way has no handle and keeps 20px top padding. Examples are the token reveal, and a confirmation while it works.
+  * A sheet that can't be dismissed that way has no handle and keeps 20px top padding, such as the token reveal.
+  * While a sheet works and can't be closed, as while "Deleting…" shows, its handle goes at once and the space for it stays: the top padding is still 32px, and nothing else on the sheet moves. If the sheet stays open, the handle comes back at once.
   * The desktop dialog has no handle.
 * The handle is decoration: `aria-hidden`, and not a control. Dragging the sheet is not designed ([A10](#a10-open-points) point 7). The close button, Escape and a tap on the scrim close it, as today.
 * The fill stays `background`, with its 1px `border` top line. A's render 03 draws the sheet white.
@@ -617,9 +619,9 @@ Wherever this file says "Recent" or "the recent list", it means home's list, gro
 The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this section differ, this section wins.
 
 **Home.**
-* The top bar with its tile and gear (USE-315), the search pill (USE-320), and the rows with their tiles and 64px pictures (USE-323).
+* The top bar with its tile and gear (USE-315), the search pill (built in USE-320), and the rows with their tiles and 64px pictures (USE-323).
 * The date groups (A4, USE-319). "Recent" goes.
-* "Show more" as a 3.25rem outlined button, and the Save button as a pill (USE-320).
+* "Show more" as a 3.25rem outlined button, and the Save button as a pill (built in USE-320).
 
 **Empty home: the guide** (built in USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
 * The AI note sits on an `accent-tint` block, with 10px corners and 16px padding. Both are in px, so they don't grow with the text.
@@ -628,7 +630,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * Line 2 stays in `body-sm`, `muted`. Its links stay `accent` and underlined.
   * The block sits 20px below the paragraph, as the note does today, and the ways start 24px below it.
   * This replaces "No box and no colour" in the guide's section 3.
-* **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (USE-320).
+* **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (built in USE-320).
 * When the text column would be narrower than 200px, the icon moves above the heading, as today.
 * **Measured in USE-316:** at 390×844 row 1's button still shows on the first screen without scrolling, with the block's 16px and the rows' 20px. In the longest state it ends 616px from the top on home and 600px on `/guide`, so neither padding was reduced.
 
@@ -693,7 +695,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * the tagline 8px below, and the heading 40px below, as today.
 * The form is therefore 64px lower than today.
 * This is the email step, the code step, [the authenticator app's step](#4-sign-in-the-app-code-step) and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
-* Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
+* Fields and buttons have 10px corners (built in USE-320). A's render 07 draws the field square and the button as a pill.
 
 **Settings** (USE-322, with the headings built in USE-314).
 * Top to bottom:
@@ -709,7 +711,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
-* Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
+* Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (built in USE-320).
 * **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
 * The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
@@ -811,7 +813,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 3 | USE-311 | The add sheet and the switch move. **Built** | Moments 4 and 5, for the add sheet only, and 12 | No | – |
 | 4 | USE-312, built | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
 | 5 | USE-314, built | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
-| 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
+| 6 | USE-320, built | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
 | 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
@@ -905,7 +907,7 @@ USE-296 changes parts of this section: two colours, the type, the corners, the s
 - One accent colour, used for the main action and for links.
 - Serif for things the person saved and for headings. Sans for everything the app says.
 - Status is always words plus an icon. Colour alone never carries meaning.
-- Every touch target is at least 44px in both directions.
+- Every touch target is at least 48px in both directions, except a link inside a sentence.
 
 ### Colour
 
@@ -1033,8 +1035,8 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
   --text-display: 1.75rem;
   --text-display--line-height: 1.2;
 
-  --radius-control: 6px;
-  --radius-sheet: 12px;
+  --radius-control: 10px;
+  --radius-sheet: 20px;
 
   --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
   --ease-leave: cubic-bezier(0.3, 0, 1, 1);
@@ -1072,7 +1074,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 - **Spacing:** Tailwind's default 4px scale. Steps in use: 4, 8, 12, 14, 16, 20, 24, 32, 40.
 - **Page margin:** 16px for lists and sheets, 24px for sign-in and the empty state.
-- **Radius:** 6px on fields, buttons, thumbnails. 12px on the top corners of the sheet and all corners of the desktop dialog. Rows and dividers are square.
+- **Radius:** 10px on fields, buttons and thumbnails (`radius-control`). 20px on the top corners of the sheet and all corners of the desktop dialog (`radius-sheet`). The search box and both Save buttons are full pills. A checkbox keeps 6px, and "Continue with Google" keeps Google's 4px. Rows and dividers are square.
 - **Borders:** 1px. A field in error has a 2px `danger` border.
 - **Shadows:** none.
 - **Focus:** 2px `accent` outline with a 2px offset, on every interactive element, shown for keyboard focus. A focused text field instead changes its border to 2px `accent`. A focused text field that is in error keeps its 2px `danger` border and also shows the 2px `accent` outline with a 2px offset, so focus can still be seen.
@@ -1088,26 +1090,26 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 ### Components
 
-**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. On the left, the logo mark and the wordmark "Tuckaway", together one link to home with the accessible name "Tuckaway, home", not underlined. The mark is the app icon tile from [Logo (USE-73)](#logo-use-73), a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes. It is a 32px square, 10px before the word and centred on its line, drawn as an inline SVG shipped with the app and `aria-hidden`. The link's focus ring goes around the mark and the word together. On the right, each at least 44px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings" with a 20px outline gear 8px before the word, in `muted` too and `aria-hidden`, so the button's name stays "Settings". The Save button sits 8px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page. The mark and the gear stay 32px and 20px at every text size; the gaps beside them grow with the text, as every gap does (USE-315).
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. On the left, the logo mark and the wordmark "Tuckaway", together one link to home with the accessible name "Tuckaway, home", not underlined. The mark is the app icon tile from [Logo (USE-73)](#logo-use-73), a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes. It is a 32px square, 10px before the word and centred on its line, drawn as an inline SVG shipped with the app and `aria-hidden`. The link's focus ring goes around the mark and the word together. On the right, each at least 48px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings" with a 20px outline gear 8px before the word, in `muted` too and `aria-hidden`, so the button's name stays "Settings". The Save button sits 16px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page. The mark and the gear stay 32px and 20px at every text size; the gaps beside them grow with the text, as every gap does (USE-315).
 
 When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge. The bar has 0.25rem of room above its first line and below its last. On one line that changes nothing, because the bar is 56px tall either way. When the action wraps, it keeps the wordmark's focus ring whole at the top of the page (USE-273).
 
-**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
+**Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 10px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
-**Button, outlined.** 48px tall, transparent, 1px `border-strong` border, `accent` label in `body-sm` weight 500. Pressed: `sunken` fill (**Press**, below). In a list row it is 44px tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
+**Button, outlined.** At least 3.25rem tall, which is 52px at the default text size, transparent, 10px radius, 1px `border-strong` border, `accent` label in `body-sm` weight 500. Pressed: `sunken` fill (**Press**, below). In a list row it is at least 3rem (48px) tall with 16px side padding and a `label` size label. Disabled: `muted` label. Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
-**Button, text.** No border or fill, `label` size, weight 500, at least 44px tall. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Pressed: `sunken` fill, with the 6px radius (**Press**, below). Busy: the busy label in `muted`, marked busy (**Busy button**, below).
+**Button, text.** No border or fill, `label` size, weight 500, at least 3rem (48px) tall and 48px wide. Colour `accent`, or `muted` for low-priority actions such as "Settings" and "Back" in the top bar. A text button that sits in a line of text, such as "Change" beside the address, is underlined, so it does not rely on colour to be seen as a link. A text button that stands alone is not underlined. Pressed: `sunken` fill, with the 10px radius, which reaches 8px past the label and icon on each side without moving them (**Press**, below). Busy: the busy label in `muted`, marked busy (**Busy button**, below).
 
 **Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
 * **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
-* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 makes it reach 8px past its label and icon on each side, without moving them.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 10px radius and reaches 8px past its label and icon on each side, without moving them (USE-320).
 * **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
 * **Hover, with a mouse,** on a row or a button keeps the colours it had. Its fill fades in and out over the same 100ms and curve as the press: `ease-leave` on a row, `ease-arrive` on a button. As the pointer crosses a list, the fill passes from row to row without a jump. "Continue with Google" is the one exception: its overlay is Google's own and shows at once, as before. A press still shows as moments 2 and 3 say. A phone has no hover. (Designer's decision, after USE-309.)
 * **With reduced motion,** a press changes colour only. Nothing shrinks.
 * **A disabled or busy button** shows no press, as before.
 * **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges. It is not shown while a row is open (USE-214), so it never covers a row's Delete.
+**Save button.** The floating primary action on home. A full pill, 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges. It is not shown while a row is open (USE-214), so it never covers a row's Delete.
 
 * **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves, except as the next point says.
 * **A line that appears above the pressed button doesn't push it under the button either** (USE-258). When home's "Show more" fails, "Couldn't load more." appears above it. When it is turned away for a minute, the minute's line does (see [Limits](#limits-use-100-use-101-use-102-use-116-use-189)). Either way the button reads "Try again", still with focus (USE-239). The first line pushes it down by the line's height and 12px. After a press of "Try again", a line that needs more room than the one before pushes it down by the difference (see "Try again" after a failure, under home). If "Try again" would then end lower than the room above the button allows, the page moves just enough to bring it back into that room: its ring ends 12px above the button at the default text size and 28px at 200%, as for a control that takes focus, give or take the pixel Chrome scrolls by. This happens only when focus is still on "Try again", or on nothing, and some of "Try again" was on screen when the answer came. It happens in the same task as the line is drawn, before anything is painted, and with no animation, so "Try again" is never seen under the button. Otherwise the page doesn't move: not when "Try again" stays in the room, not when focus moved elsewhere while the answer was awaited (as in USE-254), and not when the person scrolled it out of view. Focus stays where it is, and the line is announced by its alert region, as it is today. From 768px, where the button isn't shown, nothing changes.
@@ -1118,7 +1120,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 * **A row taller than the space above that room can't show whole and end 12px or 28px clear at once.** At 200% text that happens to the import row on a 320×568 screen, and to taller rows on a phone on its side (640×360). Chrome's focus scroll then centres the row in the space: the button covers none of it, and only its top padding and the top edge of its ring go past the top of the screen. In those sizes every line stays on screen. That is accepted, and nothing more is done for such a row.
 * **Checked by the designer** (22 December 2026) in headless Chrome at 320px wide, at 100% and 200% text, with the button's own sizes and this padding. A row that took focus while under the button moved above it: 28px clear at 200% text, and centred on screen at 100%, as Chrome does. The last row, scrolled to the end, sat 20px above the button at 100% and 44px at 200%. Without the padding, the focused row stayed under the button at both sizes. Colour plays no part, so light and dark behave the same.
 
-**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
+**Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 10px radius, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
 **When a field's error is said** (USE-362). The error shows, and focus goes to the field, at once. A screen reader then says the field's own reading. The error's words follow from a visually hidden alert region beside the field, which is empty until 2 seconds after the error shows.
 
@@ -1130,11 +1132,11 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 * **The same goes for** the checkbox, and for every field built as the Text field, such as the edit sheet's title and add fields.
 * **Only a field's error waits.** A notice, a refusal and an answer that is no error are said when they show, from the field's alert region. So is a message in an error area.
 
-**Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
+**Search box.** A text field drawn as a full pill, 3.5rem (56px) tall, with a 20px magnifier icon on the left and, once it holds text, a round 48px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
 **Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
-**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
+**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. The hairline stops 16px short of each edge on a phone and at the row's own 12px padding from 768px, and there is none above a list's first row or below its last (USE-320). Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 10px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
 Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. A row that is still saving, or that isn't saved, is not a link (USE-172; until then, the row of an image still uploading). Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
@@ -1159,7 +1161,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`. A row that is saving or isn't saved has a `muted` title too (USE-172).
 
-**Thumbnail placeholder.** 56px square, 6px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
+**Thumbnail placeholder.** 56px square, 10px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
 
 * **A picture that failed never shows the browser's broken-image icon,** not even before the page's script runs (USE-148). The server draws home's thumbnails, so one can fail before the script is running, for example on a quick 429 from the image route. Until now the browser then drew its broken-image icon and a grey border over the placeholder until the script removed the picture. That lasted 55 to 94 ms with Chrome's processor slowed 4×, and lasts longer while the script is still downloading.
   * The picture's `::after` is a plain `sunken` layer over the whole picture, set in CSS alone: `content: ""`, `position: absolute`, `inset: 0`, `background: var(--sunken)`.
@@ -1169,19 +1171,19 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
-**Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 12px top radius, 1px `border` top line, 16px side padding, 20px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 44px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it.
+**Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 20px top radius, 1px `border` top line, 16px side padding, 32px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 48px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it. On a phone a handle, 32 by 4px, fully rounded, in `border-strong`, sits centred 12px below the top edge of a sheet that a tap on the scrim closes. It is decoration, `aria-hidden`. A sheet that is never closed that way, such as the token reveal, has no handle and 20px top padding. While a sheet works and can't be closed, only its handle goes (USE-320, [A3](#a3-components)).
 
-**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
-**Row Delete.** Specified under [Delete from a row (USE-214)](#delete-from-a-row-use-214). On a touch screen, a `danger` panel with a `background` trash icon and "Delete" that a swipe brings in over a row's end; with a mouse, a 44px trash icon button at the row's end. It is the one `danger` fill outside a confirmation: it shows only when the owner reveals it, and it opens a confirmation.
+**Row Delete.** Specified under [Delete from a row (USE-214)](#delete-from-a-row-use-214). On a touch screen, a `danger` panel with a `background` trash icon and "Delete" that a swipe brings in over a row's end; with a mouse, a 48px trash icon button at the row's end. It is the one `danger` fill outside a confirmation: it shows only when the owner reveals it, and it opens a confirmation.
 
 **Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
 
 **Security check slot.** Specified under [Security check (USE-103)](#security-check-use-103).
 
-**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, 48px tall, `body-sm` weight 500, 6px radius. Hover and pressed: `sunken` fill, and pressed it also shrinks (**Press**). Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
+**Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, at least 3.25rem (52px) tall, `body-sm` weight 500, 10px radius. Hover and pressed: `sunken` fill, and pressed it also shrinks (**Press**). Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
 
 **Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
 
@@ -1386,7 +1388,7 @@ It is a link, not a form button: `/sign-in/google`, with the page's `next` value
 | Label | "Continue with Google", `#1F1F1F` | "Continue with Google", `#E3E3E3` |
 | Hover and pressed | An overlay of the label colour at 8% over the whole button, the G included (about `#EDEDED`) | The same overlay (about `#242425`) |
 
-- **Height:** at least 3rem, which is 48px, as the app's outlined button. It grows with the label at larger text sizes.
+- **Height:** at least 3.25rem, which is 52px, as the app's outlined button. It grows with the label at larger text sizes.
 - **Radius:** 4px, as in Google's rectangular button.
 - **Padding:** 12px left of the G, 10px between the G and the label, 12px right of the label. These are Google's numbers for Android and web.
 - **The G:** 20 by 20px, Google's standard-colour G, vertically centred. It keeps its size at every text size. Never monochrome, recoloured, redrawn or stretched, and never the older flat G.
@@ -1467,7 +1469,7 @@ Both lines below show only while sign-ups are open. The server draws the page kn
 
 | Where | Measurement and style | Text |
 | -- | -- | -- |
-| Email step | 24px below "Send code", or below "Continue with Google" when it shows. The words in `body-sm` `muted`, 4px, then a text button (a link): `accent`, `label` weight 500, underlined because it sits in a line of text, at least 44px tall. The padlock line follows 32px below, as before | New to Tuckaway? **Create an account** |
+| Email step | 24px below "Send code", or below "Continue with Google" when it shows. The words in `body-sm` `muted`, 4px, then a text button (a link): `accent`, `label` weight 500, underlined because it sits in a line of text, at least 48px tall. The padlock line follows 32px below, as before | New to Tuckaway? **Create an account** |
 | Code step | 24px below "Send a new code". The same line | New to Tuckaway? **Create an account** |
 
 * "Create an account" is a link to the create-account step, with `next` kept. It never carries the typed address: an address is never put in a URL. The create step opens with an empty field.
@@ -1485,7 +1487,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 | Email field | 24px below the heading or the share line. The Text field, as on sign-in | Label "Email". Placeholder "name@example.com". Helper "We'll email you a 10-digit code. There is no password." |
 | Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
 | Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
-| Links line | 4px below the checkbox row, or 8px below its error. Indented with the label's text (36px from the column's edge). Two links, 16px apart, each `label` weight 500, `accent`, underlined, at least 44px tall, each followed by a 16px external-link icon | Terms of use / Privacy policy |
+| Links line | 4px below the checkbox row, or 8px below its error. Indented with the label's text (36px from the column's edge). Two links, 16px apart, each `label` weight 500, `accent`, underlined, at least 48px tall, each followed by a 16px external-link icon | Terms of use / Privacy policy |
 | Security check (USE-103) | 16px below the links line, only while Cloudflare shows its box; otherwise nothing and no space. See [Security check (USE-103)](#security-check-use-103) | Cloudflare's |
 | "Send code" | 24px below the links line. **Button, primary**, full width | Send code / Sending… |
 | Back to sign-in | 24px below the button. The same line style as in section 1 | Already have an account? **Sign in** |
@@ -1503,11 +1505,11 @@ A native `input type="checkbox"`, drawn with `appearance: none`, inside a `label
 
 | Part | Spec |
 | -- | -- |
-| Box | 24 by 24px, fixed in px at every text size, as the switch is. 6px radius (`radius-control`). Top-aligned with the first line of the text |
+| Box | 24 by 24px, fixed in px at every text size, as the switch is. 6px radius, its own: with 10px corners a box this small would look like a radio button. Top-aligned with the first line of the text |
 | Off | `surface` fill and a 2px `border-strong` border. With a mouse over it: `sunken` fill |
 | On | `accent` fill and border, with a 16px check mark (the existing check icon, 2px stroke) in `on-accent` |
 | Text | 12px right of the box. `body-sm`, `foreground`. It wraps under itself, never under the box |
-| Row | The whole `label` is the touch target. It is at least 44px tall, with 10px above and below the box when the text is one line |
+| Row | The whole `label` is the touch target. It is at least 48px tall, with 12px above and below the box when the text is one line |
 | Focus | The 2px `accent` outline with a 2px offset, around the box, for keyboard focus |
 | Error | A 2px `danger` border on the box (on as well as off) and `aria-invalid="true"`. The error line under the row is the box's description. The error clears when the box is ticked |
 | Contrast | The border is 3.5 to 1 on `background` in light and 4.7 in dark. The on fill is 7.0 and 9.4. The check on `accent` is 7.5 and 8.5 |
@@ -1915,8 +1917,8 @@ The Save button opens a sheet. Focus goes to the text field.
 ### Desktop
 
 - From 768px wide, the list is a single column 640px wide, centred, with 24px side margins.
-- The Save button moves into the top bar, to the left of "Settings" with an 8px gap, 44px tall. The top bar's content lines up with the column.
-- The add control is a dialog, 480px wide, centred, 12px radius on all corners, 24px padding, over the same scrim. Same contents and order.
+- The Save button moves into the top bar, to the left of "Settings" with a 16px gap, 3rem tall. The top bar's content lines up with the column.
+- The add control is a dialog, 480px wide, centred, 20px radius on all corners, 24px padding, over the same scrim. Same contents and order.
 - Rows are links and gain a `sunken` background on hover, which fades in and out over 100ms (**Press** under [Components](#components)). From 768px a row has 12px side padding inside the column, so the fill and the focus outline never touch the text. The section label has the same 12px padding so it lines up with the titles.
 
 ### Do not approximate
@@ -1940,19 +1942,19 @@ Home is built to this section. These are the places where the build differs from
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
 - **Which error shows.** "Check your connection" shows only when no usable answer came back. A 5xx answer shows the "on our side" message. A 409 or 429 shows "Couldn't save. Try again.", except a 409 `id_conflict`: the item id is taken, and an unchanged retry sends the same id, so it shows "Couldn't save this." like any other 4xx, with no invitation to retry. Since USE-101 the image's bytes go to the app's own upload endpoint, whose answers read the same way, except a 409 `upload_exists`: an earlier try stored the file, so the save goes on to its last step.
-- **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
+- **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 48px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
-- **Page not found** (reviewed by the designer in USE-32). One screen for an item that is not there and for an address no route has, so a mistyped address and a missing item look the same. Top bar with the wordmark alone. Heading "Page not found" in `heading` (Newsreader 24px, weight 500), `foreground`, 120px below the top bar. 12px below, "There is nothing at this address." in `body-sm`, `muted`. 16px below, the text link "Go to your items" in `accent`, `label` size, weight 500, at least 44px tall. 24px side padding on a phone; from 768px, the 640px column. The tab title is "Page not found · Tuckaway" for an unknown address and "Saved item · Tuckaway" for a missing item, because the item page names its tab before it looks the item up; the title shows nothing the address does not. A signed-out visitor never sees this screen: every address sends them to sign-in, and after signing in they land on the address they asked for.
+- **Page not found** (reviewed by the designer in USE-32). One screen for an item that is not there and for an address no route has, so a mistyped address and a missing item look the same. Top bar with the wordmark alone. Heading "Page not found" in `heading` (Newsreader 24px, weight 500), `foreground`, 120px below the top bar. 12px below, "There is nothing at this address." in `body-sm`, `muted`. 16px below, the text link "Go to your items" in `accent`, `label` size, weight 500, at least 48px tall. 24px side padding on a phone; from 768px, the 640px column. The tab title is "Page not found · Tuckaway" for an unknown address and "Saved item · Tuckaway" for a missing item, because the item page names its tab before it looks the item up; the title shows nothing the address does not. A signed-out visitor never sees this screen: every address sends them to sign-in, and after signing in they land on the address they asked for.
 - **A save while "Couldn't load your items" shows.** Built as designed: the rows added in this visit come first under "Added in this visit" (USE-172), and the error block follows 40px below the last row.
 - **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
 - **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes. USE-172 replaces this with a row that stays and says "Not saved" (its section 6).
 - **Time steps.** Under a minute "Just now"; under an hour minutes; under a day hours; under two days "Yesterday"; under seven days "3 days ago"; then the date. The steps go by time passed, not by the calendar, so "Yesterday" means 24 to 48 hours ago.
 - **Screen readers.** A row reads its kind before the title ("Link: …"). "Uploading…" ("Saving…" since USE-172) and "Saved." are announced after a save. The helper text under the field is announced when it changes between link and note. Every save announces, also when two in a row say the same "Saved.": the second differs by a trailing no-break space, which is not shown or spoken. Checked in the page's markup only, not with a screen reader.
-- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 2.75rem (44px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
+- **Sizes in rem.** The Save button is at least 3.5rem tall (56px) on a phone and at least 3rem (48px) in the desktop top bar, and the top bar is at least 3.5rem tall. They grow with the person's text size. Thumbnails, the skeleton square, the image preview and the switch do not: they are fixed in px.
 - **Switch.** The check mark on the white thumb is `#1F1B16` in both themes, since the thumb does not change with the theme.
 - **Desktop dialog.** It has a 1px `border` line on all sides. It does not slide: it fades in rising 8px, and fades out sinking 8px (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)).
-- **Top bar on desktop.** The Save button sits 8px to the left of "Settings" ("Sign out" until USE-17).
+- **Top bar on desktop.** The Save button sits 16px to the left of "Settings" ("Sign out" until USE-17).
 - **The wordmark is a link to home** with the accessible name "Tuckaway, home", not underlined.
 - **Image size.** A chosen image is redrawn so its longest side is at most 2000px and saved as WebP, or as JPEG where the browser cannot write WebP.
 
@@ -1998,7 +2000,7 @@ Each row: 20px top and bottom padding (was 16px before USE-316). On the left, a 
 | -- | -- |
 | Row heading, an `h3` | `body` weight 500, `foreground` |
 | Sentence | 4px below. `body-sm`, `muted` |
-| Action, when the row has one | 12px below the sentence. **Button, outlined**, 48px tall, with a 20px icon, as wide as its label plus 16px side padding, left aligned, at every width |
+| Action, when the row has one | 12px below the sentence. **Button, outlined**, 52px tall, with a 20px icon, as wide as its label plus 16px side padding, left aligned, at every width |
 
 When the text column would be narrower than 200px (320px at 200% text), the icon moves above the heading, 8px above it, and the text takes the row's full width.
 
@@ -2064,7 +2066,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 ### 5. The guide again: Settings and `/guide`
 
-**In Settings,** at the end of "Save from other apps", 12px below its paragraph or button: a text button, a link to `/guide`, `accent`, `label` weight 500, at least 44px tall, not underlined (it stands alone), left aligned. Text: "All the ways to save".
+**In Settings,** at the end of "Save from other apps", 12px below its paragraph or button: a text button, a link to `/guide`, `accent`, `label` weight 500, at least 48px tall, not underlined (it stands alone), left aligned. Text: "All the ways to save".
 
 **The page `/guide`.** It uses the import page's layout: 16px side margins on a phone, the 640px column from 768px, and 40px plus the safe area at the bottom. Top bar: the wordmark and "Back" (a step back in history, or Settings). Browser tab title: "Ways to save · Tuckaway".
 
@@ -2122,7 +2124,7 @@ Where the build settles something the design left open. Each needs the designer'
 * **The row's wrap.** The text column wraps below the icon when it would be narrower than 80px plus 7.5rem, which is 200px at the default text size and 320px at 200%, as section 2 asks.
 * **`/guide` while it loads.** The `h1` is drawn at once; a `sunken` bar 56px tall, 24px below it, stands in for the rest, as on the import page.
 * **Focus after the first save.** When the control that opened the sheet is gone, focus goes to whichever Save button is shown: the floating one on a phone, the top bar's from 768px.
-* **Action buttons: px padding and gap, and long words.** The padding and the gap stay in px (16px a side, 8px), so at 200% text on a 320px phone the label has the room; the 48px minimum height still grows with the text. A word too long for its button breaks at a hyphen first, and anywhere only as a last resort, so nothing is clipped. Only "Import screenshots" has such a word, so only that link hyphenates: at 320px with 200% text it reads "Import / screen- / shots". The other labels aren't hyphenated, so "Set up a capture token" still breaks at a space.
+* **Action buttons: px padding and gap, and long words.** The padding and the gap stay in px (16px a side, 8px), so at 200% text on a 320px phone the label has the room; the 52px minimum height still grows with the text. A word too long for its button breaks at a hyphen first, and anywhere only as a last resort, so nothing is clipped. Only "Import screenshots" has such a word, so only that link hyphenates: at 320px with 200% text it reads "Import / screen- / shots". The other labels aren't hyphenated, so "Set up a capture token" still breaks at a space.
 
 ## Settings and capture tokens (USE-17)
 
@@ -2145,10 +2147,10 @@ Phone, 16px side margins. Top to bottom:
 | Section heading "Capture tokens" | A 1px `border` hairline 40px below the section before it, and the heading 24px below the hairline. `section` (Newsreader 20px, weight 500), `foreground`, with no hairline under it. What follows starts 16px below. An `h2` |
 | What a token is | 16px below. One paragraph, `body-sm`, colour `muted` |
 | Daily limit line | 8px below. `meta`, colour `muted` |
-| "Create a token" | 16px below. Outlined button, 48px tall, full width, 20px plus icon before the label |
+| "Create a token" | 16px below. Outlined button, 52px tall, full width, 20px plus icon before the label |
 | Token list | 24px below. Token rows, hairline above the first row and between rows |
 | Section heading "Account" | The same hairline, spaces and style, below the list. An `h2` |
-| Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 44px tall, on the right; then, after "Sign out everywhere", the delete block (USE-105) |
+| Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 48px tall, on the right; then, after "Sign out everywhere", the delete block (USE-105) |
 | Bottom padding | 40px plus the safe area |
 
 Hairlines start and end where they do on home, so the two pages line up.
@@ -2159,7 +2161,7 @@ Hairlines start and end where they do on home, so the two pages line up.
 
 - Line 1: the label, Geist `body` weight 500, colour `foreground`. At most two lines, then an ellipsis. Plain text.
 - Line 2: `meta`, colour `muted`, parts separated by " · ". It wraps onto a second line when it does not fit; it is never cut.
-- Right side: an outlined button, list-row size (44px tall, 16px side padding, `label` size), reading "Revoke".
+- Right side: an outlined button, list-row size (48px tall, 16px side padding, `label` size), reading "Revoke".
 
 | State | Line 1 | Line 2 | Right side |
 |---|---|---|---|
@@ -2173,9 +2175,9 @@ Hairlines start and end where they do on home, so the two pages line up.
 - **Dates.** "Created" and "Revoked" always show day, month and year, such as 5 Dec 2026. "Last used" follows the time wording on home (Just now, 5 minutes ago, Yesterday, then a date). Each is a `time` element with the full date and time. "Last used" shows the value from when the page loaded; it does not tick.
 - **The token is never in the row.** Not the token, not part of it, not its hash.
 
-**Token box.** Shows the token once, in the reveal step. `sunken` fill, 1px `border` border, 6px radius, 16px padding. Text in Geist Mono at `body` size (16px), weight 400, line height 1.5, colour `foreground`, no letter spacing. The token is 47 characters and wraps onto two or three lines, breaking anywhere (`overflow-wrap: anywhere; word-break: break-all`). It is never cut, shortened, hidden behind dots or scrolled sideways. A tap or click selects the whole token (`user-select: all`). It is a text element, not a form field, so no browser or password manager offers to save it, and spell checking and translation are off (`translate="no"`). Contrast: `foreground` on `sunken` is 14.5 to 1 in light and 11.9 to 1 in dark.
+**Token box.** Shows the token once, in the reveal step. `sunken` fill, 1px `border` border, 10px radius, 16px padding. Text in Geist Mono at `body` size (16px), weight 400, line height 1.5, colour `foreground`, no letter spacing. The token is 47 characters and wraps onto two or three lines, breaking anywhere (`overflow-wrap: anywhere; word-break: break-all`). It is never cut, shortened, hidden behind dots or scrolled sideways. A tap or click selects the whole token (`user-select: all`). It is a text element, not a form field, so no browser or password manager offers to save it, and spell checking and translation are off (`translate="no"`). Contrast: `foreground` on `sunken` is 14.5 to 1 in light and 11.9 to 1 in dark.
 
-**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 6px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`, and pressed it also shrinks (**Press** under [Components](#components)). Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
+**Button, danger.** The primary button with a `danger` fill and a `background` label, for the confirming step of an action that cannot be undone. 52px tall, `body` weight 500, 10px radius. Hover and pressed: the fill is 88% `danger` mixed with 12% `foreground`, and pressed it also shrinks (**Press** under [Components](#components)). Busy and focus as the primary button. Label contrast is 6.8 to 1 in light and 9.1 to 1 in dark. Used once on this screen, for "Revoke token". It never appears on the page itself, only inside a confirmation.
 
 No other new components. The sheets are the Sheet; the label field is the Text field; "Create a token", "Revoke", "Done", "Cancel" and "Sign out" are outlined buttons; "Create token", "Copy token" and "Back to the token" are primary buttons.
 
@@ -2183,7 +2185,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 
 | State | What shows |
 |---|---|
-| Loading | The paragraph and the limit line, a sunken block 48px tall in place of "Create a token" (192px wide on desktop), then two skeleton rows without the square. In the account section, a sunken bar in place of the address; "Sign out" works |
+| Loading | The paragraph and the limit line, a sunken block 52px tall in place of "Create a token" (192px wide on desktop), then two skeleton rows without the square. In the account section, a sunken bar in place of the address; "Sign out" works |
 | Empty | Stitch: Settings - Tokens empty. In place of the list, 16px below the button, one paragraph in `body-sm`, colour `muted` |
 | Loaded | Stitch: Settings - Tokens list |
 | Only revoked tokens | The list with revoked rows. No empty paragraph |
@@ -2255,7 +2257,7 @@ Contents, top to bottom:
 | What it is | 8px below. `meta`, colour `muted` |
 | "Copy token" | 24px below. Primary button, full width, 20px copy icon before the label |
 | Copy result | 8px below the button. One line, `label` size. Its height is kept while empty, so "Done" does not move. Empty until the button is pressed |
-| "Done" | 12px below. Outlined button, 48px tall, full width |
+| "Done" | 12px below. Outlined button, 52px tall, full width |
 
 | Element | Text |
 |---|---|
@@ -2280,7 +2282,7 @@ Contents, top to bottom:
 
 Stitch: Settings - Leave without copying. A third view of the same sheet, shown when "Done" or the close button is pressed and no copy has worked. Focus goes to the heading.
 
-Contents, top to bottom: heading (no close button); 12px; paragraph in `body-sm`, colour `foreground`; 24px; primary button, full width; 12px; outlined button, 48px tall, full width.
+Contents, top to bottom: heading (no close button); 12px; paragraph in `body-sm`, colour `foreground`; 24px; primary button, full width; 12px; outlined button, 52px tall, full width.
 
 | Element | Text |
 |---|---|
@@ -2298,7 +2300,7 @@ Contents, top to bottom: heading (no close button); 12px; paragraph in `body-sm`
 
 Stitch: Settings - Revoke confirm (focus on "Cancel"). "Revoke" on a row opens the Sheet as a confirmation. Focus goes to "Cancel", the safe choice.
 
-Contents, top to bottom: header row (heading, close button); 12px; the token's label in `body` weight 500, at most two lines; 8px; paragraph in `body-sm`, colour `muted`; 24px; danger button, full width; 12px; outlined button, 48px tall, full width.
+Contents, top to bottom: header row (heading, close button); 12px; the token's label in `body` weight 500, at most two lines; 8px; paragraph in `body-sm`, colour `muted`; 24px; danger button, full width; 12px; outlined button, 52px tall, full width.
 
 | Element | Text |
 |---|---|
@@ -2326,7 +2328,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 - **Copy result.** The line is a status region: "Copied. Paste it into your device now." is announced politely each time the button is pressed (empty the line first so a second press is announced again). The failure text is announced as an alert.
 - **Errors** above buttons are announced when they appear. The field's error is said 2 seconds after it shows ([Text field](#components)).
 - **After revoking,** "Token revoked." is announced politely from a status region on the page.
-- **Touch targets:** every button is at least 44px tall and wide. The smallest are "Back", "Revoke", "Sign out" and the close button.
+- **Touch targets:** every button is at least 48px tall and wide. The smallest are "Back", "Revoke", "Sign out" and the close button.
 - **Larger text.** At 200% text size the rows, buttons and token box grow taller. When a token row or the account row is narrower than 320px, the button drops below the text, left aligned. The token box only ever grows downward.
 - **Colour.** Revoked is an icon and a word. The warning is an icon and a sentence. Copy success and failure differ by icon and wording.
 
@@ -2340,7 +2342,7 @@ Not rendered.
 
 - From 768px wide, the page is a single column 640px wide, centred, with 24px side margins, the same as home. The top bar's content lines up with the column.
 - "Create a token" is as wide as its label plus 20px side padding, left aligned, not full width.
-- Each sheet is a dialog: 480px wide, centred, 12px radius, 24px padding, over the scrim. Same contents and order, buttons full width inside it. The token wraps onto two lines.
+- Each sheet is a dialog: 480px wide, centred, 20px radius, 24px padding, over the scrim. Same contents and order, buttons full width inside it. The token wraps onto two lines.
 - Escape and scrim rules are the same as on a phone, including the token step, where neither closes the dialog.
 
 ### Do not approximate
@@ -2367,7 +2369,7 @@ The settings page is built to this section. These are the places where the build
 
 - **Top bar wrapping.** Added in the USE-17 fix round, after the design review asked for 12px between the wordmark and the action: with that gap, "Settings" did not fit beside the wordmark on a 320px screen at 200% text and ran off the edge, so the action moves to a line of its own there. See **Top bar** in [Components](#components).
 - **Top bar.** Built in the per-page top bar that the item page introduced (see [Top bar per page](#top-bar-per-page)): home has Save (desktop only) and "Settings"; settings has "Back". "Back" on settings is a plain link to home, not a step back in history as the item page's is. When the tab is out of date the top bar shows the wordmark alone, as on every page.
-- **Loading.** The paragraph and the limit line show, then a `sunken` block, 48px tall, in place of "Create a token" (192px wide on desktop), then the two skeleton rows. The button cannot work before the page knows whose tokens it is showing, and no control is shown that does nothing. The account section shows "Sign out", which already works, with a `sunken` bar in place of the address.
+- **Loading.** The paragraph and the limit line show, then a `sunken` block, 52px tall, in place of "Create a token" (192px wide on desktop), then the two skeleton rows. The button cannot work before the page knows whose tokens it is showing, and no control is shown that does nothing. The account section shows "Sign out", which already works, with a `sunken` bar in place of the address.
 - **Signed out while pressing something** (create, revoke, "Try again"): the item page's message, "You've been signed out. Sign in again to continue.", with the text button "Sign in again" below it, where that press's other errors show. In the create sheet the label stays in the field. The sign-in gate in front of the page answers a signed-out press by redirecting it to the sign-in page, so the press ends without a reply; the page then asks the session check, and shows this message when that says signed out.
 - **Tab out of date.** Home's notice takes the place of everything below the top bar, the account section included, and an open sheet goes with it, the token step too. "Reload" loads the page for whoever is signed in now, with its own "Sign out".
 - **Ten tokens after a sheet closes.** Focus goes to the limit line, which has taken the place of "Create a token".
@@ -2410,7 +2412,7 @@ Stitch: Settings - Sign out everywhere, idle.
 |---|---|
 | Account row | Unchanged (see [Page layout](#page-layout)) |
 | Paragraph | 24px below the account row. `body-sm`, `muted`. 16px side margins, as the account row |
-| "Sign out everywhere" | 12px below. **Button, outlined** (not danger), 48px tall, as wide as its label plus 16px side padding, left aligned, at every width. `accent` label, no icon |
+| "Sign out everywhere" | 12px below. **Button, outlined** (not danger), 52px tall, as wide as its label plus 16px side padding, left aligned, at every width. `accent` label, no icon |
 | Bottom padding | 40px plus the safe area, as before, now below this button |
 
 | Element | Text |
@@ -2433,14 +2435,14 @@ Contents, top to bottom:
 | Header row | Heading on the left, close button on the right |
 | Paragraph | 12px below. `body-sm`, `foreground` |
 | Lines | 12px below, 8px apart. Each: a 16px icon aligned with its first line, 8px gap, text in `meta`, `muted` |
-| "See your capture tokens" | Directly under the token line's text, indented with it. Text button, `accent`, underlined, `label` size, at least 44px tall |
+| "See your capture tokens" | Directly under the token line's text, indented with it. Text button, `accent`, underlined, `label` size, at least 48px tall |
 | Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. 16px error icon (the shared error line) and the message in `label`, `danger`. An alert region |
 | Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
-| Outlined button | 12px below. 48px tall, full width |
+| Outlined button | 12px below. 52px tall, full width |
 
 | Element | Text |
 |---|---|
-| Heading | Sign out everywhere? |
+| Heading | Sign out everywhere? A word too long for the line breaks only at a syllable, with a hyphen, as in the authenticator sheets' headings |
 | Paragraph | Every browser and the installed app, this one included, will need a new code from your email to get back in. |
 | Paragraph, with the authenticator app on or its state not known | Added in USE-49: see [6. Sign out everywhere and the ended line](#6-sign-out-everywhere-and-the-ended-line) |
 | Line, clock icon: when (with the check) | Other devices are signed out the next time they load anything. What is already on their screen stays until then. |
@@ -2517,7 +2519,7 @@ USE-105 puts two more lines in the same place: "Your account is deleted." and "Y
 
 | State | What shows |
 |---|---|
-| Loading (`SettingsLoading`) | The paragraph shows. In place of the button, a `sunken` block 48px tall and 192px wide, as "Create a token" has. "Sign out" works, as today. No control is shown that cannot work |
+| Loading (`SettingsLoading`) | The paragraph shows. In place of the button, a `sunken` block 52px tall and 192px wide, as "Create a token" has. "Sign out" works, as today. No control is shown that cannot work |
 | Tab out of date | Home's notice replaces the account section with everything else, as today |
 | Could not load the token list | The control works. The confirmation uses the "could not be read" token line |
 
@@ -2532,7 +2534,7 @@ USE-105 puts two more lines in the same place: "Your account is deleted." and "Y
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** The control is at the end of settings; the confirmation's buttons are in the lower half of the screen, in thumb reach.
-- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, with a 1px `border` on all sides, fading in as it rises 8px (moment 4).
+- **Desktop.** From 768px the 640px column; the button stays as wide as its label. The confirmation is the 480px dialog, 20px radius, 24px padding, with a 1px `border` on all sides, fading in as it rises 8px (moment 4).
 - **320px and 200% text.** The paragraph and lines wrap; icons keep 16px and align with the first line. When the sheet is taller than the screen less 24px, it scrolls inside its frame, header row included, and focus on "Cancel" scrolls into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Settings - Sign out everywhere, working, dark. The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1; the lines are `muted` `#A99F92`, 6.9 to 1; the token link is `accent` `#8FC7B4`, 9.4 to 1.
 - **Not by colour alone.** Failures have an error icon and words; the done line a check icon; the ended line an info icon. The page button and the danger button differ by place and wording, not only by colour.
@@ -2621,7 +2623,7 @@ Only for pending and failed items. 20px below the header. No box and no fill.
 
 Not built in USE-21. Everything about retry is here, so the item page above stands without it.
 
-- 16px below the failed paragraph, an outlined button "Try again", 48px tall, as wide as its label. Stitch: Item - Link, failed.
+- 16px below the failed paragraph, an outlined button "Try again", 52px tall, as wide as its label. Stitch: Item - Link, failed.
 - Pressing it: the button reads "Starting…" and is a **Busy button** ([Components](#components)), keeping focus. When the retry has started, or the item turns out to be pending already, the block becomes the pending block and "Reading this page…" (or image, note) is announced.
 - The button shows only when another try could work: for the values `unreachable` and none of [USE-207](#a-link-whose-page-cant-be-read-use-207), and never for an item marked "don't analyze". It is a hint only: the database decides, so a race or a page left open from before can still be answered `not_retryable`.
 
@@ -2680,12 +2682,12 @@ Link items show no picture. Link thumbnails are not built.
 
 For image items, in every status.
 
-- **The picture.** Full column width, 6px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
+- **The picture.** Full column width, 10px radius, the whole picture uncropped (`contain`) on a `sunken` box. The box takes the picture's own shape, at most 70% of the screen height and at least 120px tall. Alt text: "Saved image".
 - **While it loads.** The `sunken` box at 4:3 with a 24px image icon in `muted`, centred. No spinner. The box takes the picture's shape when it arrives.
 - **If it does not load.** The page asks the picture's address once, by itself, why it did not load, and shows the picture that answer brings, if any (USE-130). If that also fails: the placeholder box stays; 8px below, error icon and a message in `label` size, `danger`; then the text button "Try again", which asks the same way. While it asks, the message's words go but its space stays, so "Try again" stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. The answer then shows in that space and is announced. After the press, focus goes as follows. When the picture loads, it moves to "View full size". When the answer says the person is signed out, "Try again" goes, the signed-out message and "Sign in again" show, and focus moves to "Sign in again". For the day's limit (section 7) and the image allowance (USE-166), the line takes focus. Any other answer leaves it on "Try again". See [Retry states (USE-148)](#retry-states-use-148).
 - **While the page is open.** A picture already on screen stays. Since USE-130 its address does not run out, so nothing is asked again.
 - **"View full size."** A text button in `accent`, 4px below the picture, shown once the picture has loaded. It opens the picture over the whole screen in a dialog; it never opens a new tab and the picture's link is never shown as text. Not rendered.
-- **The full-size view.** `background` fill edge to edge. A 56px top row with a 44px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded. Leaving the page closes it, without moving the page shown next, and it stays closed when the page is shown again (USE-149).
+- **The full-size view.** `background` fill edge to edge. A 56px top row with a 48px close button on the right (cross icon, name "Close"). Below it the picture at its own pixel size, in an area that scrolls both ways, starting at the top left. A picture narrower than the screen is centred. Pinch zoom stays available. Escape and the close button close it, and focus returns to "View full size". While it is open the page behind does not scroll, and closing it leaves the page where it was. It uses the picture already loaded. Leaving the page closes it, without moving the page shown next, and it stays closed when the page is shown again (USE-149).
 
 #### Retry states (USE-148)
 
@@ -2738,7 +2740,7 @@ A picture whose file won't open still turns the whole page into "This item can't
 * **320px with 200% text, light and dark,** in the mock:
   * While the page asks, "Try again" stays where it was: 382px from the top, as before the press. With the message removed, as built now, it moved up to 296px.
   * The kept space is empty to a screen reader too. Chromium's accessibility tree had no text there when the message was only `visibility: hidden`.
-  * "Couldn't show this image." takes two lines. The signed-out message takes three, and "Sign in again" below it is at least 44px tall, with the 2px `accent` focus ring.
+  * "Couldn't show this image." takes two lines. The signed-out message takes three, and "Sign in again" below it is at least 48px tall, with the 2px `accent` focus ring.
   * Nothing scrolls sideways.
 * **The thumbnail cover in Chromium,** at 1×, 2× and 3×, with 100% and 200% text, light and dark, compared pixel by pixel:
   * A failed picture matched the plain `sunken` box, apart from a few anti-aliased pixels in the rounded corners. In the dark theme they make, at most, a faint grey dot at each corner.
@@ -2768,7 +2770,7 @@ A picture whose file won't open still turns the whole page into "This item can't
 
 Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
 
-**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 48px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is a **Busy button** ([Components](#components)) until it arrives, keeping focus. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
+**Long text.** The note and the read text are each collapsed when longer than 1,200 characters: the first 1,200, cut back to the last space when one is near, then "…". 8px below, an outlined button "Show all", 52px tall, as wide as its label. Pressed, the section shows everything in the page itself, with no inner scroll area, and the button, now at the end of the text, reads "Show less". "Show less" collapses the section and scrolls its label back into view. The page arrives with the first 1,200 characters of the read text only, and "Show all" fetches the rest: the button reads "Loading…" and is a **Busy button** ([Components](#components)) until it arrives, keeping focus. If that fails, the button returns as "Show all" and an error line shows 8px below it (error icon, `label` size, `danger`); the collapsed text stays. If the reply says signed out, the signed-out message and "Sign in again" show there instead. Once fetched, the text is kept for the visit, so "Show less" and "Show all" again do not fetch.
 
 **Not analyzed.** In place of summary, tags and read text: one paragraph in `body-sm`, `muted`, after a hairline. No label and no icon; the metadata line already carries the icon and the words.
 
@@ -2870,7 +2872,7 @@ The not-found page has no "Back", because it must look the same whether a missin
 
 ### Sizes, text size and themes
 
-- Every control is at least 44px tall: text buttons 44px, outlined buttons 48px, "Open link" at least 3.25rem.
+- Every control is at least 48px tall: text buttons 48px, outlined buttons 52px, "Open link" at least 3.25rem.
 - At 200% text everything wraps and buttons grow with their labels. The picture box does not change. The host wraps and is never cut off. Icons keep their size.
 - At 320px nothing scrolls sideways, including a 2,048-character address and text with no spaces.
 - Dark theme uses the same tokens; the picture sits on `sunken`. Not rendered.
@@ -2949,10 +2951,10 @@ Replaces the earlier **Search box** entry in Components.
 
 | Part | Spec |
 |---|---|
-| Field | A text field: at least 3.25rem tall (52px), `surface` fill, 1px `border-strong` border, 6px radius, `body` text (16px), colour `foreground` |
+| Field | A full pill: at least 3.5rem tall (56px), `surface` fill, 1px `border-strong` border, `body` text (16px), colour `foreground` |
 | Magnifier | 20px icon, colour `muted`, 16px from the left edge, 12px before the text. Decorative, hidden from screen readers. It never changes into a spinner |
 | Placeholder | "Search everything you've saved" in `body-sm` (15px) and `muted`, a size below the typed text (USE-185). From 320px wide at the default text size it shows whole, with 6px to spare. When it doesn't fit, as at 200% text on a narrow phone, it ends in an ellipsis ("Search ever…") and never wraps: the field has `text-overflow: ellipsis`. While the box has focus, the browser draws no ellipsis, so a placeholder that doesn't fit whole isn't shown until the box loses focus. A container query on the box hides it at any text size when the box is narrower than 13.5rem plus 68px: the placeholder's width in `body-sm`, the box's 66px of padding and border, and 2px to spare. A typed query wider than the box also ends in "…" while the box isn't focused. The magnifier and the text keep their places |
-| Clear button | Shown whenever the box holds any character. A 20px cross icon in `muted` inside a 44 by 44px button, 4px from the right edge, vertically centred. Accessible name "Clear search". The field's text stops 48px from the right edge while it shows |
+| Clear button | Shown whenever the box holds any character. A 20px cross icon in `muted` inside a round 48 by 48px button, 4px from the right edge, vertically centred. Accessible name "Clear search". The field's text stops 52px from the right edge while it shows |
 | Focus | The field's border becomes 2px `accent`. The clear button shows the usual 2px `accent` outline with 2px offset |
 | Name | A visually hidden label "Search everything you've saved". The placeholder is not the label |
 | Landmark | The box and its clear button sit in a `search` landmark |
@@ -2964,7 +2966,7 @@ When the box shows:
 
 | Home state | Search box |
 |---|---|
-| Loading, first visit | A skeleton block in its place: 52px tall, full width, 6px radius, `sunken`, not focusable |
+| Loading, first visit | A skeleton block in its place: 3.5rem (56px) tall, full width, a full pill, `sunken`, not focusable |
 | Empty library | No search box, as before |
 | Loaded | Shown |
 | Could not load | Shown, above "Added in this visit" and the error block. Searching still works if the search request does |
@@ -2989,11 +2991,11 @@ The section label is the same element and style as "Recent": an `h2` in `label` 
 
 **Results.** Each row is the home item row, with its status, "Not analyzed", time and thumbnail exactly as on home. Pending and failed items appear with their home status. Order is the server's; do not re-sort. No score, rank number or kind grouping.
 
-**No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 24px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
+**No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 24px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 48px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
 
-**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
+**Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 3.25rem tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
 
-**Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
+**Signed out.** Not rendered. Follows the home signed-out pattern. 32px below the box: error icon and the message in `label` size, colour `danger`; directly below with no gap, the text button "Sign in again" (`accent`, `label` size, weight 500, at least 48px tall, left aligned, not underlined, a link to `/sign-in`). Previous results are removed. The query stays in the box; it is not carried through sign-in.
 
 **Meaning search off, capped or failing.** There is no state for this. The screen is identical: no banner, no badge, no disabled look, no different wording, and no count of how results were found.
 
@@ -3076,8 +3078,8 @@ The same text twice in a row is still announced. The error and signed-out blocks
 
 ### Sizes, text size and themes
 
-- Every target is at least 44px: the clear button is 44 by 44px inside the box, text buttons are 44px tall.
-- At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 44 by 44px, and the space kept for them stays 48px on each side, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
+- Every target is at least 48px: the clear button is 48 by 48px inside the box, text buttons are 48px tall.
+- At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 48 by 48px, and the space kept for them stays 48px on the left and 52px on the right, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
 - Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
@@ -3159,7 +3161,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `label` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
-| Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
+| Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 52px |
 | Side margins | 24px on a phone, as the empty state and sign-in; none from 768px, inside the 640px column |
 
 There is no Save button, no search box and no list. The page never moves on its own: it does not go to home after a delay and does not try to close itself. The system Back gesture returns to the app the person shared from, which is the "no further tap" in the issue.
@@ -3262,7 +3264,7 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 
 | Where | Paragraph (`body-sm`, `muted`) | Control |
 |---|---|---|
-| Android, Chrome offers installation now | Install Tuckaway on this phone to save links and screenshots from any app's Share menu, in two taps. | Outlined button, 48px, full width on a phone, 20px install icon: "Install Tuckaway". It opens Chrome's own install prompt |
+| Android, Chrome offers installation now | Install Tuckaway on this phone to save links and screenshots from any app's Share menu, in two taps. | Outlined button, 52px, full width on a phone, 20px install icon: "Install Tuckaway". It opens Chrome's own install prompt |
 | Android, the prompt is not available (already dismissed, another browser) | To save from any app's Share menu, install Tuckaway: in Chrome, open the menu (the three dots) and choose "Install app" or "Add to Home screen". | None |
 | Installed and open from the home screen | Tuckaway is installed on this phone. To save something, tap Share in any app, then Tuckaway. | None |
 | Just installed in this visit | Installed. Open Tuckaway from your home screen, then share to it from any app. | None, focus moves to this paragraph and it is announced politely |
@@ -3435,7 +3437,7 @@ Stitch: Import - Start, Import - Running, Import - Paused, connection lost, Impo
 
 | Place | What shows | Why |
 |---|---|---|
-| Settings, section "Import" (third, see [Settings page order](#settings-page-order)) | Paragraph in `body-sm` `muted`: "Bring in screenshots you already have, hundreds at a time." Then an outlined button, 48px, full width on a phone and as wide as its label from 768px, 20px images icon: "Import screenshots". It is a link to `/import` | Always findable, where owners look for one-off tasks |
+| Settings, section "Import" (third, see [Settings page order](#settings-page-order)) | Paragraph in `body-sm` `muted`: "Bring in screenshots you already have, hundreds at a time." Then an outlined button, 52px, full width on a phone and as wide as its label from 768px, 20px images icon: "Import screenshots". It is a link to `/import` | Always findable, where owners look for one-off tasks |
 | Settings, same section, while this device holds an unfinished import | The paragraph reads "Your last import didn't finish: 143 of 400 saved." and the button reads "Continue import". While the app still keeps the import page (USE-149), "Continue import" shows it: a kept import, paused, carries on with "Resume", without choosing the images again. | So the interrupted import is not lost behind a screen nobody revisits |
 | Home's empty state | Row 3 of the guide (USE-107). | A new owner with an empty library is the person import is for. It leaves with the empty state |
 | Home, while imported images wait to be read | The import row (below). It is a link to `/import` | |
@@ -3726,7 +3728,7 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 | Line 1 | "Reading 292 imported images", Geist `body` weight 500, `foreground` (app text, so not the serif) |
 | Line 2 | spinner (clock icon with reduced motion), then "96 of 388 read · Imported today" in `meta`, `pending`. The time follows home's wording ("Imported 2 hours ago", "Imported yesterday", "Imported 3 Dec") |
 | Line 3 (USE-56) | When reading the waiting images is expected to go past today: "The rest may take about 2 days", in `meta`, `muted`. See [11 and 12. Home, the import row](#11-and-12-home-the-import-row) |
-| Right | 56px `sunken` square, 6px radius, 20px stacked-images icon in `muted` |
+| Right | 56px `sunken` square, 10px radius, 20px stacked-images icon in `muted` |
 | Target | The whole row is a link to `/import`, as item rows are. Accessible name: line 1; then line 2 is read |
 | Position | Always the first row under "Recent" while any imported image waits to be read |
 | Counts | From the server, when home loads: images waiting, and the total of the imports they belong to. Home does not refresh it on its own: waiting rows fill in by themselves since USE-336, but this row's counts don't |
@@ -4228,7 +4230,7 @@ After the last block of a loaded item page (the read text and its "Show all", th
 |---|---|
 | Component | **Button, outlined danger** (new, see [Components](#components)) |
 | Label | "Delete item", with a 20px trash icon before it |
-| Size | 48px tall, as wide as its label plus 16px side padding, left aligned, at every width |
+| Size | 52px tall, as wide as its label plus 16px side padding, left aligned, at every width |
 | Shown | In every state of a loaded item: ready, pending, failed, not analyzed, and an image whose picture could not be shown |
 | Not shown | Loading, Could not load, Not found, Tab out of date. No control that cannot work is shown |
 | Tab order | Last on the page, after each "Show all" |
@@ -4254,7 +4256,7 @@ Contents, top to bottom:
 | Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
 | Error area | Empty until a failure. 24px below the last line, then 12px above the danger button. Error icon and the message in `label`, `danger`. An alert region |
 | Danger button | 24px below the last line (or 12px below the error). **Button, danger**, full width |
-| Outlined button | 12px below. 48px tall, full width |
+| Outlined button | 12px below. 52px tall, full width |
 
 | Element | Text |
 |---|---|
@@ -4342,7 +4344,7 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Phone, desktop, 320px, 200% text and dark theme
 
 - **Phone.** "Delete item" is reached by scrolling to the end of the page; with long text collapsed at 1,200 characters, the page stays a few screens long. The confirmation's buttons are in the lower half of the screen, in thumb reach.
-- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 12px radius, 24px padding, buttons full width inside it, fading in as it rises 8px (moment 4), with a 1px `border` on all sides, as the other dialogs are built.
+- **Desktop.** From 768px the page is the 640px column; "Delete item" stays as wide as its label. The confirmation is the 480px dialog, 20px radius, 24px padding, buttons full width inside it, fading in as it rises 8px (moment 4), with a 1px `border` on all sides, as the other dialogs are built.
 - **320px.** The title in the sheet wraps to two lines then ends with an ellipsis; long words break. Nothing scrolls sideways.
 - **200% text.** The button and every line of the sheet grow; icons keep their size and align with the first line. When the sheet is taller than the screen less 24px, the whole sheet scrolls inside its frame, header row included, as every other sheet does, and focus on "Cancel" scrolls it into view. Buttons never clip their labels.
 - **Dark theme.** Tokens only. Stitch: Item - Delete confirm, pending, dark (the first dark render in the project). The danger button is `#F2A69E` with a `#1A1714` label, 9.1 to 1. "Delete item" is `#F2A69E` on `#1A1714`, 9.1 to 1. Its border `#8C8275` is 4.7 to 1.
@@ -4446,7 +4448,7 @@ An open row is swiped closed the same way, toward its end.
 
 | Part | Spec |
 |---|---|
-| Place | The row's end edge (right), the full height of the row above its hairline. Square corners, no shadow |
+| Place | The row's end edge (right), the full height of the row, over the end of its hairline. Square corners, no shadow |
 | Width | Its label plus 16px (1rem) on each side, and at least 88px. The label never wraps. Measured: 88px at the default text size, 150px at 200% |
 | Content | 20px trash icon above "Delete", 4px apart, centred both ways |
 | Type | `label` (14px), weight 500 |
@@ -4462,10 +4464,10 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 
 | Part | Spec |
 |---|---|
-| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 56px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved |
-| Size | 44 by 44px, 6px radius, in px: it does not grow with the text size |
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 60px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved |
+| Size | 48 by 48px, 10px radius, in px: it does not grow with the text size |
 | Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
-| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 44px a 98% shrink is under a pixel, and the dialog opens at the click |
+| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 48px a 98% shrink is under a pixel, and the dialog opens at the click |
 | Keyboard focus | The usual 2px `accent` outline with a 2px offset |
 | No swipe | A drag with a mouse drags the link, as today |
 
@@ -4552,7 +4554,7 @@ Every other row has it: ready, pending, failed, not analyzed, an image whose pic
 - **412px:** the open Delete is 88px wide and 324px of the row stays uncovered: the start of the title and the metadata.
 - **320px:** the same 88px, with 232px uncovered. Nothing scrolls sideways.
 - **320px with 200% text:** the Delete grows with its label to 150px and the label stays whole; the icon stays 20px; 170px of the row stays uncovered. The row is as tall as its text, and the Delete as tall as the row. Nothing scrolls sideways. The confirmation is as in USE-45.
-- **Desktop:** the 640px column, with the 44px icon in its kept space. No swipe.
+- **Desktop:** the 640px column, with the 48px icon in its kept space. No swipe.
 - **Dark theme:** tokens only. The Delete is `#F2A69E` with a `#1A1714` icon and label, and a `#1A1714` focus ring inside it.
 - **Not by colour alone:** the Delete has the word and the trash icon; the desktop icon is a trash shape with its name.
 
@@ -4602,7 +4604,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Paragraph | 32px below "Sign out everywhere". `body-sm`, `muted`, 16px side margins as the account row | Delete your account and everything in it. You can download a copy first. |
-| Button (a link to `/delete-account`) | 12px below. **Button, outlined danger**, 48px tall, with a 20px trash icon, as wide as its label plus 16px side padding, left aligned, at every width | Delete account |
+| Button (a link to `/delete-account`) | 12px below. **Button, outlined danger**, 52px tall, with a 20px trash icon, as wide as its label plus 16px side padding, left aligned, at every width | Delete account |
 | Bottom padding | 40px plus the safe area, as before, now below this button |  |
 
 * It shows in every state of the page that shows the Account section: loaded, loading, and while the token list or the authenticator app's state couldn't be read. It is a link and reads nothing. It is gone with everything else when the tab is out of date.
@@ -4621,13 +4623,13 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. While the deployment keeps backups (USE-47, A7): "This deletes your Tuckaway account and everything in it. It can't be undone." |
 | Section label | 32px below. `label`, `muted`. Not a heading. What follows starts 8px below | Keep a copy |
 | Export line | 8px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
-| "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
+| "Download everything" | 12px below. **Button, outlined**, 52px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
 | Section label | 32px below. `label`, `muted`. Not a heading. What follows starts 8px below | What is deleted |
 | Lines | 8px below, 12px apart. Each has a 16px icon aligned with its first line, an 8px gap, and the text in `body-sm` `foreground`. A `ul` | See the lines table |
 | Code line | 24px below the last line. `meta`, `muted` | We'll email a code to {address}. Your account is deleted only when you enter it. |
 | Error area | Empty until a failure. 12px above the primary button. The shared error line: 16px error icon, `label`, `danger`. An alert region | See view 1's answers |
 | Primary button | 24px below the code line (or 12px below the error). **Button, primary**, full width on a phone | Email me a code / Sending… |
-| "Cancel" | 12px below. **Button, outlined**, 48px tall. A link to Settings | Cancel |
+| "Cancel" | 12px below. **Button, outlined**, 52px tall. A link to Settings | Cancel |
 
 | Line | Icon | Text |
 | -- | -- | -- |
@@ -4665,8 +4667,8 @@ After "Sign out everywhere", in the Account section, last on the page:
 | Warning line | 16px below the field (or its error). 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`, as the token warning | This can't be undone. |
 | Error area | Empty until a request fails. 12px above the danger button. An alert region | See view 2's answers |
 | Danger button | 24px below the warning line. **Button, danger**, full width on a phone | Delete account / Deleting… |
-| "Send a new code" | 12px below. **Button, outlined**, 48px. The sign-in code step's wait and words: "Send a new code in 1:00" counting down as m:ss in tabular figures, then "Send a new code", then "Sending…" | Send a new code |
-| "Cancel" | 12px below. **Button, outlined**, 48px. A link to Settings | Cancel |
+| "Send a new code" | 12px below. **Button, outlined**, 52px. The sign-in code step's wait and words: "Send a new code in 1:00" counting down as m:ss in tabular figures, then "Send a new code", then "Sending…" | Send a new code |
+| "Cancel" | 12px below. **Button, outlined**, 52px. A link to Settings | Cancel |
 
 | Answer to "Delete account" | What shows |
 | -- | -- |
@@ -4875,7 +4877,7 @@ Stitch: Settings - Export section. 40px above, as between every section.
 | Section heading (`h2`) | `section`, hairline above | Export |
 | Paragraph | 16px below. `body-sm`, `muted` | Download everything you've saved: your items, your links as bookmarks, and every image, as files other apps can open. |
 | Line | 8px below. 16px warning-triangle icon, `meta`, `muted` | The files aren't encrypted. |
-| Button | 16px below. Outlined, 48px, 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export` | Download everything |
+| Button | 16px below. Outlined, 52px, 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export` | Download everything |
 
 The section shows the same way in every state of the settings page; it reads nothing from the server.
 
@@ -5347,7 +5349,7 @@ Drawn when the page reads the owner's setting as on (`retryPaused` true) and the
 |---|---|
 | Wrapper | A `div` with `tabIndex={-1}` and no outline, so script can move focus to it (state 4). Not reachable by Tab |
 | Sentence | 16px crossed-eye icon (the one beside "Not analyzed"), `muted`, top-aligned with the first line; 8px gap; text `body-sm`, `muted`. Not `danger`: nothing has gone wrong |
-| Link | 4px below the sentence, aligned with its text. "Open Settings": a link element to `/settings`, styled as the text button ("Check now"), `accent`, underlined, at least 44px tall, visible focus ring. Same tab |
+| Link | 4px below the sentence, aligned with its text. "Open Settings": a link element to `/settings`, styled as the text button ("Check now"), `accent`, underlined, at least 48px tall, visible focus ring. Same tab |
 
 | Element | Text |
 |---|---|
@@ -5437,12 +5439,12 @@ Nothing new to draw.
 
 - **Desktop:** from 768px the 640px column, as the rest of each page.
 - **Dark:** tokens only. `muted` on `background` is 6.9 to 1, `accent` on `background` 9.4 to 1.
-- **320px and 200% text:** the paused sentence, the stopped note and Settings line 2 wrap. Icons stay 16px and top-aligned with the first line. "Open Settings" stays at least 44px tall, on its own line.
+- **320px and 200% text:** the paused sentence, the stopped note and Settings line 2 wrap. Icons stay 16px and top-aligned with the first line. "Open Settings" stays at least 48px tall, on its own line.
 
 ### Accessibility
 
 - `muted` text on `background`: 5.6 to 1 light, 6.9 dark. The `accent` link: 7.0 and 9.4.
-- "Open Settings" is at least 44px tall, has the visible focus ring, and its name is its visible words.
+- "Open Settings" is at least 48px tall, has the visible focus ring, and its name is its visible words.
 - Nothing is said by colour alone: the paused sentence and the stopped note carry the crossed-eye icon and words.
 - Focus never falls to the top of the page when "Try again" goes (state 4), and each announcement is said once.
 
@@ -5667,7 +5669,7 @@ HTML:
 - Not by colour alone: busy has the clock icon and its own words and leaves the field's border alone; the wrong-code error keeps its error icon, red border and words.
 - Focus: after busy, "Sign in"; after a wrong or wrong-length code, the field, as before. After a reply, focus is never left on the page itself.
 - Announcements: the busy notice once, from the alert region; "You can send a new code now." once, when the wait ends. The code is never announced and never written into any attribute other than the field's value.
-- Touch targets: unchanged, 52px and 48px buttons and the 44px "Change".
+- Touch targets: 52px buttons and the 48px "Change".
 
 ### Do not approximate
 
@@ -5723,7 +5725,7 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 | Line 2 | 4px below. `meta`. Off: the word alone, `muted`, no icon. On: a 16px padlock icon, 8px gap, the words in `foreground` |
 | Done line, when one shows | 12px below line 2. See the done lines below |
 | Paragraph | 12px below line 2, or below the done line. `body-sm`, `muted` |
-| Button | 16px below. **Button, outlined**, 48px tall, as wide as its label plus 16px side padding, left aligned, at every width, as "Sign out everywhere" is |
+| Button | 16px below. **Button, outlined**, 52px tall, as wide as its label plus 16px side padding, left aligned, at every width, as "Sign out everywhere" is |
 | New phone line, on only | 16px below the button. `meta`, `muted` |
 | "Lost your authenticator app?", on only | 4px below. The disclosure (see [8. New parts](#8-new-parts)); its panel is under [5. A lost phone](#5-a-lost-phone) |
 
@@ -5778,7 +5780,7 @@ One Sheet, which opens as soon as "Turn on" is pressed; from 768px, the 480px di
 
 Stitch: Settings - Turn on authenticator app, sign in again first (the form shown when the sign-in is old).
 
-An alert dialog laid out as USE-48's confirmation: header row; 12px; paragraph, `body-sm` `foreground`; 12px; lines, 8px apart, each a 16px icon aligned with its first line and text in `meta` `muted`; the sign-in paragraph when it shows; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 48px, full width.
+An alert dialog laid out as USE-48's confirmation: header row; 12px; paragraph, `body-sm` `foreground`; 12px; lines, 8px apart, each a 16px icon aligned with its first line and text in `meta` `muted`; the sign-in paragraph when it shows; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 52px, full width.
 
 | Element | Text |
 |---|---|
@@ -5812,7 +5814,7 @@ Stitch: Settings - Add to authenticator app, phone; Settings - Add to authentica
 
 "Phone" means a device whose main pointer is a finger (`pointer: coarse`), not a screen width: a narrow window on a computer still leads with the QR code, and a tablet leads with the link.
 
-Phone, top to bottom: header row; 12px; paragraph, `body-sm` `foreground`; the unfinished-setup line, 16px below, when it shows; 16px; "Add to authenticator app", **Button, outlined**, full width, 48px, with a 20px open-in-another-app icon before the label; 8px; fallback line, `meta` `muted`; 20px; label "Setup key", `label` weight 500; 8px; the [setup key box](#8-new-parts); 12px; "Copy setup key", outlined, full width, 20px copy icon; 8px; the copy result line, one line in `label` size, its height kept while empty; 16px; backup line, 16px info icon, `body-sm` `foreground`; 4px; the "Show a QR code for another device" disclosure, indented with the backup line's text; when it is open, the [QR plate](#8-new-parts) 8px below it; 24px; "Next", primary, full width.
+Phone, top to bottom: header row; 12px; paragraph, `body-sm` `foreground`; the unfinished-setup line, 16px below, when it shows; 16px; "Add to authenticator app", **Button, outlined**, full width, 52px, with a 20px open-in-another-app icon before the label; 8px; fallback line, `meta` `muted`; 20px; label "Setup key", `label` weight 500; 8px; the [setup key box](#8-new-parts); 12px; "Copy setup key", outlined, full width, 20px copy icon; 8px; the copy result line, one line in `label` size, its height kept while empty; 16px; backup line, 16px info icon, `body-sm` `foreground`; 4px; the "Show a QR code for another device" disclosure, indented with the backup line's text; when it is open, the [QR plate](#8-new-parts) 8px below it; 24px; "Next", primary, full width.
 
 Computer, top to bottom: header row; 12px; paragraph; the unfinished-setup line when it shows; 16px; the QR plate; 12px; the "Can't scan?" line, `meta` `muted`; 20px; label "Setup key"; 8px; the key box; 12px; "Copy setup key"; 8px; the copy result line; 16px; backup line; 24px; "Next". No link and no QR disclosure.
 
@@ -5837,7 +5839,7 @@ Computer, top to bottom: header row; 12px; paragraph; the unfinished-setup line 
 
 | State | What shows |
 |---|---|
-| Making the key | Under the paragraph, "Getting your setup key…" in `meta` `muted`. In place of the link, the key and the QR code: `sunken` blocks the size of what they stand for (on a phone a 48px bar and a 96px block; on a computer a 216px square and a 96px block). No "Copy setup key" and no "Next". The close button works |
+| Making the key | Under the paragraph, "Getting your setup key…" in `meta` `muted`. In place of the link, the key and the QR code: `sunken` blocks the size of what they stand for (on a phone a 52px bar and a 96px block; on a computer a 216px square and a 96px block). No "Copy setup key" and no "Next". The close button works |
 | Could not make the key, no usable answer | In place of the blocks: the error line "Couldn't get a setup key. Nothing changed. Check your connection and try again.", and 12px below it an outlined "Try again", as wide as its label |
 | Could not make the key, a server error | "Couldn't get a setup key. Nothing changed. Something went wrong on our side. Try again." and "Try again" |
 | Signed out | "You've been signed out, so the authenticator app is still off. Sign in again to continue." and the text link "Sign in again" |
@@ -5857,7 +5859,7 @@ Computer, top to bottom: header row; 12px; paragraph; the unfinished-setup line 
 
 Stitch: Settings - Enter the code from your app, wrong code.
 
-Header row; 12px; paragraph, `body-sm` `foreground`; 16px; the [app code field](#the-app-code-field); the error area, 12px above the primary button, empty until a request fails; 24px; primary button, full width; 12px; outlined "Back", 48px, full width.
+Header row; 12px; paragraph, `body-sm` `foreground`; 16px; the [app code field](#the-app-code-field); the error area, 12px above the primary button, empty until a request fails; 24px; primary button, full width; 12px; outlined "Back", 52px, full width.
 
 | Element | Text |
 |---|---|
@@ -5890,7 +5892,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 16px; the [app code field](
 
 #### 2d. Setup took too long, and Setup ended
 
-The setup cannot be finished. An alert dialog: header row; 12px; paragraph, `body-sm` `foreground`; 12px; lines as in 2a; 24px; primary button, full width; 12px; outlined "Close", 48px, full width. Focus goes to the heading.
+The setup cannot be finished. An alert dialog: header row; 12px; paragraph, `body-sm` `foreground`; 12px; lines as in 2a; 24px; primary button, full width; 12px; outlined "Close", 52px, full width. Focus goes to the heading.
 
 | Element | Setup took too long | Setup ended |
 |---|---|---|
@@ -5908,7 +5910,7 @@ The setup cannot be finished. An alert dialog: header row; 12px; paragraph, `bod
 
 Stitch: Settings - Turn off authenticator app.
 
-Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (16px icon, `meta` `muted`, 8px apart); 16px; the app code field; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 48px, full width.
+Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (16px icon, `meta` `muted`, 8px apart); 16px; the app code field; the error area; 24px; primary button, full width; 12px; outlined "Cancel", 52px, full width.
 
 | Element | Text |
 |---|---|
@@ -6076,11 +6078,11 @@ Sent only when the deployment uses its own mail provider. They are off on Supaba
 
 ### 8. New parts
 
-**Setup key box.** Shows the key in 2b. `sunken` fill, 1px `border`, 6px radius, 16px padding. Geist Mono at the `code` size (20px), 0.12em letter spacing, line height 1.5, `foreground`. The key, usually 32 characters (A to Z and 2 to 7), is shown in groups of four (`XXXX XXXX …`), separated by single spaces widened to a 12px gap. Lines break only between groups, and the groups sit from the left, not spread across the box. It is never cut, shortened, masked or scrolled sideways. A tap selects the whole key (`user-select: all`). It is text, not a form field, with translation off (`translate="no"`), and it is named by its visible label, "Setup key". Contrast, `foreground` on `sunken`: 14.5 to 1 light, 11.9 dark. Authenticator apps ignore the spaces in a key copied by hand; "Copy setup key" leaves them out anyway.
+**Setup key box.** Shows the key in 2b. `sunken` fill, 1px `border`, 10px radius, 16px padding. Geist Mono at the `code` size (20px), 0.12em letter spacing, line height 1.5, `foreground`. The key, usually 32 characters (A to Z and 2 to 7), is shown in groups of four (`XXXX XXXX …`), separated by single spaces widened to a 12px gap. Lines break only between groups, and the groups sit from the left, not spread across the box. It is never cut, shortened, masked or scrolled sideways. A tap selects the whole key (`user-select: all`). It is text, not a form field, with translation off (`translate="no"`), and it is named by its visible label, "Setup key". Contrast, `foreground` on `sunken`: 14.5 to 1 light, 11.9 dark. Authenticator apps ignore the spaces in a key copied by hand; "Copy setup key" leaves them out anyway.
 
-**QR plate.** 216 by 216px: the 192px image with 12px of white around it. `#FFFFFF` fill in both themes, so the code stays dark on light for every scanner; 1px `border`, 6px radius, left aligned. It does not grow with the text size. The `img` has `width` and `height` 192, the `alt` in 2b's table, and a `blob:` `src`.
+**QR plate.** 216 by 216px: the 192px image with 12px of white around it. `#FFFFFF` fill in both themes, so the code stays dark on light for every scanner; 1px `border`, 10px radius, left aligned. It does not grow with the text size. The `img` has `width` and `height` 192, the `alt` in 2b's table, and a `blob:` `src`.
 
-**Disclosure.** A native `details` and `summary`. The summary is a text button: `label` size, weight 500, at least 44px tall, not underlined, with a 16px outline chevron 4px after the words, pointing down when closed and up when open (a new icon, shipped with the app). "Lost your authenticator app?" is `muted`, as other low-priority text buttons are; "Show a QR code for another device" is `accent`, because it is part of the setup. Enter and Space open and close it, with the usual focus ring. With "reduce motion" on, the chevron changes without turning.
+**Disclosure.** A native `details` and `summary`. The summary is a text button: `label` size, weight 500, at least 48px tall, not underlined, with a 16px outline chevron 4px after the words, pointing down when closed and up when open (a new icon, shipped with the app). "Lost your authenticator app?" is `muted`, as other low-priority text buttons are; "Show a QR code for another device" is `accent`, because it is part of the setup. Enter and Space open and close it, with the usual focus ring. With "reduce motion" on, the chevron changes without turning.
 
 **Padlock on line 2.** The 16px padlock already used on sign-in marks "On since {date}". The check circle is kept for the done lines, so the two never repeat each other.
 
@@ -6098,14 +6100,14 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 ### 10. Phone, desktop, dark theme, 320px and 200% text
 
 - **Phone.** The section is near the end of settings, in thumb reach. The sheets keep their buttons at the bottom. The keyboard comes up for the field in 2c and the turn-off sheet, and the sheet scrolls so that the field and the primary button stay in view.
-- **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
+- **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 20px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
 - **Dark theme.** Tokens only. The QR plate stays white: it is the one light square in the sheet, and scanners need it. Stitch: Sign in - App code, service busy, dark, where the busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
-- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 44px and its 12px gap in px; at 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
+- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 48px and its 12px gap in px; at 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
 
 ### 11. Accessibility
 
 - **Contrast,** from the colour tokens: paragraphs in `foreground` 16.0 and 14.8 to 1, or `muted` 5.6 and 6.9; errors in `danger` 6.9 and 9.1; the busy notice in `pending` 6.7 and 9.3; the key on `sunken` 14.5 and 11.9; links and `accent` text buttons 7.0 and 9.4.
-- **Touch targets:** every control at least 44px tall and wide. The smallest are the text buttons, the disclosures and the close button. "Use a different account" sits in a line of text and is still at least 44px tall.
+- **Touch targets:** every control at least 48px tall and wide. The smallest are the text buttons, the disclosures and the close button. "Use a different account" sits in a line of text and is still at least 48px tall.
 - **Not by colour alone:** On has a padlock and its words; each done line an icon and words; errors their icon, words and red border; busy its clock, its words and an unmarked field. "Turn on" and "Turn off" differ by their words.
 - **Larger text:** see 10. Nothing is cut, and the key box and the QR plate never scroll sideways.
 - **The time limit** is said on the app-code step, in minutes, before the person starts; "Sign-in timed out" says plainly when it has passed, with one button to start again. Nothing counts down on screen.
@@ -6255,7 +6257,7 @@ Stitch: Item - Link, ready, edited; Item - Link, not analyzed, your title and ta
 |---|---|
 | Title, metadata line, token line | Unchanged. The title is the owner's when they set one, else the AI's, else, for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it (USE-209), else the host or the kind word, as today. For an item marked "don't analyze", never the AI's |
 | Edited line | Only when the owner has changed the title or the tags (`titleChanged`, `tagsChanged`). 4px below the line above it. `meta`, `muted`, no icon. A text node in a `p` |
-| "Edit title and tags" | In every status of a loaded item. 4px below the header's last line. A text button: a 16px outline pencil icon, 6px gap, then the words in `label` size, weight 500, `accent`. At least 44px tall, as wide as its content, left aligned with the title, not underlined. Hover and pressed: `accent-hover`. Focus: the usual 2px `accent` outline with 2px offset. Its accessible name is its visible words |
+| "Edit title and tags" | In every status of a loaded item. 4px below the header's last line. A text button: a 16px outline pencil icon, 6px gap, then the words in `label` size, weight 500, `accent`. At least 48px tall, as wide as its content, left aligned with the title, not underlined. Hover and pressed: `accent-hover`. Focus: the usual 2px `accent` outline with 2px offset. Its accessible name is its visible words |
 
 | Element | Text |
 |---|---|
@@ -6336,9 +6338,9 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 
 | Element | Measurement and style |
 |---|---|
-| Header row | The heading on the left in `heading`; the 44px close button on the right. The heading is focusable from code (`tabindex="-1"`, no outline) |
+| Header row | The heading on the left in `heading`; the 48px close button on the right. The heading is focusable from code (`tabindex="-1"`, no outline) |
 | Title label | 16px below. `label`, weight 500, `foreground` |
-| Title field | 8px below. The [wrapping title field](#10-new-parts): `surface`, 1px `border-strong`, 6px radius, 16px side padding, `body`, at least 3.25rem tall, growing with its text |
+| Title field | 8px below. The [wrapping title field](#10-new-parts): `surface`, 1px `border-strong`, 10px radius, 16px side padding, `body`, at least 3.25rem tall, growing with its text |
 | Title message | 8px below the field, when there is one: the Text field's error |
 | Tags label | 24px below the field or its message. `label`, weight 500, `foreground`. It is the `legend` of the tags `fieldset` |
 | Tag list | 8px below. The [tag editor list](#10-new-parts). With no tags, "No tags." in `body-sm`, `muted`, in its place |
@@ -6347,7 +6349,7 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 | Privacy line | 16px below. A 16px padlock icon in `muted`, aligned with the first line, 8px gap, text in `meta`, `muted` |
 | Error area | Empty until a save fails. 24px below the privacy line, then 12px above "Save". Error icon and the message in `label`, `danger`. An alert region |
 | "Save" | 24px below the privacy line, or 12px below the error area. **Button, primary**, full width |
-| "Cancel" | 12px below. **Button, outlined**, 48px tall, full width |
+| "Cancel" | 12px below. **Button, outlined**, 52px tall, full width |
 | Bottom | 16px plus the safe area, as every sheet |
 
 | Element | Text |
@@ -6523,16 +6525,16 @@ Everything works without a pointer.
 ### 8. Phone, desktop, dark theme, 320px and 200% text
 
 - **Phone.** "Edit title and tags" is near the top of the page; "Save" and "Cancel" are at the bottom of the sheet, in thumb reach. With the keyboard up, the sheet scrolls inside its frame and keeps the focused field in view. With many tags (up to 40 after a later description) the sheet is taller than the screen less 24px: a 24px strip of the dimmed page shows above it, and it scrolls inside its frame, header row included. Stitch: Item - Edit title and tags, more than 20 tags, drawn scrolled to its end.
-- **Desktop.** From 768px the page is in its 640px column, and the sheet is the 480px dialog: 12px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), buttons full width inside it. "Add" sits beside the add field. Not rendered (the Stitch generation timed out; see the housekeeping list under [Stitch project](#stitch-project)).
+- **Desktop.** From 768px the page is in its 640px column, and the sheet is the 480px dialog: 20px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), buttons full width inside it. "Add" sits beside the add field. Not rendered (the Stitch generation timed out; see the housekeeping list under [Stitch project](#stitch-project)).
 - **Dark theme.** Tokens only. Stitch: Item - Edit title and tags, couldn't save, dark.
 - **320px.** The title field wraps the whole title. Tags wrap, and a 40-character tag breaks across lines with its cross after its last line. "Add" stays beside the field at the default text size. Nothing scrolls sideways.
-- **200% text.** "Edit title and tags" wraps, its icon aligned with the first line. The title field grows to five lines, then scrolls inside. "Add" drops below the add field, which would be narrower than 10rem. The crosses stay 44px targets with 16px icons. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
+- **200% text.** "Edit title and tags" wraps, its icon aligned with the first line. The title field grows to five lines, then scrolls inside. "Add" drops below the add field, which would be narrower than 10rem. The crosses stay 48px targets with 16px icons. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
 
 ### 9. Accessibility
 
 - **Contrast**, from the colour tokens, light then dark: text in the fields, `foreground` on `surface`, 17.1 and 13.4 to 1; tags, `foreground` on `background`, 16.0 and 14.8; the helper, the edited line and the privacy line, `muted`, 5.6 and 6.9; the cross, `muted`, 5.6 and 6.9 (an icon needs 3 to 1); "Edit title and tags" and "Add", `accent`, 7.0 and 9.4; messages, `danger`, 6.9 and 9.1; field borders, `border-strong` on `surface`, 3.8 and 4.3.
 - **The busy label.** "Saving…" in the house busy style, `muted` on `disabled`, is 4.4 to 1 in light and 4.7 in dark. A control that is not active is exempt from the contrast rule, but this label says what is happening. See [Open points (USE-50)](#open-points-use-50).
-- **Targets.** Every control at least 44 by 44px. The smallest are the crosses, "Edit title and tags", "Add" and the close button.
+- **Targets.** Every control at least 48 by 48px. The smallest are the crosses, "Edit title and tags", "Add" and the close button.
 - **Not by colour alone.** A message has its icon, its words and the thicker border; the edited line is words; removing is a cross with a name.
 - **Names.** The visible words come first; saved text is only ever a text node. No two crosses share a name, because each carries its tag.
 - **Larger text and reflow.** Section 8.
@@ -6541,7 +6543,7 @@ Everything works without a pointer.
 
 **Pencil icon.** 16px, outline, with the stroke of the other icons, in the colour of the text beside it. Ships with the app.
 
-**Tag editor list.** A `ul` named by the "Tags" legend. Each tag is an `li` holding the tag in `body-sm`, `foreground`, in a `bdi`, and directly after it a 44 by 44px button with a 16px outline cross in `muted`, centred on the tag's first line. The items wrap; the space between them is the buttons' own. A tag too long for the line breaks anywhere, and its cross follows its last line. Hover and pressed: the cross turns `foreground` on a `sunken` square with a 6px radius. Focus: the 2px `accent` outline with 2px offset around the 44px square. Nothing around the tag itself: no fill, no border, no pill.
+**Tag editor list.** A `ul` named by the "Tags" legend. Each tag is an `li` holding the tag in `body-sm`, `foreground`, in a `bdi`, and directly after it a 48 by 48px button with a 16px outline cross in `muted`, centred on the tag's first line. The items wrap; the space between them is the buttons' own. A tag too long for the line breaks anywhere, and its cross follows its last line. Hover and pressed: the cross turns `foreground` on a `sunken` square with a 10px radius. Focus: the 2px `accent` outline with 2px offset around the 48px square. Nothing around the tag itself: no fill, no border, no pill.
 
 **Wrapping title field.** The Text field's look and states, holding one line of text that wraps to show all of it (section 2a).
 
@@ -6637,7 +6639,7 @@ In order, after the hidden `h2` "Link", in one column, left aligned:
 | Final host | 8px below. `body` weight 500, `foreground`, from the final address's own parse: the whole host, `www.` and all, in its `xn--` form when it has letters outside ASCII, never shortened, wraps anywhere |
 | Final address | 4px below. `meta`, `muted`, `dir="ltr"`, wraps anywhere. Shown as the browser reads it, from the same parse as the final host. Over 200 characters it collapses as the saved one does, on its own |
 | Caveat | 8px below. `meta`, `muted`: "Opening the link yourself may lead somewhere else." |
-| Open, final | 16px below. Button, outlined: transparent, 1px `border-strong`, `accent` label in `body-sm` weight 500, 6px radius, at least 3rem (48px) tall and growing with its label. Visible label "Open " and the final host, then the 16px external-link icon. Full width on a phone. A link element: new tab, no opener, no referrer |
+| Open, final | 16px below. Button, outlined: transparent, 1px `border-strong`, `accent` label in `body-sm` weight 500, 10px radius, at least 3.25rem (52px) tall and growing with its label. Visible label "Open " and the final host, then the 16px external-link icon. Full width on a phone. A link element: new tab, no opener, no referrer |
 | Copy address | 4px below. Text button "Copy address". Copies the final address in full, as its line shows it |
 
 Then the usual hairline and the next block.
@@ -6700,7 +6702,7 @@ Not used, anywhere: "real", "actual", "true", "verified", "checked", "safe", "de
 - Tab order follows the page: … "Show full address" (saved), "Open" (saved), "Copy link", "Show full address" (final), "Open" (final), "Copy address", then each "Show all", then "Delete item".
 - Focus never moves by itself in this block. A copy button keeps focus while it reads "Copied".
 - Nothing is said by colour: the two parts differ by words (the lead-in) and by button style, and each button names its host.
-- Touch targets: primary at least 52px, outlined at least 48px, text buttons 44px.
+- Touch targets: primary at least 52px, outlined at least 52px, text buttons 48px.
 
 ### Search reason
 
@@ -6758,7 +6760,7 @@ The existing not-analyzed block, after its hairline, with two new parts:
 |---|---|
 | Paragraph | Unchanged: `body-sm`, `muted`, the USE-50 table of words |
 | Sending line | 8px below. `meta`, `muted`, no icon, a plain `p`. Fixed words, per kind (below) |
-| Button | 16px below the sending line. Outlined button, exactly like "Try again": 48px tall, as wide as its label, left aligned. No icon. On desktop the same, in the 640px column |
+| Button | 16px below the sending line. Outlined button, exactly like "Try again": 52px tall, as wide as its label, left aligned. No icon. On desktop the same, in the 640px column |
 | Lines under the button | 8px below. The same always-present `role="alert"` region as "Try again". Error icon and text in `label` size, `danger` (`ErrorLine`). For signed out, `SignedOut` |
 
 "Delete item" follows after its hairline, as before. It shows only when the status is `ready` and the item is marked "don't analyze". Pending items, failed items (a failed item marked "don't analyze" included, which stays as built), and analyzed items do not get it.
@@ -6848,7 +6850,7 @@ The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items"
 
 - **Tab order:** … "Copy link", the USE-57 controls, the note's "Show all", then "Analyze this" (or "Open Settings" when paused), then "Delete item".
 - **Contrast**, light then dark: the sending line `muted` 5.6 and 6.9 to 1; the button label `accent` 7.0 and 9.4; the outlined border `border-strong` 3.5 and 4.7 to 1; `danger` lines 6.9 and 9.1.
-- **Targets:** the button is 48px tall. "Open Settings" and "Sign in again" are at least 44px.
+- **Targets:** the button is 52px tall. "Open Settings" and "Sign in again" are at least 48px.
 - **Focus:** the usual visible ring. Focus after each answer is in C. Focus never falls to the top of the page.
 - **Announcements:** fixed words only, said once each. The refusal lines go through the alert region, which is always present. `setting_on` is not announced, because its text gets focus.
 - **Not by colour alone:** refusals have the error icon and words, and the paused state has the crossed-eye icon and words.
@@ -7227,7 +7229,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - **Focus.** On the page: wordmark, "Back", "Delete item". Back on home or in search, focus is on the row that was opened. Delete's focus rules are unchanged. A reply that turns the item into this state moves focus to the `h1` (section 2).
 - **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The page's one action is "Delete item". The row has the Delete every saved row has (USE-214), whose red shows only when the owner reveals it.
 - **Contrast**, light then dark: the row's words, `muted` on `background`, 5.6 and 6.9 to 1, and on the `sunken` hover fill 5.1 and 5.5; the `h1`, `foreground`, 16.0 and 14.8; the paragraph, the metadata and the export line, `muted`, 5.6 and 6.9; "Delete item", `danger`, 6.9 and 9.1.
-- **Targets.** The row is at least 64px tall and all of it is the link, apart from its Delete (USE-214). "Delete item" is 48px tall.
+- **Targets.** The row is at least 64px tall and all of it is the link, apart from its Delete (USE-214). "Delete item" is 52px tall.
 - **Not by colour alone.** The state is said in words.
 
 ### 5. Phone, desktop, 320px, 200% text and dark theme
@@ -7315,7 +7317,7 @@ Shown when `reached` is true. It is not shown while loading, in the empty state,
 
 | Part | While `reached` is true |
 |---|---|
-| Image row's placeholder | The built [Thumbnail placeholder](#components): 56px, `sunken`, 6px radius. The centred icon is a **20px pause-circle in `muted`** instead of the image icon. The picture is still requested as today, and a picture the browser already holds is drawn over the placeholder, as today. A picture that is refused leaves the placeholder showing. It never shows the browser's broken-image icon (USE-130's rule stands) |
+| Image row's placeholder | The built [Thumbnail placeholder](#components): 56px, `sunken`, 10px radius. The centred icon is a **20px pause-circle in `muted`** instead of the image icon. The picture is still requested as today, and a picture the browser already holds is drawn over the placeholder, as today. A picture that is refused leaves the placeholder showing. It never shows the browser's broken-image icon (USE-130's rule stands) |
 | Link row's placeholder | Unchanged: the link icon. Links are not affected |
 | Pending image row | The **still clock** in place of the spinner, with "Reading this image…" unchanged, as under the AI pauses (USE-38) |
 | Pending link and note rows | Unchanged: the spinner. They are still read |
@@ -7498,7 +7500,7 @@ A fourth row after "Space for images". It uses the same summary-row component, i
 
 - **Contrast**: the existing tokens only. `pending` on `background` is 6.7 to 1 light and 9.3 dark. `muted` on `background` is 5.6 and 6.9. `foreground` is 16.0 and 14.8. The `muted` icon on `sunken` is 5.1 and 5.5.
 - **Not by colour alone**: every state has its words and the pause-circle or the still clock. The thumbnails' pause-circle is a shape, not a colour.
-- **No new controls.** "Export without images" is the built primary button, at least 52px. Nothing new needs a 44px check.
+- **No new controls.** "Export without images" is the built primary button, at least 52px. Nothing new needs a 48px check.
 - **What a screen reader hears:**
   - The notices are plain `p`s, read in page order (home after the search box, the item page after the status line, Settings after line 3).
   - Thumbnails don't change a row's name.
@@ -7552,7 +7554,7 @@ One thing: **an image row with no small copy shows the placeholder and asks for 
 
 | State | Shows | Notes |
 | -- | -- | -- |
-| The small copy is loading, or not yet near the screen | The placeholder: a 56px square, 6px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
+| The small copy is loading, or not yet near the screen | The placeholder: a 56px square, 10px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
 | The small copy is shown | The small copy, filling the 56px square, cropped from the centre (`object-cover`) | It looks as today. A copy about 400px on its longest side is sharp on a 3× screen (168 device pixels needed) for shapes up to about 2.4 to 1. Phone screenshots, at about 2.2 to 1, are sharp. A longer panorama is a little soft in the crop, which is fine at 56px |
 | No small copy yet | The placeholder with the image icon. **Nothing is asked for, and never the full file** | An image saved before this change, until it gets a copy, and a capture-token save until its copy is made. Once the copy exists, it shows from the next load of home or search. No live update, no words, no "processing" mark |
 | A small copy that can't be shown | The placeholder with the image icon, as for any picture that fails to load | A copy that won't decrypt, isn't in the account's own folder, is missing, or is refused. Never another account's picture, never the browser's broken-image icon. The row's words don't change (next section) |
@@ -7627,9 +7629,9 @@ If the architect's plan lets the server learn that a small copy won't open, the 
 | Text | `label` (14px) weight 500, underlined (offset 2px), **`muted`** here (`accent` on the create step) |
 | Icon | 16px external-link icon after the last word, `ml-1`, the text's colour, `aria-hidden` |
 | Name | Its words, then " (opens in a new tab)" as visually hidden text: "Privacy policy (opens in a new tab)" and "Terms of use (opens in a new tab)" |
-| Target | At least 44px tall (`min-h-11`), as wide as its words and icon |
+| Target | At least 48px tall (`min-h-12`), as wide as its words and icon |
 | Focus | The usual 2px `accent` outline with a 2px offset, for keyboard focus |
-| Line | `flex flex-wrap`, 16px between links (`gap-x-4`), no gap between rows: each link is already 44px tall. No "·" is drawn |
+| Line | `flex flex-wrap`, 16px between links (`gap-x-4`), no gap between rows: each link is already 48px tall. No "·" is drawn |
 | Contrast | `muted` on `background`: 5.6 to 1 light, 6.9 dark. The underline means colour isn't the only sign it's a link |
 
 ### 1. Sign-in, email step
@@ -7673,7 +7675,7 @@ The create step stays as built: it opens only when both addresses and `TERMS_VER
 
 * **390px:** both links fit on one line in the 342px column (about 230px).
 * **320px:** they still fit on one line (272px column on sign-in, 288px in Settings).
-* **200% text:** the two links stack, each on its own 44px+ row, with the icon after the last word. Nothing scrolls sideways.
+* **200% text:** the two links stack, each on its own 48px+ row, with the icon after the last word. Nothing scrolls sideways.
 * **Desktop:** sign-in's 400px column; the Settings 640px column. Nothing else changes.
 * **Dark:** tokens only. `muted` `#A99F92` on `#1A1714`, focus `#8FC7B4`.
 * **Offline:** the link still opens a new tab, where the browser shows its own offline page. The app is untouched.
@@ -7767,12 +7769,12 @@ Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; 
 | Line 1 | `h2`, `label` (Geist 14px) weight 500, `foreground` |
 | Paragraph | `p`, 4px below line 1, `meta` (13px, line height 1.4), `muted` |
 | Step 1 | `p`, 12px below the paragraph, `meta`, `muted` |
-| "Join the group" | 8px below step 1, on its own line. A link styled as the guide's outlined action (`ACTION` in `ways-to-save.tsx`): at least 48px tall, 16px side padding, 1px `border-strong`, 6px radius. Label in `body-sm` weight 500, `accent`, then a 16px external-link icon (8px gap), `aria-hidden` |
+| "Join the group" | 8px below step 1, on its own line. A link styled as the guide's outlined action (`ACTION` in `ways-to-save.tsx`): at least 52px tall, 16px side padding, 1px `border-strong`, 10px radius. Label in `body-sm` weight 500, `accent`, then a 16px external-link icon (8px gap), `aria-hidden` |
 | Between the steps | A `role="status"` region under "Join the group", empty and taking no space until that link is pressed. Then it holds one line, 8px below the link: `meta`, `muted`, no icon |
 | Step 2 | `p`, 16px below "Join the group", or below the line under it, `meta`, `muted` |
 | Links row | 8px below step 2: "Become a tester" and "No thanks" in `flex flex-wrap items-center gap-x-4 gap-y-1` |
 | "Become a tester" | As "Join the group" |
-| "No thanks" | Text button: `label` weight 500, `muted`, at least 44px tall and wide, 8px side padding, no underline |
+| "No thanks" | Text button: `label` weight 500, `muted`, at least 48px tall and wide, 8px side padding, no underline |
 | After "Become a tester" | A `role="status"` region under the links row, empty and taking no space until the record is confirmed. Then, 12px below the row: a 16px check-circle, an 8px gap and the line in `label` weight 500, `foreground`. 4px below it, indented with its text, the hint in `meta`, `muted` |
 | Focus | The usual 2px `accent` outline with a 2px offset |
 
@@ -7892,7 +7894,7 @@ The architect's plan and the product owner's scope update set these. The design 
   * Link labels: 7.0 and 9.4.
   * Link borders: 3.5 and 4.7 (3 to 1 needed).
   * The failure line: 6.9 and 9.1.
-* **Targets:** 48px for the links, 44px for "No thanks". Nothing depends on colour alone, and nothing moves.
+* **Targets:** 52px for the links, 48px for "No thanks". Nothing depends on colour alone, and nothing moves.
 
 ### 9. Do not approximate
 
@@ -8174,7 +8176,7 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 ### 8. Accessibility
 
 * **Contrast**, light then dark: the row's metadata, `muted`, 5.6 and 6.9 (5.1 and 5.5 on the `sunken` hover fill); the status line, `foreground`, 16.0 and 14.8; the paragraph, `muted`, 5.6 and 6.9; the limit line's `pending` icon, 6.7 and 9.3.
-* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link, apart from its Delete (USE-214).
+* **Targets.** No new controls. "Try again" stays 52px tall. The row stays at least 64px tall, and all of it is the link, apart from its Delete (USE-214).
 * **Not by colour alone.** The state is said in words with the info icon, and no longer uses colour at all.
 * **Focus.** As in section 5. Every control keeps the visible 2px `accent` ring.
 
@@ -8331,7 +8333,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | Title | As while saving: what is known, `title`, `muted`, two lines at most |
 | Status line | 4px below the title, `meta` weight 500: a 16px icon, 6px gap, **Not saved**. Icon and colour by cause, below |
 | Reason | 2px below, `meta`, `foreground`. Never cut: it wraps |
-| Buttons | 8px below the reason, left aligned, 8px apart, wrapping to a second line when they don't fit. Each at least 44px tall. "Try again": outlined, `label` weight 500, 16px side padding. "Discard": the text button, as "Check now". "Sign in again" (PR (c), not built yet): the text-button link, as elsewhere |
+| Buttons | 8px below the reason, left aligned, 16px apart, wrapping to a second line 8px below when they don't fit. Each at least 48px tall. "Try again": outlined, `label` weight 500, 16px side padding. "Discard": the text button, as "Check now". "Sign in again" (PR (c), not built yet): the text-button link, as elsewhere |
 | Right side | As while saving: the picture from this device, the link placeholder, or none for a note |
 
 **Causes.** The causes are the add sheet's. Each reason is the share page's words, or the add sheet's without its opening "Couldn't save:" (marked changed), because the status line already says it. None is new.
@@ -8405,7 +8407,7 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 | Icon | A 20px outline info icon in `muted`, top-aligned with line 1, hidden from screen readers |
 | Line 1 | `label` weight 500, `foreground`. **New:** "A link added {time} wasn't saved" / "A note added {time} wasn't saved" / "An image added {time} wasn't saved". {time} is in home's own time words: "yesterday", "3 days ago", "12 Nov" |
 | Line 2 | 4px below, `meta`, `muted`. **New:** "It was kept for {wait} without being saved. If you still want it, add it again." |
-| "Dismiss" | USE-208's W31. The quiet text button (`text-muted`, as the Play test invitation's "No thanks"), 4px under line 2, its label lined up with the text. At least 44px tall and wide, described by line 1, with the usual 2px `accent` focus ring |
+| "Dismiss" | USE-208's W31. The quiet text button (`text-muted`, as the Play test invitation's "No thanks"), 4px under line 2, its label lined up with the text. At least 48px tall and wide, described by line 1, with the usual 2px `accent` focus ring |
 
 * The line keeps only the kind and when it was added, never anything that was added (threat 17, as USE-208).
 * It stays until "Dismiss", until 7 days after the row ended (as USE-208's records), or until "Sign out", "Sign out everywhere", a session ended from elsewhere, or deleting the account.
@@ -8463,7 +8465,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
-* Every button is at least 44px tall, with the visible focus style.
+* Every button is at least 48px tall, with the visible focus style.
 * Live changes (on the item page from PR (b)) don't move scroll, and don't move focus unless it was on "Check now", which goes. They announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
@@ -9118,7 +9120,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 
 - Text contrast is at least 4.5 to 1 for every pair in the colour table, in both themes.
 - Field and outlined button borders are at least 3 to 1 against the page.
-- Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
+- Every control is at least 48px tall and wide ([A7. Accessibility](#a7-accessibility)). The smallest are the 48px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
 - Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. After each row comes its Delete (USE-214). The countdown button announces only when it becomes available. Errors are announced when they appear, a field's own 2 seconds later.

@@ -383,7 +383,7 @@ type SwipeRowProps = RowFocus & {
  */
 export function DeleteSpace() {
   const rows = useContext(RowsContext);
-  return rows ? <span aria-hidden="true" data-delete-space="" className="hidden shrink-0 fine:block fine:size-[44px]" /> : null;
+  return rows ? <span aria-hidden="true" data-delete-space="" className="hidden shrink-0 fine:block fine:size-[48px]" /> : null;
 }
 
 /**
@@ -652,14 +652,14 @@ function LiveRow({
           // sets the outline style that the mouse's ring below reads, and
           // that ring never showed (USE-214, design review).
           "group/del z-2 shrink-0 touch:outline-none",
-          // A touch screen: over the row's end, the row's full height above
-          // its hairline. Closed, it stays there for a screen reader or a
+          // A touch screen: over the row's end, the row's full height, over
+          // the end of its hairline. Closed, it stays there for a screen reader or a
           // switch to find, but shows nothing and takes no tap.
           "touch:absolute touch:inset-y-0 touch:end-0 touch:min-w-[88px] touch:overflow-hidden",
           open || moving ? "" : "touch:pointer-events-none touch:focus-visible:pointer-events-auto",
           // A mouse or trackpad: the row's last part, in a space kept on
           // every row, shown under the pointer or with keyboard focus.
-          "fine:relative fine:flex fine:size-[44px] fine:items-center fine:justify-center fine:rounded-control fine:text-muted fine:opacity-0 fine:group-hover/row:opacity-100 fine:hover:text-danger fine:focus-visible:opacity-100 fine:focus-visible:outline-2 fine:focus-visible:outline-offset-2 fine:focus-visible:outline-accent fine:active:text-danger",
+          "fine:relative fine:flex fine:size-[48px] fine:items-center fine:justify-center fine:rounded-control fine:text-muted fine:opacity-0 fine:group-hover/row:opacity-100 fine:hover:text-danger fine:focus-visible:opacity-100 fine:focus-visible:outline-2 fine:focus-visible:outline-offset-2 fine:focus-visible:outline-accent fine:active:text-danger",
         ].join(" ")}
       >
         <span

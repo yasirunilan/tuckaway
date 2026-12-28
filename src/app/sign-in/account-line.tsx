@@ -9,7 +9,8 @@ import { TEXT_LINK } from "@/components/button";
 export function AccountLine({ words, link, href }: { words: string; link: string; href: string }) {
   return (
     <p className="mt-6 flex flex-wrap items-center gap-x-1 text-body-sm text-muted">
-      <span>{words}</span>
+      {/* Over the link's pressed fill, which reaches past the space between them. */}
+      <span className="z-1">{words}</span>
       <Link href={href} className={`${TEXT_LINK} underline underline-offset-2`}>
         {link}
       </Link>

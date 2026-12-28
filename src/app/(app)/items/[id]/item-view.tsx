@@ -4,7 +4,7 @@ import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
 import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { PICTURE_FADE } from "@/components/motion";
 import { BUSY_CHECK_NOW_TEXT, BUSY_NOT_STARTED_TEXT, BUSY_PICTURE_TEXT, BUSY_SHOW_ALL_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -47,6 +47,7 @@ import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { checkSessionNow } from "../../session-watch";
+import { SheetClose } from "../../sheet-parts";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
@@ -1391,12 +1392,13 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         </p>
       ) : null}
       {/* Left to right and on its own, so nothing in the address can reorder the text around it. */}
-      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : final ? "mt-2" : ""}`}>
+      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : final ? "mt-2" : ""}${short === null ? "" : " isolate"}`}>
         <bdi>{full || short === null ? written : short}</bdi>
         {short === null ? null : (
           <>
             {" "}
-            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center rounded-control text-label font-medium text-accent underline ${PRESS} ${FOCUS}`}>
+            {/* Under the address: the pressed fill reaches past the space between them. */}
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`relative -z-1 ${TEXT_LINK} underline`}>
               {full ? "Show less" : "Show full address"}
               {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
@@ -1416,7 +1418,7 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
           referrerPolicy="no-referrer"
           className={
             final
-              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
+              ? `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
               : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover md:w-auto md:min-w-48 ${PRESS_FILLED} ${FOCUS}`
           }
         >
@@ -1781,9 +1783,7 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">
-          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-            <CloseIcon size={20} />
-          </button>
+          <SheetClose onClose={() => setFull(false)} />
         </div>
         {/* Scrolls both ways and starts at the top left; a picture narrower than the screen is centred. */}
         <div className="min-h-0 flex-1 overflow-auto">

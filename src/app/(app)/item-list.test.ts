@@ -535,7 +535,7 @@ describe("search on home", () => {
     expect(html).toContain("Search didn&#x27;t work");
     expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
     // While the same query is on its way again the button cannot be pressed twice.
-    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" disabled="" class="[^"]*">Try again<\/button>/);
+    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" class="[^"]*" disabled="">Try again<\/button>/);
     expect(html).not.toContain("home-row");
     expectOnlyOwnMarkup(html);
   });

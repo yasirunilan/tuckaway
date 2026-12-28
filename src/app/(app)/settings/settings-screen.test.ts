@@ -222,7 +222,7 @@ describe("the account section", () => {
     expect(html).toContain(">Account</h2>");
     expect(html).toContain("Signed in as <bdi class=\"wrap-anywhere\">owner@example.com</bdi>");
     // USE-162: a plain post to the route, which works while Tuckaway is busy.
-    expect(html).toMatch(/<form action="\/api\/sign-out" method="post"><button type="submit" class="[^"]*min-h-11[^"]*border-border-strong[^"]*">Sign out<\/button><\/form>/);
+    expect(html).toMatch(/<form action="\/api\/sign-out" method="post"><button type="submit" class="[^"]*min-h-12[^"]*border-border-strong[^"]*">Sign out<\/button><\/form>/);
   });
 
   it("works without an address", () => {
@@ -810,7 +810,7 @@ describe("sign out everywhere", () => {
     const html = open({ importOnDevice: true });
     expect(html).toContain(">Sign out everywhere?</h2>");
     // At 200% text the heading wraps, breaking its long word if need be, so the close button stays inside the sheet.
-    expect(html).toMatch(/<div class="flex items-start justify-between gap-3"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium wrap-anywhere">Sign out everywhere\?<\/h2>/);
+    expect(html).toMatch(/<div class="flex items-start justify-between gap-3"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word">Sign out everywhere\?<\/h2>/);
     // Indented with the token line's text when it wraps, not centred.
     expect(html).toMatch(/<button type="button" class="[^"]* text-left underline underline-offset-2">See your capture tokens<\/button>/);
     expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");
@@ -886,12 +886,12 @@ describe("sign out everywhere", () => {
     expect(render(initialTokenScreen([USED]), { stale: true, everywhere: { open: true } })).not.toContain("Sign out everywhere");
   });
 
-  it("loading the page: the paragraph, and a sunken 48 by 192px stand-in instead of a button that cannot work yet", () => {
+  it("loading the page: the paragraph, and a sunken 52 by 192px stand-in instead of a button that cannot work yet", () => {
     const html = account(withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading))));
     // USE-49: whether the authenticator app is on is not known yet, so the paragraph promises neither.
     expect(html).toContain("Lost a phone or laptop? Sign out everywhere ends every session, this one included. Each device will need to sign in again.");
     expect(html).not.toContain(PARAGRAPH);
-    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full"></div>');
+    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-3 h-[3.25rem] w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full"></div>');
     expect(html).not.toContain(">Sign out everywhere</button>");
     expect(html).toContain(">Sign out</button>");
   });
