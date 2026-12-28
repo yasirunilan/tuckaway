@@ -350,7 +350,7 @@ function connect(toChrome: Writable, fromChrome: Readable) {
       else pending.resolve(message.result ?? {});
       return;
     }
-    if (!message.method || !kept(message)) return;
+    if (!message.method || !(kept(message) || message.method.startsWith("Tracing."))) return;
     events.push(message);
     for (const waiter of [...waiters]) {
       if (!waiter.match(message)) continue;
@@ -465,6 +465,8 @@ export type ChromeTab = {
   touch: (points: readonly { x: number; y: number }[]) => Promise<void>;
   /** The document's navigation timing entry, as the share page reads it, or null when it has none. */
   navigation: () => Promise<NavigationEntry | null>;
+  /** Every message Chrome has sent for this tab. For a diagnosis only. */
+  events: () => { method?: string; params?: Record<string, unknown> }[];
   /** Every request the tab's pages have sent since the tab was made, oldest first. */
   requests: () => SentRequest[];
   /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
@@ -921,6 +923,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         const entry = record(value);
         return { type: text(entry.type), redirectCount: count(entry.redirectCount), name: text(entry.name) };
       },
+
+      events: () => pipe.events.filter((message) => message.sessionId === sessionId),
 
       requests() {
         return pipe.events
