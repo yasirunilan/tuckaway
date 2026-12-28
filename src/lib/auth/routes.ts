@@ -67,10 +67,12 @@ export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
 export const SIGN_UP_PATH = "/sign-in/create";
 /**
  * "Sign out" (USE-162): a plain form post from Settings and from the busy
- * page. Public, so it is passed on with the session's cookies as they are for
- * every session, busy and half-finished ones included: it reads the session
- * itself, never refreshes it, and accepts only a post from the app's own page
- * (src/lib/auth/sign-out.ts).
+ * page. Public, and passed on with the session's cookies as they are when
+ * the refresh guard has checked the token (or, with legacy keys, the
+ * cookie's shape), busy and half-finished sessions included, and without them
+ * otherwise, which the proxy clears on the reply (USE-225). It reads the
+ * session itself, never refreshes it, and accepts only a post from the app's
+ * own page (src/lib/auth/sign-out.ts).
  */
 export const SIGN_OUT_PATH = "/api/sign-out";
 export const PUBLIC_PATHS: readonly string[] = [
