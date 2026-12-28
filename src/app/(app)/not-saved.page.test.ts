@@ -629,12 +629,19 @@ describe("rows that aren't saved, when a save finds the person signed out", () =
     expect(rowTitles()).toEqual(["a made-up second note", "Item 2", "Item 1"]);
     expect(within(rowOf("a made-up second note")).getByText("Saved")).toBeTruthy();
     expect(within(rowOf("a made-up second note")).getByRole("link")).toBeTruthy();
-    // After the first save's answer, if that still waited to be said (USE-358).
-    await waitFor(() => expect(said()).toMatch(/(^| )Saved\.$/), { timeout: LANDING_MS + 2000 });
     // The next that waits opens, the last, with the way out.
     expect(dialog.open).toBe(true);
     expect(field().value).toBe("a made-up first note");
     expect(within(dialog).getByRole("link", { name: "Sign in again" })).toBeTruthy();
+    // "Saved." can't be heard under it, and isn't left to be read as it closes: it would sound like this one's answer (USE-359).
+    expect(said()).toBe("");
+
+    // Saved from the last sheet, with none after it: "Saved." at once, as it closes.
+    await user.click(submit());
+    await network.answer(SAVED());
+    expect(dialog.open).toBe(false);
+    expect(said()).toBe("Saved.");
+    expect(rowTitles()).toEqual(["a made-up first note", "a made-up second note", "Item 2", "Item 1"]);
   });
 
   // USE-162's busy line in the sheet, which this sheet still answers in
@@ -851,7 +858,102 @@ describe("what TalkBack speaks of a save, as the sheet closes", () => {
       network.release(SAVED());
       await wait(100);
       await wait(5000);
-      expect(heard).toEqual(["Not saved. Something went wrong on our side. Try again. Saved."]);
+      expect(heard).toEqual(["Saved. Not saved. Something went wrong on our side. Try again."]);
+    });
+  });
+
+  // USE-359, QA's cases 1 and 3 (5a38dcbf): a line said under an open sheet
+  // was never heard, however the sheet closed.
+  describe("when a sheet is open over home as the save fails", () => {
+    const FAILED = "Not saved. Something went wrong on our side. Try again.";
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const typist = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const dialog = () => document.querySelector("dialog")!;
+    const field = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
+    type User = ReturnType<typeof typist>;
+
+    /** Every line the save's region is given from now on, with whether a sheet was open then. */
+    function given() {
+      const region = document.querySelector("dialog + p[role=status]")!;
+      const lines: { words: string; under: boolean }[] = [];
+      new MutationObserver(() => {
+        const words = region.textContent!.trim();
+        if (words) lines.push({ words, under: document.querySelector("dialog[open]") !== null });
+      }).observe(region, { subtree: true, childList: true, characterData: true });
+      return lines;
+    }
+
+    it.each([
+      ["its Save", (user: User) => user.click(document.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!), ["Saving…"]],
+      ["Close", (user: User) => user.click(screen.getByRole("button", { name: "Close" })), []],
+      // Android's Back gives the dialog a `cancel`, as Escape does.
+      ["Back", async () => void act(() => dialog().dispatchEvent(new Event("cancel", { cancelable: true }))), []],
+    ] as const)("says it once the add sheet is closed by %s, with what is typed and focus left alone", async (_how, close, before) => {
+      const user = typist();
+      const network = server();
+      home();
+      await add(user, "a made-up first note");
+      await wait(3_000);
+      await user.click(floatingSave());
+      await user.keyboard("the next made-up note");
+      const heard = given();
+      network.release(SERVER());
+      await wait(5_000);
+      expect(within(rowOf("a made-up first note")).getByText("Not saved")).toBeTruthy();
+      expect(heard).toEqual([]);
+      expect(field().value).toBe("the next made-up note");
+      expect(document.activeElement).toBe(field());
+
+      await close(user);
+      expect(dialog().open).toBe(false);
+      expect(document.activeElement).toBe(floatingSave());
+      await wait(LANDING_MS - 1);
+      expect(heard.map(({ words }) => words)).toEqual(before);
+      await wait(1);
+      await wait(20_000);
+      expect(heard).toEqual([...before, FAILED].map((words) => ({ words, under: false })));
+    });
+
+    it("says it once a row's Delete sheet is closed", async () => {
+      const user = typist();
+      const network = server();
+      home();
+      await add(user, "a made-up note");
+      await wait(3_000);
+      const heard = given();
+      await user.click(rowOf("Item 2").querySelector<HTMLButtonElement>("[data-row-delete]")!);
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+      network.release(SERVER());
+      await wait(5_000);
+      expect(heard).toEqual([]);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(document.querySelector("dialog[open]")).toBeNull();
+      await wait(LANDING_MS - 1);
+      expect(heard).toEqual([]);
+      await wait(1);
+      expect(heard).toEqual([{ words: FAILED, under: false }]);
+    });
+
+    it("doesn't say Saved. again when the add sheet is opened after it and closed", async () => {
+      const user = typist();
+      const network = server();
+      home();
+      await add(user, "a made-up note");
+      network.release(SAVED());
+      await wait(LANDING_MS);
+      expect(said()).toBe("Saved.");
+      const heard = given();
+      await user.click(floatingSave());
+      expect(said()).toBe("");
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await wait(20_000);
+      expect(heard).toEqual([]);
     });
   });
 

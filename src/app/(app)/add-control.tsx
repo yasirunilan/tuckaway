@@ -37,6 +37,7 @@ import { usePauseClock } from "./budget-notice";
 import { useDialogClosed } from "./dialog-closed";
 import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
+import { useSheetOverHome } from "./sheet-over-home";
 import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words, in a sheet that came back with what
@@ -146,7 +147,7 @@ export function AddControl() {
   if (sheet.open && (leaving.error !== sheet.error || leaving.busy !== busy || leaving.last !== last)) setLeaving({ error: sheet.error, busy, last });
   const shown = sheet.open ? { error: sheet.error, busy, last } : leaving;
   const setting = skipAiSetting(sheet);
-  const said = useSaveRegion(sheet);
+  const said = useSaveRegion(sheet, useSheetOverHome());
   // The state knows the dialog is closed: true while it is, false from each
   // showModal(). Kept here and not read from the state, which a second event
   // of the same close can reach before React has drawn the first one's change.
