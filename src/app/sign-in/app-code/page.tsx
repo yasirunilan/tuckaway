@@ -8,6 +8,8 @@ import { safeNextPath, signInPathFor } from "@/lib/auth/routes";
 import { appCodeTimedOut } from "@/lib/auth/second-step-state";
 import { createClient } from "@/lib/supabase/server";
 
+import { SignInHeader } from "../sign-in-header";
+
 import { AppCodeForm } from "./app-code-form";
 
 export const metadata: Metadata = { title: "Sign in · Tuckaway" };
@@ -19,8 +21,7 @@ export const metadata: Metadata = { title: "Sign in · Tuckaway" };
 export default function AppCodePage({ searchParams }: PageProps<"/sign-in/app-code">) {
   return (
     <main className="mx-auto w-full px-6 pt-24 pb-10 md:w-[400px] md:px-0 md:pt-[20vh]">
-      <p className="font-serif text-display font-medium">Tuckaway</p>
-      <p className="mt-2 text-body-sm text-muted">Save it now, find it later.</p>
+      <SignInHeader />
       <Suspense fallback={null}>
         <Step searchParams={searchParams} />
       </Suspense>

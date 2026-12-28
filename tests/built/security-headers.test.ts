@@ -793,9 +793,9 @@ describe("an address no route has (USE-32)", () => {
       expect(head).toMatch(/<link rel="stylesheet" href="\/_next\/static\/[^"]+\.css"/);
       expect(body).toContain(">Page not found</h1>");
       expect(body).toMatch(/<a href="\/"[^>]*>Go to your items<\/a>/);
-      // The top bar holds the wordmark alone, as a plain link home: no Save and no "Back".
+      // The top bar holds the app icon and the wordmark alone, as one plain link home: no Save and no "Back".
       const header = body.match(/<header\b.*?<\/header>/s)?.[0] ?? "";
-      expect(header).toMatch(/<a [^>]*href="\/"[^>]*>Tuckaway<\/a>/);
+      expect(header).toMatch(/<a [^>]*href="\/"[^>]*><svg\b[^>]*aria-hidden="true"(?:(?!<\/svg>).)*<\/svg>Tuckaway<\/a>/s);
       expect(header.match(/<a\b/g)).toHaveLength(1);
       // Nothing hidden that a script would have to reveal, and no control that does nothing.
       expect(body).not.toMatch(/<template\b/);

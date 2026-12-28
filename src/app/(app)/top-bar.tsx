@@ -9,8 +9,10 @@ import { BACK_CHANGE } from "./page-change-types";
 import { BackAction, HistoryBack, SettingsLink, WhenCurrent } from "./top-bar-actions";
 import { Wordmark } from "./wordmark";
 
-/** The muted text button of the top bar, as a link. */
+/** The muted text button of the top bar, as a link: "Back" with its arrow. */
 const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`;
+/** Home's "Settings": the same button, with its gear 8px before the word (USE-315). */
+const SETTINGS_LINK = `inline-flex min-h-11 items-center gap-2 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`;
 
 /**
  * The top bar: the wordmark, and on the right whatever the page puts there.
@@ -28,8 +30,10 @@ export function TopBar({ children }: { children?: ReactNode }) {
       {/* At least 12px between the wordmark and the action. When the two do not
           fit on one line (a narrow phone at a large text size), the action
           moves to a line of its own, still on the right, instead of running
-          off the edge. */}
-      <div className="mx-auto flex min-h-14 w-full flex-wrap items-center justify-between gap-x-3 px-4 md:w-[640px] md:px-0">
+          off the edge. The two lines are then taller than the bar, and the
+          room above and below them keeps the focus ring, drawn 4px outside a
+          control, on screen (USE-273). On one line it changes nothing. */}
+      <div className="mx-auto flex min-h-14 w-full flex-wrap items-center justify-between gap-x-3 px-4 py-1 md:w-[640px] md:px-0">
         {/* A link to home. While a search is showing on home, it clears the search instead. */}
         <Wordmark />
         {/* Taken away with everything else when the tab is out of date. */}
@@ -49,7 +53,7 @@ export function HomeTopBar() {
     <TopBar>
       <div className="flex items-center gap-2">
         <TopBarSave />
-        <SettingsLink className={TOP_BAR_LINK} />
+        <SettingsLink className={SETTINGS_LINK} />
       </div>
     </TopBar>
   );
