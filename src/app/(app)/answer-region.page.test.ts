@@ -203,17 +203,34 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", ""]);
   });
 
-  it("holds what still waited when home was left once home is shown again, and only then", async () => {
+  it("holds what still waited when home was left a whole second after home is shown again", async () => {
     const page = sheet();
     page.add(A);
     page.fail(A);
-    await wait(100);
+    await wait(LANDING_MS - 100);
     page.show("hidden");
     await wait(60_000);
-    expect(page.text()).toBe("Saving…");
     page.show("visible");
-    await wait(LANDING_MS);
+    await wait(LANDING_MS - 1);
+    expect(page.text()).toBe("Saving…");
+    await wait(1);
     expect(page.texts).toEqual(["Saving…", FAILED]);
+  });
+
+  it("holds an answer that comes after home was left within the second a second after home is shown again, and an old one never", async () => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    page.fail(A);
+    page.show("hidden");
+    await wait(60_000);
+    page.fail(B);
+    page.show("visible");
+    page.step({ type: "discard", id: A });
+    await wait(LANDING_MS - 1);
+    expect(page.text()).toBe("Discarded.");
+    await wait(1);
+    expect(page.texts).toEqual(["Saving…", "Discarded.", FAILED]);
   });
 
   it("waits less than home's own region, which speaks after it (USE-336)", () => {

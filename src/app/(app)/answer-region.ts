@@ -51,16 +51,17 @@ function landed(now: Region): Region {
  * As the sheet closes, TalkBack lands on the Save button, sometimes twice.
  * Each landing drops every line still waiting to be spoken that is longer
  * than 30 characters. A save with no network fails within that time, so its
- * "Not saved." and the reason were dropped every time. TalkBack may put a
- * landing off until 550ms after the close; the wait is well past that, and
- * must stay shorter than home's own region waits (`REGION_HOLD_MS` in
- * live-region.ts), which speaks after this one.
+ * "Not saved." and the reason were dropped every time. In 22 saves on an
+ * Android emulator the last landing came within 312ms of the close, and once
+ * 839ms after it, so a shorter wait isn't safe. The wait must also stay
+ * shorter than home's own region waits (`REGION_HOLD_MS` in live-region.ts),
+ * which speaks after this one.
  *
  * Only what is still true goes in: "Discard" or "Try again" meanwhile drops
  * the row's old answer. And no answer is lost to another: those that wait go
  * in together, and none replaces one that went in less than a second before.
- * What still waits when home is left (the router keeps it, hidden) goes in
- * once home is shown again, as in home's own region (USE-149).
+ * What still waits when home is left (the router keeps it, hidden) goes in a
+ * whole second after home is shown again, because TalkBack lands then too.
  */
 export function useSaveRegion(save: SaveState): string {
   const [region, setRegion] = useState<Region>({ save, text: save.announcement, waiting: null, starts: 0 });
