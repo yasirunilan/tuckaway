@@ -592,6 +592,16 @@ describe("items deleted in this visit (USE-45)", () => {
     expect(deletedFor(ALICE).has(ID2)).toBe(true);
   });
 
+  it("leave the line as it is when home says it later: the row goes and nothing is said (USE-351)", () => {
+    noteDeleted(ALICE, ID, null);
+    expect(deletedFor(ALICE).has(ID)).toBe(true);
+    expect(deletedNoticeFor(ALICE)).toBeNull();
+    noteDeleted(ALICE, ID2, "announce");
+    noticeShown(ALICE);
+    noteDeleted(ALICE, ID3, null);
+    expect(deletedNoticeFor(ALICE)?.mode).toBe("announced");
+  });
+
   it("send focus to the row that took the deleted row's place, else the row above, else nowhere", () => {
     const rows = [row(ID), row(ID2), row(ID3)];
     noteDeleted(ALICE, ID2, "announce");
