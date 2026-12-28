@@ -1,10 +1,12 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import { resetOpened } from "@/lib/items/opened";
+
+import { LANDING_MS } from "./answer-region";
 
 // The guide (USE-107) on a simulated page: what a screen reader meets and in
 // which order, the first row by device, "Save something" and where focus goes
@@ -188,7 +190,8 @@ describe("home with nothing saved: the guide", () => {
     expect(screen.getByText("Recent")).toBeTruthy();
     // One of the two Save buttons: the browser shows only one of them at any width.
     expect(screen.getAllByRole("button", { name: "Save" })).toContain(document.activeElement);
-    expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain("Saved.");
+    // Said once the second after the close is up (USE-358).
+    await waitFor(() => expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain("Saved."), { timeout: LANDING_MS + 2000 });
   });
 
   it("gives focus back to \"Save something\" when the sheet is closed without saving", async () => {

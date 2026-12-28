@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,10 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
 import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ListItem } from "@/lib/items/summary";
+import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 
 import { focusWhenGone } from "../../../tests/focus-when-gone";
 
 import { AddControl } from "./add-control";
+import { LANDING_MS } from "./answer-region";
 import { ItemList } from "./item-list";
 import { SaveProvider, useSave } from "./save-provider";
 import { StaleNotice } from "./stale-notice";
@@ -90,11 +92,11 @@ const SERVER = () => new Response(null, { status: 500 });
 const BUSY = () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } });
 
 /** Home with `rows` saved, and the floating Save button and its sheet after the list, as the page draws them. */
-function home(rows: ListItem[] = [saved(2), saved(1)]) {
+function home(rows: ListItem[] = [saved(2), saved(1)], initial?: SaveState) {
   render(
     createElement(
       SaveProvider,
-      null,
+      { initial },
       createElement("main", null, createElement(ItemList, { owner: OWNER, initial: { items: rows, nextCursor: null }, serverNow: NOW, importBacklog: null }), createElement(AddControl)),
     ),
   );
@@ -111,6 +113,8 @@ async function add(user: ReturnType<typeof userEvent.setup>, text: string) {
 
 /** What the save's own live region last read out, without the mark that makes a repeat heard. It follows the sheet. */
 const said = () => document.querySelector("dialog + p[role=status]")?.textContent?.trim();
+/** Waits until it says `words`: an answer that comes as the sheet closes is said once that second is up (USE-358). */
+const says = (words: string) => waitFor(() => expect(said()).toBe(words), { timeout: LANDING_MS + 2000 });
 /** Each row's title, in the list's order. */
 const titlesOf = () => [...document.querySelectorAll("main li > div > p:first-child bdi")];
 const rowTitles = () => titlesOf().map((title) => title.textContent);
@@ -143,7 +147,7 @@ describe("a row whose save failed", () => {
     expect(rowTitles()[0]).toBe("a made-up note");
     expect(within(row).getByText("Not saved")).toBeTruthy();
     expect(within(row).getByText("Something went wrong on our side. Try again.")).toBeTruthy();
-    expect(said()).toBe("Not saved. Something went wrong on our side. Try again.");
+    await says("Not saved. Something went wrong on our side. Try again.");
     // Not a link: nothing was saved.
     expect(within(row).queryByRole("link")).toBeNull();
     expect(document.activeElement).toBe(floatingSave());
@@ -173,6 +177,7 @@ describe("a row whose save failed", () => {
     await network.answer(SERVER());
     const row = rowOf("a made-up note");
     const first = network.sent[0];
+    await says("Not saved. Something went wrong on our side. Try again.");
 
     await user.click(within(row).getByRole("button", { name: "Try again" }));
     expect(document.activeElement).toBe(row);
@@ -190,7 +195,8 @@ describe("a row whose save failed", () => {
     expect(document.activeElement).toBe(link);
     // Back to a row that is a link, and no longer a stop of its own.
     expect(row.hasAttribute("tabindex")).toBe(false);
-    expect(said()).toBe("Saved.");
+    // Never within a second of the answer before it (USE-358).
+    await says("Saved.");
     expect(within(row).getByText("Saved")).toBeTruthy();
   });
 
@@ -212,6 +218,7 @@ describe("a row whose save failed", () => {
     home();
     await add(user, "a made-up note");
     await network.answer(SERVER());
+    await says("Not saved. Something went wrong on our side. Try again.");
     await user.click(within(rowOf("a made-up note")).getByRole("button", { name: "Discard" }));
     expect(rowTitles()).toEqual(["Item 2", "Item 1"]);
     expect(said()).toBe("Discarded.");
@@ -275,7 +282,7 @@ describe("a row whose save failed", () => {
     await network.answer(answer());
     const row = rowOf("a made-up note");
     expect(within(row).getByText(reason)).toBeTruthy();
-    expect(said()).toBe(`Not saved. ${reason}`);
+    await says(`Not saved. ${reason}`);
     expect(within(row).queryByRole("button", { name: "Try again" }) !== null).toBe(retry);
     expect(within(row).getByRole("button", { name: "Discard" })).toBeTruthy();
   });
@@ -323,6 +330,7 @@ describe("a row whose save failed", () => {
       const row = rowOf("a made-up note");
       expect(within(row).getByText("Not saved")).toBeTruthy();
       expect(within(row).getByText("Tuckaway is busy right now. Wait a minute, then try again.")).toBeTruthy();
+      await wait(LANDING_MS);
       expect(said()).toBe("Not saved. Tuckaway is busy right now. Wait a minute, then try again.");
       // The clock, in the pending colour, beside "Not saved" in the text colour: never red.
       const status = within(row).getByText("Not saved");
@@ -621,7 +629,8 @@ describe("rows that aren't saved, when a save finds the person signed out", () =
     expect(rowTitles()).toEqual(["a made-up second note", "Item 2", "Item 1"]);
     expect(within(rowOf("a made-up second note")).getByText("Saved")).toBeTruthy();
     expect(within(rowOf("a made-up second note")).getByRole("link")).toBeTruthy();
-    expect(said()).toBe("Saved.");
+    // After the first save's answer, if that still waited to be said (USE-358).
+    await waitFor(() => expect(said()).toMatch(/(^| )Saved\.$/), { timeout: LANDING_MS + 2000 });
     // The next that waits opens, the last, with the way out.
     expect(dialog.open).toBe(true);
     expect(field().value).toBe("a made-up first note");
@@ -664,5 +673,185 @@ describe("rows that aren't saved, when a save finds the person signed out", () =
     expect(alertWords()).toBe("Couldn't save: your library has reached its limit of 500 items. Delete items you don't need to make room.");
     expect(submit().textContent).toBe("Save");
     expect(rowTitles()).toEqual(["Item 2", "Item 1"]);
+  });
+});
+
+// USE-358. As the sheet closes, TalkBack lands on the Save button, and may do
+// so until 550ms after the close. Each landing drops every announcement still
+// waiting to be spoken that is longer than 30 characters. With no network a
+// save fails within that time, so "Not saved." and why were never heard. Both
+// numbers are from TalkBack's public source (WINDOW_CHANGE_DELAY_MS and
+// VERBOSE_UTTERANCE_THRESHOLD_CHARACTERS); what a phone speaks is checked by
+// hand.
+describe("what TalkBack speaks of a save, as the sheet closes", () => {
+  const LAST_LANDING_MS = 550;
+  const PROTECTED_LENGTH = 30;
+  const NO_NETWORK = "Not saved. Tuckaway couldn't be reached. Check your connection and try again.";
+
+  /** Presses the sheet's Save, and gives what TalkBack speaks of all that the save's region is given, in order. */
+  async function spoken(until: string): Promise<string[]> {
+    const globals = globalThis as Record<string, unknown>;
+    const dialog = document.querySelector("dialog")!;
+    const region = document.querySelector("dialog + p[role=status]")!;
+    const given: { words: string; at: number }[] = [];
+    let closed = Infinity;
+    const observer = new MutationObserver((changes) => {
+      if (closed === Infinity && !dialog.open) closed = performance.now();
+      if (changes.some((change) => region.contains(change.target))) given.push({ words: region.textContent!.trim(), at: performance.now() });
+    });
+    observer.observe(dialog, { attributes: true, attributeFilter: ["open"] });
+    observer.observe(region, { subtree: true, childList: true, characterData: true });
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Outside `act`, so each answer is drawn when it comes, as in a browser.
+    globals.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      document.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click();
+      for (let waited = 0; !given.some(({ words }) => words === until) && waited < 4000; waited += 10) await pause(10);
+      // Long enough for anything said twice.
+      await pause(LANDING_MS + 100);
+    } finally {
+      globals.IS_REACT_ACT_ENVIRONMENT = true;
+      observer.disconnect();
+    }
+    expect(dialog.open).toBe(false);
+    expect(document.activeElement).toBe(floatingSave());
+    return given.filter(({ words, at }) => words.length <= PROTECTED_LENGTH || at - closed > LAST_LANDING_MS).map(({ words }) => words);
+  }
+
+  /** The save is answered `ms` after its first request, however many it makes: by nothing, as with no network, or by `response`. */
+  function answers(ms: number, response?: () => Response) {
+    let answered: Promise<unknown> | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        if (ms > 0) await (answered ??= new Promise((resolve) => setTimeout(resolve, ms)));
+        if (!response) throw new TypeError("Failed to fetch");
+        return response();
+      }),
+    );
+  }
+
+  it.each([
+    ["a note", "a made-up note"],
+    ["a link", "https://example.com/a-made-up-page"],
+  ])("with no network, says once that %s isn't saved and why", async (_name, text) => {
+    answers(0);
+    const user = userEvent.setup();
+    home();
+    await user.click(floatingSave());
+    await user.keyboard(text);
+    expect(await spoken(NO_NETWORK)).toEqual(["Saving…", NO_NETWORK]);
+  });
+
+  it("with no network, says once that an image isn't saved and why", async () => {
+    answers(0);
+    const user = userEvent.setup();
+    const image = { blob: new Blob(["made up"], { type: "image/webp" }), contentType: "image/webp" as const, width: 10, height: 10, small: null, previewUrl: "blob:made-up" };
+    home(undefined, { ...INITIAL_SAVE_STATE, draft: { ...INITIAL_SAVE_STATE.draft, image } });
+    await user.click(floatingSave());
+    expect(screen.getByText("1 image chosen")).toBeTruthy();
+    expect(await spoken(NO_NETWORK)).toEqual(["Saving…", NO_NETWORK]);
+  });
+
+  it.each([500, 1500])("says it once when the failure comes %i ms after the tap", async (ms) => {
+    answers(ms);
+    const user = userEvent.setup();
+    home();
+    await user.click(floatingSave());
+    await user.keyboard("a made-up note");
+    expect(await spoken(NO_NETWORK)).toEqual(["Saving…", NO_NETWORK]);
+  });
+
+  it.each([0, 300, 1500])("says Saved. once when the save is answered %i ms after the tap", async (ms) => {
+    answers(ms, SAVED);
+    const user = userEvent.setup();
+    home();
+    await user.click(floatingSave());
+    await user.keyboard("a made-up note");
+    expect(await spoken("Saved.")).toEqual(["Saving…", "Saved."]);
+  });
+
+  it("shows the row's Not saved and why at once, before they are said", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      answers(0);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      home();
+      await add(user, "a made-up note");
+      await wait(0);
+      const row = rowOf("a made-up note");
+      expect(within(row).getByText("Not saved")).toBeTruthy();
+      expect(within(row).getByText("Tuckaway couldn't be reached. Check your connection and try again.")).toBeTruthy();
+      expect(said()).toBe("Saving…");
+      await wait(LANDING_MS);
+      expect(said()).toBe(NO_NETWORK);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The product owner's two limits (16bc37f3): only what is still true is
+  // said, and a failure is never lost to another answer.
+  describe("when more happens in that second", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const typist = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+
+    /** All that the save's region is given from now on, in order. */
+    function given(): string[] {
+      const region = document.querySelector("dialog + p[role=status]")!;
+      const words: string[] = [];
+      new MutationObserver(() => words.push(region.textContent!.trim())).observe(region, { subtree: true, childList: true, characterData: true });
+      return words;
+    }
+
+    it("on Discard, says Discarded. and never the old Not saved.", async () => {
+      const user = typist();
+      const network = server();
+      home();
+      const heard = given();
+      await add(user, "a made-up note");
+      network.release(SERVER());
+      await wait(100);
+      await user.click(within(rowOf("a made-up note")).getByRole("button", { name: "Discard" }));
+      expect(said()).toBe("Discarded.");
+      await wait(5000);
+      expect(heard).toEqual(["Saving…", "Discarded."]);
+    });
+
+    it("on Try again, says Saving… and the new answer, and never the old Not saved.", async () => {
+      const user = typist();
+      const network = server();
+      home();
+      const heard = given();
+      await add(user, "a made-up note");
+      network.release(SERVER());
+      await wait(100);
+      await user.click(within(rowOf("a made-up note")).getByRole("button", { name: "Try again" }));
+      network.release(SAVED());
+      await wait(5000);
+      expect(heard).toEqual(["Saving…", "Saving…", "Saved."]);
+    });
+
+    it("says the one that failed, when another is saved", async () => {
+      const user = typist();
+      const network = server();
+      home();
+      await add(user, "a made-up first note");
+      await add(user, "a made-up second note");
+      const heard = given();
+      network.release(SERVER());
+      await wait(100);
+      network.release(SAVED());
+      await wait(100);
+      await wait(5000);
+      expect(heard).toEqual(["Not saved. Something went wrong on our side. Try again. Saved."]);
+    });
   });
 });

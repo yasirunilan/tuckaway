@@ -1,0 +1,222 @@
+import { act, render } from "@testing-library/react";
+import { Activity, createElement, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { toListItem } from "@/lib/items/summary";
+import { EMPTY_DRAFT, INITIAL_SAVE_STATE, saveReducer, type SaveAction, type SaveState } from "@/lib/save/state";
+
+import { LANDING_MS, useSaveRegion } from "./answer-region";
+import { REGION_HOLD_MS } from "./live-region";
+
+// The add sheet's live region (USE-358): TalkBack drops a long line that
+// comes while it lands on the Save button, as the sheet closes. What it holds
+// is checked here with the state's own steps; the sheet itself, in
+// not-saved.page.test.ts.
+
+const A = "00000000-0000-4000-8000-00000000000a";
+const B = "00000000-0000-4000-8000-00000000000b";
+const FAILED = "Not saved. Something went wrong on our side. Try again.";
+
+const fails = (id: string): SaveAction => ({ type: "fail", id, error: "server", announce: FAILED });
+const saves = (id: string): SaveAction => ({ type: "saved", id, skipAi: false });
+
+function Sheet({ save }: { save: SaveState }) {
+  return createElement("p", { role: "status" }, useSaveRegion(save));
+}
+
+/** The region over a save state, which each step changes and draws again. */
+function sheet() {
+  let save = INITIAL_SAVE_STATE;
+  let mode = "visible";
+  const drawn = () => createElement(Activity, { mode } as ActivityProps, createElement(Sheet, { save }));
+  const view = render(drawn());
+  const held = view.container.querySelector("p[role=status]")!;
+  const texts: string[] = [];
+  new MutationObserver(() => texts.push(held.textContent!.trim())).observe(held, { childList: true, characterData: true, subtree: true });
+  /** One step after another, all drawn at once: as when the page is too busy to draw between them. */
+  const step = (...actions: SaveAction[]) => {
+    save = actions.reduce(saveReducer, save);
+    view.rerender(drawn());
+  };
+  return {
+    step,
+    /** Opens the sheet and presses its Save, which closes it. */
+    add(id: string) {
+      step({ type: "open" });
+      this.addAnd(id);
+    },
+    /** Presses the open sheet's Save, with `more` drawn at the same time. */
+    addAnd(id: string, ...more: SaveAction[]) {
+      const item = toListItem({ id, kind: "note", status: "saving", sourceUrl: null, note: "n", skipAi: false, createdAt: "2026-12-05T11:00:00Z", title: null });
+      step({ type: "start", key: save.key, item, draft: { ...EMPTY_DRAFT, id, text: "n" }, sending: { kind: "text", input: { kind: "note", id, note: "n" } }, quiet: false }, ...more);
+    },
+    fail: (id: string) => step(fails(id)),
+    saved: (id: string) => step(saves(id)),
+    show(next: "visible" | "hidden") {
+      mode = next;
+      view.rerender(drawn());
+    },
+    /** What the region holds now. */
+    text: () => held.textContent!.trim(),
+    /** Each text it was given, in order, as a screen reader meets them. */
+    texts,
+  };
+}
+
+const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the add sheet's live region", () => {
+  it("holds Saving… at the close, and an answer that comes in the second after it once that second is up", async () => {
+    const page = sheet();
+    page.add(A);
+    expect(page.text()).toBe("Saving…");
+    await wait(100);
+    page.fail(A);
+    await wait(LANDING_MS - 101);
+    expect(page.text()).toBe("Saving…");
+    await wait(1);
+    expect(page.text()).toBe(FAILED);
+    await wait(60_000);
+    expect(page.texts).toEqual(["Saving…", FAILED]);
+  });
+
+  it("holds an answer that comes later at once", async () => {
+    const page = sheet();
+    page.add(A);
+    await wait(LANDING_MS);
+    page.saved(A);
+    expect(page.text()).toBe("Saved.");
+  });
+
+  it("holds Discarded. at once, and never the answer it was pressed on", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await wait(100);
+    page.step({ type: "discard", id: A });
+    expect(page.text()).toBe("Discarded.");
+    await wait(60_000);
+    expect(page.texts).toEqual(["Saving…", "Discarded."]);
+  });
+
+  it.each([
+    ["saved", "Saved."],
+    ["fail", FAILED],
+  ] as const)("holds Saving… again at a Try again, never the answer it was pressed on, and then the new one (%s)", async (answer, words) => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await wait(100);
+    page.step({ type: "retry", id: A });
+    await wait(100);
+    page[answer](A);
+    await wait(60_000);
+    expect(page.texts).toEqual(["Saving…", "Saving…", words]);
+  });
+
+  it("loses a failure to no other answer in the same second, whichever comes first", async () => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    page.fail(A);
+    page.saved(B);
+    await wait(LANDING_MS);
+    expect(page.text()).toBe(`${FAILED} Saved.`);
+
+    const other = sheet();
+    other.add(A);
+    other.add(B);
+    other.saved(B);
+    other.fail(A);
+    await wait(LANDING_MS);
+    expect(other.text()).toBe(`Saved. ${FAILED}`);
+  });
+
+  it("loses a failure to no other answer that comes with it, or just after it went in", async () => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    await wait(60_000);
+    page.step(fails(A), saves(B));
+    expect(page.text()).toBe(`${FAILED} Saved.`);
+
+    const other = sheet();
+    other.add(A);
+    other.add(B);
+    await wait(60_000);
+    other.fail(A);
+    await wait(10);
+    other.saved(B);
+    await wait(LANDING_MS - 11);
+    expect(other.text()).toBe(FAILED);
+    await wait(1);
+    expect(other.text()).toBe("Saved.");
+  });
+
+  it("holds a failure drawn together with the close once the second is up, and Saving… at once", async () => {
+    const page = sheet();
+    page.step({ type: "open" });
+    page.addAnd(A, fails(A));
+    expect(page.text()).toBe("Saving…");
+    await wait(LANDING_MS);
+    expect(page.text()).toBe(FAILED);
+  });
+
+  it("keeps the other row's failure when one of two is discarded in the same second", async () => {
+    const page = sheet();
+    page.add(A);
+    page.add(B);
+    page.fail(A);
+    page.fail(B);
+    page.step({ type: "discard", id: A });
+    await wait(LANDING_MS);
+    expect(page.text()).toBe(FAILED);
+  });
+
+  it("starts the second again when the sheet closes again, and keeps what waits", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await wait(600);
+    page.add(B);
+    await wait(600);
+    expect(page.text()).toBe("Saving…");
+    await wait(LANDING_MS - 600);
+    expect(page.text()).toBe(FAILED);
+  });
+
+  it("empties at once when the tab is out of date, and holds nothing of before afterwards", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await wait(100);
+    page.step({ type: "account_changed" });
+    expect(page.text()).toBe("");
+    await wait(60_000);
+    expect(page.texts).toEqual(["Saving…", ""]);
+  });
+
+  it("holds what still waited when home was left once home is shown again, and only then", async () => {
+    const page = sheet();
+    page.add(A);
+    page.fail(A);
+    await wait(100);
+    page.show("hidden");
+    await wait(60_000);
+    expect(page.text()).toBe("Saving…");
+    page.show("visible");
+    await wait(LANDING_MS);
+    expect(page.texts).toEqual(["Saving…", FAILED]);
+  });
+
+  it("waits less than home's own region, which speaks after it (USE-336)", () => {
+    expect(LANDING_MS).toBeLessThan(REGION_HOLD_MS);
+  });
+});
