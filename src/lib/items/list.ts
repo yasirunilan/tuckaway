@@ -7,6 +7,7 @@ import { encodeCursor, isUuid, toCursorTime, type Cursor } from "./cursor";
 import { smallImageUrlOf } from "./image-url";
 import { isUnreadable, openFields, readKeyOnce, type ReadKey } from "./sealed-read";
 import type { SeenRow } from "./opened";
+import { showsSharedTitle } from "./shared-title";
 import { displayTitle, pageTitle, toListItem, unreadableListItem, type ItemsPage, type ListItem, type TitleSource } from "./summary";
 
 export const PAGE_SIZE = 30;
@@ -49,7 +50,8 @@ const content = z.object({
 });
 
 /** What a row of the list is read from: its own columns and its titles, all content sealed. */
-const LIST_COLUMNS = "id, kind, status, source_url_sealed, user_note_sealed, skip_ai, created_at, file_path, small_file_path, item_content(title_sealed, owner_title_sealed)";
+const LIST_COLUMNS =
+  "id, kind, status, source_url_sealed, user_note_sealed, read_failure, shared_title_sealed, skip_ai, created_at, file_path, small_file_path, item_content(title_sealed, owner_title_sealed)";
 
 const rowSchema = z.object({
   id: z.string().refine(isUuid),
@@ -57,6 +59,9 @@ const rowSchema = z.object({
   status: z.enum(["pending", "ready", "failed"]),
   source_url_sealed: z.string().nullish(),
   user_note_sealed: z.string().nullish(),
+  // USE-207 and USE-209: whether a link shows the title its sharing app sent.
+  read_failure: z.string().nullish(),
+  shared_title_sealed: z.string().nullish(),
   skip_ai: z.boolean(),
   created_at: z.string().refine((value) => toCursorTime(value) !== null),
   file_path: z.string().nullable(),
@@ -73,12 +78,19 @@ const writeToLog = (line: string) => console.log(line);
 /**
  * One row as the list shows it. The fields a row uses, each opened
  * (src/lib/items/sealed-read.ts): the owner's title and the AI's, a link's
- * address and a note's text. A row whose fields can't be read becomes the
- * fixed state. A field the row does not show is not opened. Where its title
- * came from goes with it, for home's ask about its waiting rows (USE-336).
+ * address and a note's text, and a link's shared title while it shows it
+ * (USE-209). A row whose fields can't be read becomes the fixed state. A
+ * field the row does not show is not opened. Where its title came from goes
+ * with it, for home's ask about its waiting rows (USE-336).
  */
 async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line: string) => void): Promise<{ item: ListItem; titleFrom: TitleSource }> {
   const joined = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
+  const shown = showsSharedTitle({
+    kind: row.kind,
+    readFailure: row.read_failure,
+    titleSealed: joined?.title_sealed,
+    ownerTitleSealed: joined?.owner_title_sealed,
+  });
   const opened = await openFields(
     row.id,
     {
@@ -86,6 +98,7 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
       title: { field: "item_content.title", sealed: joined?.title_sealed },
       sourceUrl: { field: "items.source_url", sealed: row.kind === "link" ? row.source_url_sealed : null },
       note: { field: "items.user_note", sealed: row.kind === "note" ? row.user_note_sealed : null },
+      sharedTitle: { field: "items.shared_title", sealed: shown ? row.shared_title_sealed : null },
     },
     key,
     writeLine,
@@ -98,6 +111,7 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
     note: opened.note,
     // The owner's title when they gave one (USE-50).
     title: opened.ownerTitle ?? opened.title,
+    sharedTitle: opened.sharedTitle,
     // The item page's, for its heading (USE-313).
     pageTitle: pageTitle(opened.ownerTitle, opened.title, row.skip_ai),
   };

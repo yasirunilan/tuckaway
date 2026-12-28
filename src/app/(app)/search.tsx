@@ -351,7 +351,7 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
   // A result is a row of home: what the item page has since seen of it shows
   // here too, and a row it deleted is gone, without searching again.
   const found = useSeen(owner, results);
-  useReturnFocus(results);
+  useReturnFocus(owner, results);
   // A delete empties the status rather than counting again (USE-214).
   const { drawn } = search;
   useEffect(() => {

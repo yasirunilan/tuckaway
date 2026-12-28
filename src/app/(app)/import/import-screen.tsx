@@ -24,6 +24,7 @@ import { callServer } from "@/lib/tokens/call";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
 import { useRegion } from "../live-region";
+import { usePageShown } from "../page-shown";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
 import { SignedOut } from "../settings/messages";
@@ -193,6 +194,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // call, the React Compiler takes this component's press handlers for render.
   const hold = dataBudget?.reached && paused !== "off" && paused !== "credit" && Date.parse(dataBudget.resetsAt) > clock.now ? dataBudget : null;
   const router = useRouter();
+  // "Done" goes home only from the page it was pressed on, if it is still shown when the record has gone (USE-201).
+  const shown = usePageShown();
   // The shared state of saves made on home: another account puts the whole tab out of date (USE-172).
   const { dispatch: tell } = useSave();
   const [view, setView] = useState<View>({ kind: "loading" });
@@ -627,7 +630,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
             }}
             onDone={() => {
               over.current = true;
-              void dropRecord(record.importId).then(() => router.push("/"));
+              void dropRecord(record.importId).then(() => {
+                if (shown()) router.push("/");
+              });
             }}
           />
         )}
