@@ -16,23 +16,20 @@ const SHOWS_TITLE = `document.body.innerText.includes("row-delete title")`;
 
 let app: BuiltApp;
 let user: SessionUser;
-/** As row-delete.test.ts starts it, with the settings of a computer with a mouse; and without them. */
+/** As row-delete.test.ts starts it, with the settings of a computer with a mouse. */
 let chrome: Chrome;
-let plainChrome: Chrome;
 
 beforeAll(async () => {
   app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, SUPABASE_SECRET_KEY: inject("supabase").serviceRoleKey });
   user = await signIn(await createUserWithData("row-delete"), { secure: true });
   await parkQueuedJobs(user);
   chrome = await launchChrome({ mouse: true });
-  plainChrome = await launchChrome();
   say(`browser ${chrome.version}`);
 }, 90_000);
 
 afterAll(async () => {
   say(["", "SUMMARY, runs whose tap became a click:", ...summary].join("\n"));
   await chrome?.close();
-  await plainChrome?.close();
   app?.stop();
   await deleteUser(user);
 });
@@ -42,7 +39,7 @@ const say = (line: string) => process.stdout.write(`${line.split("\n").map((one)
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 type Point = { x: number; y: number };
-type Row = { x: number; y: number; delete: Point; link: Point };
+type Row = { x: number; y: number; delete: Point };
 
 /** Writes down every touch, pointer, mouse and click event from now on, and whether anything stopped it. */
 const LISTEN = `(() => {
@@ -79,7 +76,6 @@ const WATCH = `(() => {
 
 const middle = (element: string) => `(() => { const b = (${element}).getBoundingClientRect(); return { x: Math.round(b.left + b.width / 2), y: Math.round(b.top + b.height / 2) }; })()`;
 const DELETE = `document.querySelector("[data-swipe-row] [data-row-delete]")`;
-const OTHER_LINK = `document.querySelectorAll("[data-swipe-row]")[1].querySelector("a[href^='/items/']")`;
 
 const down = (tab: ChromeTab, at: Point) => tab.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
 const move = (tab: ChromeTab, at: Point) => tab.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at] });
@@ -109,6 +105,15 @@ const swipes = {
     await sleep(250);
     await lift(tab);
   },
+  /** Quick, a point every 16 ms, its first move under the row's own 10px. */
+  "quick like a finger": async (tab: ChromeTab, from: Point) => {
+    await down(tab, from);
+    for (const by of [4, 9, 18, 30, 45, 60]) {
+      await sleep(16);
+      await move(tab, { x: from.x - by, y: from.y });
+    }
+    await lift(tab);
+  },
   /** All at once, and lying still for 250 ms before it lifts. */
   "all at once, stopping first": async (tab: ChromeTab, from: Point) => {
     await down(tab, from);
@@ -120,6 +125,20 @@ const swipes = {
 type Swipe = keyof typeof swipes;
 
 // Another document counts as a click: a link was followed.
+/** Has `element` cancel a sideways touch's moves, from `px` along on. */
+const cancelMoves = (element: string, px: number) => `(() => {
+  const element = ${element};
+  let from = 0;
+  element.addEventListener("touchstart", (event) => { from = event.touches[0].clientX; }, { passive: true });
+  element.addEventListener("touchmove", (event) => {
+    const along = Math.abs(event.touches[0].clientX - from);
+    const cancels = along >= ${px} && event.cancelable;
+    if (cancels) event.preventDefault();
+    window.__put("touchmove at " + Math.round(along) + "px, " + (cancels ? "cancelled" : event.cancelable ? "let through" : "NOT CANCELABLE"));
+  }, { passive: false });
+  return true;
+})()`;
+
 const clicks = async (tab: ChromeTab) => Number(await tab.run("window.__log ? (window.__clicks ?? 0) : -1").catch(() => -1));
 
 /** Taps, and waits up to `ms` for a click. */
@@ -153,8 +172,9 @@ async function repeat(name: string, times: number, once: (n: number) => Promise<
   say(`== ${line}`);
 }
 
-async function home(browser: Chrome): Promise<ChromeTab> {
+async function home(browser: Chrome, width?: number): Promise<ChromeTab> {
   const tab = await browser.newTab();
+  if (width) await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   await tab.setCookies(app.base, user.jar);
   await tab.emulate({ touch: true, reducedMotion: false });
   await tab.open(`${app.base}/`, { until: SHOWS_TITLE });
@@ -166,40 +186,35 @@ async function swipeOpen(tab: ChromeTab, swipe: Swipe): Promise<Row> {
   const from = (await tab.run(WATCH)) as Point;
   await swipes[swipe](tab, from);
   await tab.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
-  return { ...from, delete: (await tab.run(middle(DELETE))) as Point, link: (await tab.run(middle(OTHER_LINK))) as Point };
+  return { ...from, delete: (await tab.run(middle(DELETE))) as Point };
 }
 
-type Case = { name: string; times?: number; swipe?: Swipe | null; waitMs?: number; on?: "delete" | "link"; holdMs?: number; again?: boolean; plain?: boolean };
+type Case = { name: string; times?: number; swipe?: Swipe; waitMs?: number; thenMs?: number; width?: number; cancelFrom?: number };
 
 const CASES: Case[] = [
-  { name: "app: tap on the Delete at once after settling", times: 6 },
-  { name: "app: the same, 300 ms later", waitMs: 300 },
-  { name: "app: the same, 1 s later", waitMs: 1_000 },
-  { name: "app: the same, 3 s later", waitMs: 3_000 },
-  { name: "app: tap on the Delete held for 80 ms", holdMs: 80 },
-  { name: "app: tap on another row's link at once after settling", on: "link" },
-  { name: "app: a second tap on the Delete, when the first gave no click", again: true, times: 5 },
-  { name: "app: no swipe, tap on a row's link", swipe: null, on: "link" },
-  { name: "app: swiped like a finger, then a tap on the Delete at once", swipe: "like a finger", times: 5 },
-  { name: "app: swiped like a finger, then a tap on the Delete held for 80 ms", swipe: "like a finger", holdMs: 80, times: 5 },
-  { name: "app: swiped like a finger that stops first, then a tap at once", swipe: "like a finger that stops first" },
-  { name: "app: swiped all at once, stopping first, then a tap at once", swipe: "all at once, stopping first" },
-  { name: "app: tap at once, in a Chrome without the mouse settings", plain: true },
+  { name: "app 1: tap at once after settling" },
+  { name: "app 1b: the same, 780px wide", width: 780 },
+  { name: "app 1c: the same, 390px wide", width: 390 },
+  { name: "app 2: tap 1.5 s after the lift", waitMs: 1_250 },
+  { name: "app 3: tap at once, no click for 100 ms, then a second tap", thenMs: 100 },
+  { name: "app 4: the row cancels every touchmove, tap at once", cancelFrom: 0 },
+  { name: "app 4b: the same, 390px wide", cancelFrom: 0, width: 390 },
+  { name: "app 5: quick like a finger, tap at once", swipe: "quick like a finger" },
+  { name: "app 5b: quick like a finger, the row cancels every touchmove", swipe: "quick like a finger", cancelFrom: 0 },
+  { name: "app 5c: quick like a finger, the row cancels touchmoves from 10px on", swipe: "quick like a finger", cancelFrom: 10 },
 ];
 
 describe("a tap after a swipe, on the app", () => {
-  it.each(CASES)("$name", async ({ name, times = 3, swipe = "all at once", waitMs = 0, on = "delete", holdMs = 0, again = false, plain = false }) => {
+  it.each(CASES)("$name", async ({ name, times = 5, swipe = "all at once", waitMs = 0, thenMs, width, cancelFrom }) => {
     await repeat(name, times, async () => {
-      const tab = await home(plain ? plainChrome : chrome);
-      const at = swipe ? (await swipeOpen(tab, swipe))[on] : ((await tab.run(middle(OTHER_LINK))) as Point);
+      const tab = await home(chrome, width);
+      if (cancelFrom !== undefined) await tab.run(cancelMoves(`document.querySelector("[data-swipe-row]")`, cancelFrom));
+      const at = (await swipeOpen(tab, swipe)).delete;
+      const page = `inner ${await tab.run("innerWidth + 'x' + innerHeight")}, `;
       if (waitMs) await sleep(waitMs);
-      if (!again) {
-        const clicked = await tap(tab, at, { holdMs });
-        return { clicked, said: `dialogs open ${await tab.run(`document.querySelectorAll("dialog[open]").length`).catch(() => "?")}\n    ${await logOf(tab)}` };
-      }
-      const first = await tap(tab, at, { ms: 500 });
-      if (first) return { clicked: true, said: "the FIRST tap already gave a click" };
-      return { clicked: await tap(tab, at), said: `after a first tap with no click\n    ${await logOf(tab)}` };
+      if (thenMs !== undefined && (await tap(tab, at, { ms: thenMs }))) return { clicked: true, said: `${page}the FIRST tap already gave a click` };
+      const clicked = await tap(tab, at);
+      return { clicked, said: `${page}dialogs open ${await tab.run(`document.querySelectorAll("dialog[open]").length`).catch(() => "?")}\n    ${await logOf(tab)}` };
     });
   }, 150_000);
 });
@@ -220,21 +235,17 @@ async function blank(touchAction: string, capture = false): Promise<ChromeTab> {
   return tab;
 }
 
-const BLANK: { name: string; touchAction: string; capture?: boolean; swipe: Swipe | null; waitMs?: number; on?: string }[] = [
+const BLANK: { name: string; touchAction: string; capture?: boolean; swipe: Swipe | null; waitMs?: number; on?: string; cancel?: boolean }[] = [
   { name: "blank page: no swipe, tap", touchAction: "pan-y", swipe: null },
-  { name: "blank page, pan-y: swiped all at once, tap 300 ms later", touchAction: "pan-y", swipe: "all at once", waitMs: 300 },
-  { name: "blank page, pan-y with pointer capture: swiped all at once, tap 300 ms later", touchAction: "pan-y", capture: true, swipe: "all at once", waitMs: 300 },
-  { name: "blank page, pan-y with pointer capture: swiped like a finger, tap 300 ms later", touchAction: "pan-y", capture: true, swipe: "like a finger", waitMs: 300 },
-  { name: "blank page, pan-y with pointer capture: all at once, stopping first, tap 300 ms later", touchAction: "pan-y", capture: true, swipe: "all at once, stopping first", waitMs: 300 },
-  { name: "blank page, pan-y with pointer capture: swiped all at once, tap 1 s later", touchAction: "pan-y", capture: true, swipe: "all at once", waitMs: 1_000 },
-  { name: "blank page, touch-action auto: swiped all at once, tap 300 ms later", touchAction: "auto", swipe: "all at once", waitMs: 300 },
-  { name: "blank page, pan-y: swiped all at once, tap on a button outside the strip 300 ms later", touchAction: "pan-y", swipe: "all at once", waitMs: 300, on: "other" },
+  { name: "blank page: swiped all at once, tap 300 ms later", touchAction: "pan-y", swipe: "all at once", waitMs: 300 },
+  { name: "blank page: the same, the strip cancels every touchmove", touchAction: "pan-y", swipe: "all at once", waitMs: 300, cancel: true },
 ];
 
 describe("a tap after a swipe, on a page without the app", () => {
-  it.each(BLANK)("$name", async ({ name, touchAction, capture, swipe, waitMs = 0, on = "end" }) => {
+  it.each(BLANK)("$name", async ({ name, touchAction, capture, swipe, waitMs = 0, on = "end", cancel = false }) => {
     await repeat(name, 3, async () => {
       const tab = await blank(touchAction, capture);
+      if (cancel) await tab.run(cancelMoves(`document.getElementById("strip")`, 0));
       if (swipe) await swipes[swipe](tab, { x: 400, y: 50 });
       if (waitMs) await sleep(waitMs);
       const clicked = await tap(tab, (await tab.run(middle(`document.getElementById(${JSON.stringify(on)})`))) as Point);
@@ -245,15 +256,15 @@ describe("a tap after a swipe, on a page without the app", () => {
 
 // What Chrome itself makes of the touches: the gestures in its own trace.
 describe("Chrome's gestures", () => {
-  it.each(["app", "blank page"])("on the %s, swiped all at once and then tapped", async (where) => {
+  it.each(["app", "app, its row cancelling its touchmoves"])("on the %s, swiped all at once and then tapped", async (where) => {
     try {
-      const tab = where === "app" ? await home(chrome) : await blank("pan-y", true);
-      await tab.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { recordMode: "recordUntilFull", includedCategories: ["input", "input.scrolling", "benchmark", "latencyInfo", "disabled-by-default-input", "ui"] } });
-      const at = where === "app" ? (await swipeOpen(tab, "all at once")).delete : await swipes["all at once"](tab, { x: 400, y: 50 }).then(async () => (await tab.run(middle(`document.getElementById("end")`))) as Point);
-      if (where !== "app") await sleep(300);
+      const tab = await home(chrome);
+      if (where !== "app") await tab.run(cancelMoves(`document.querySelector("[data-swipe-row]")`, 0));
+      await tab.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { recordMode: "recordUntilFull", includedCategories: ["input", "input.scrolling"], excludedCategories: ["*"] } });
+      const at = (await swipeOpen(tab, "all at once")).delete;
       const clicked = await tap(tab, at);
       await tab.send("Tracing.end");
-      await sleep(2_500);
+      for (const until = Date.now() + 20_000; Date.now() < until && !tab.events().some(({ method }) => method === "Tracing.tracingComplete"); ) await sleep(200);
       type Traced = { name: string; ts: number; ph: string; args?: unknown };
       const traced = tab.events().filter(({ method }) => method === "Tracing.dataCollected").flatMap(({ params }) => (params as { value: Traced[] }).value).sort((a, b) => a.ts - b.ts);
       const start = traced.find(({ ts }) => ts > 0)?.ts ?? 0;
