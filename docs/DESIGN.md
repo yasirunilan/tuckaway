@@ -224,6 +224,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * moments 4 and 5 for every other sheet (USE-332);
+  * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
@@ -750,7 +751,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
-| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | Built in USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312. The share page's circle comes with USE-325 |
 | 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 

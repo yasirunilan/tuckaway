@@ -17,8 +17,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   and an open Delete's own darker red while it is pressed, at once;
 // - the Delete's edge stays under the finger while it moves, and when the
 //   finger lifts goes from there to where it settles, over 180ms with the
-//   arriving curve, or at once with "reduce motion" (USE-318, look A's
-//   moment 13);
+//   arriving curve, or at once with "reduce motion", whatever has focus
+//   (USE-318, look A's moment 13);
 // - pressed, nothing in a Delete changes size or place: it is the row's own
 //   end, and doesn't shrink as a button does (look A's moments 2 and 3).
 //
@@ -119,6 +119,61 @@ const SETTLED = `(() => {
 
 type Settled = { slides: { moves: string; duration: number; delay: number; easing: string; from: number; to: number }[]; reach: number; open: boolean; asks: boolean };
 
+/**
+ * Writes down what happens on the page from now on, for a test that fails to
+ * say: each pointer, touch, mouse, click, scroll and visibility event with
+ * what it hit, and each change of the first row and of a dialog, all with the
+ * time since the page started. It names elements by what they are part of,
+ * never by their words.
+ */
+const RECORD = `(() => {
+  const log = [];
+  const put = (what) => log.push(Math.round(performance.now()) + "ms " + what);
+  const row = document.querySelector("[data-swipe-row]");
+  const button = row.querySelector("[data-row-delete]");
+  const part = (target) => {
+    if (!(target instanceof Element)) return target === document ? "the document" : target === window ? "the window" : "nothing";
+    const home = target.closest("dialog") ? "a dialog" : target.closest("[data-row-delete]") ? "a Delete" : target.closest("[data-swipe-row]") ? "a row" : "neither a row nor a dialog";
+    return target.tagName.toLowerCase() + " in " + home + (row.contains(target) ? " (the first row)" : "");
+  };
+  for (const type of ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend", "touchcancel", "mousedown", "mouseup", "click", "contextmenu"])
+    window.addEventListener(type, (event) => {
+      put(type + " on " + part(event.target) + (event.clientX === undefined ? "" : " at " + Math.round(event.clientX) + "," + Math.round(event.clientY)));
+      if (type === "click") setTimeout(() => put("that click was " + (event.defaultPrevented ? "stopped" : "let through")), 0);
+    }, true);
+  window.addEventListener("scroll", (event) => put("scroll of " + part(event.target) + ", the page at " + Math.round(scrollY)), true);
+  document.addEventListener("visibilitychange", () => put("the page is " + document.visibilityState));
+  document.addEventListener("focusin", (event) => put("focus on " + part(event.target)));
+  let was = "";
+  const look = () => {
+    const now = "open " + row.hasAttribute("data-row-open") + ", its Delete takes taps " + (getComputedStyle(button).pointerEvents !== "none") + ", the same element " + (document.querySelector("[data-swipe-row]") === row) + ", dialogs open " + document.querySelectorAll("dialog[open]").length;
+    if (now !== was) put("the first row: " + (was = now));
+  };
+  look();
+  new MutationObserver(look).observe(document.body, { attributes: true, childList: true, subtree: true, attributeFilter: ["class", "open", "data-row-open"] });
+  window.__record = { log, put, part };
+  return true;
+})()`;
+
+/** What `RECORD` wrote down, and how the page is now: its path without ids, its dialogs and its focus. */
+const RECORDED = `(() => {
+  const path = location.pathname.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<id>");
+  const record = window.__record;
+  if (!record) return "Another document is shown, at " + path + ".";
+  return [...record.log, "Now: at " + path + ", dialogs open " + document.querySelectorAll("dialog[open]").length + ", focus on " + record.part(document.activeElement)].join("\\n  ");
+})()`;
+
+/** Runs `steps`; when they fail, the error also says what `RECORD` wrote down. */
+async function recorded(on: ChromeTab, steps: () => Promise<void>) {
+  await on.run(RECORD);
+  try {
+    await steps();
+  } catch (error) {
+    const said = await on.run(RECORDED).catch(() => "The page didn't answer.");
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nWhat happened on the page:\n  ${String(said)}`, { cause: error });
+  }
+}
+
 /** Moment 13's settle, from one reach to another. */
 const slide = (from: number, to: number) => ({ moves: "translate", duration: 180, delay: 0, easing: "cubic-bezier(0.2, 0, 0, 1)", from, to });
 
@@ -206,15 +261,20 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     expect(await phone.run("window.__row.slides")).toEqual(slides);
   });
 
+  // With something focused, home measures the page as it changes: the slide
+  // must still start at the finger.
   it.each([
-    ["over 180ms with the arriving curve", false],
-    ["at once with reduce motion", true],
-  ])("stays under the finger, then settles onto Delete or back closed %s", async (_, reducedMotion) => {
+    ["over 180ms with the arriving curve", false, null],
+    ["over 180ms with the arriving curve, with focus on its link", false, `document.querySelector("[data-swipe-row] a[href^='/items/']")`],
+    ["over 180ms with the arriving curve, with focus in the search box", false, `document.getElementById("search-box")`],
+    ["at once with reduce motion", true, null],
+  ])("stays under the finger, then settles onto Delete or back closed %s", async (_, reducedMotion, focused) => {
     const phone = await chrome.newTab();
     await phone.setCookies(app.base, user.jar);
     await phone.emulate({ touch: true, reducedMotion });
     await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
     expect(await phone.run(MOUSE), "a touch screen is the only pointer").toBe(false);
+    if (focused) expect(await phone.run(`(${focused}.focus({ preventScroll: true }), document.activeElement === ${focused})`), "focus is there").toBe(true);
     const { x, y, full } = (await phone.run(MEASURE_SLIDES)) as { x: number; y: number; full: number };
     expect(full, "wider than every reach below that is not the whole Delete").toBeGreaterThan(80);
 
@@ -246,6 +306,7 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     expect(await swipe([{ by: -20, reach: full - 20 }, { by: -60, reach: full - 60 }], 0)).toEqual({ slides: slides(full - 60, 0), reach: 0, open: false, asks: false });
     // Past the Delete's whole width it stops there, and has nowhere to settle to.
     expect(await swipe([{ by: 60, reach: 60 }, { by: 120, reach: full }], full)).toEqual({ slides: [], reach: full, open: true, asks: false });
+    if (focused) expect(await phone.run(`document.activeElement === ${focused}`), "focus is still there").toBe(true);
   });
 
   it("asks before it deletes, from a tap on the Delete it settled onto, and gives that Delete the focus back", async () => {
@@ -253,20 +314,27 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     await phone.setCookies(app.base, user.jar);
     await phone.emulate({ touch: true, reducedMotion: false });
     await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
-    const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
-    await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
-    await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
-    const rows = await phone.run(`document.querySelectorAll("[data-swipe-row]").length`);
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+      await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+      const rows = await phone.run(`document.querySelectorAll("[data-swipe-row]").length`);
 
-    const at = (await phone.run(`(() => {
-      const box = document.querySelector("[data-swipe-row] [data-row-delete]").getBoundingClientRect();
-      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
-    })()`)) as { x: number; y: number };
-    await phone.touch([at]);
-    await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
-    await phone.run("(document.activeElement.click(), true)");
-    await phone.waitFor(`document.querySelector("dialog[open]") === null && ${ON_DELETE}`, "the focus back on the row's Delete");
-    expect(await phone.run(`document.querySelectorAll("[data-swipe-row]").length`), "every row is still there").toBe(rows);
+      const at = (await phone.run(`(() => {
+        const row = document.querySelector("[data-swipe-row]");
+        const box = row.querySelector("[data-row-delete]").getBoundingClientRect();
+        const at = { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+        const under = document.elementFromPoint(at.x, at.y);
+        window.__record.put("about to tap " + at.x + "," + at.y + ", on " + window.__record.part(under));
+        return { ...at, open: row.hasAttribute("data-row-open"), onDelete: row.querySelector("[data-row-delete]").contains(under) };
+      })()`)) as { x: number; y: number; open: boolean; onDelete: boolean };
+      expect(at, "the row is still open, with its Delete under the finger").toMatchObject({ open: true, onDelete: true });
+      await phone.touch([{ x: at.x, y: at.y }]);
+      await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
+      await phone.run("(document.activeElement.click(), true)");
+      await phone.waitFor(`document.querySelector("dialog[open]") === null && ${ON_DELETE}`, "the focus back on the row's Delete");
+      expect(await phone.run(`document.querySelectorAll("[data-swipe-row]").length`), "every row is still there").toBe(rows);
+    });
   });
 
   it("turns its own darker red at once while the open Delete is pressed, and nothing in it changes size", async () => {

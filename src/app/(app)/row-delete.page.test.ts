@@ -853,6 +853,28 @@ describe("motion", () => {
     expect(panelOf(A).className).not.toContain("transition-[translate]");
   });
 
+  // Else what measures the page in between makes it slide from its old resting
+  // place: the built app shows that in Chrome (tests/built/row-delete.test.ts).
+  it.each([
+    ["open", 60, "touch:translate-x-0"],
+    ["closed", 30, "touch:translate-x-full"],
+  ])("takes the finger's place off the Delete only once it has the classes it settles %s with (USE-318)", (_, by, place) => {
+    home([A]);
+    const panel = panelOf(A);
+    const taken: string[] = [];
+    const remove = panel.style.removeProperty.bind(panel.style);
+    panel.style.removeProperty = (name) => {
+      if (panel.style.getPropertyValue(name)) taken.push(`${name}, with ${panel.className}`);
+      return remove(name);
+    };
+    swipe(rowOf(A), by);
+    expect(taken.map((what) => what.split(",")[0])).toEqual(["translate", "transition"]);
+    for (const what of taken) {
+      expect(what).toContain(place);
+      expect(what).toContain("touch:motion-safe:transition-[translate]");
+    }
+  });
+
   it("slides a row let go after a short swipe back closed, though it was never open", async () => {
     home([A]);
     swipe(rowOf(A), 30);

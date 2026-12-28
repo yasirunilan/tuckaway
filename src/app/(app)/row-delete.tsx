@@ -456,6 +456,8 @@ function LiveRow({
   const panel = useRef<HTMLSpanElement>(null);
   const [moving, setMoving] = useState(false);
   const [shown, setShown] = useState(false);
+  // How many swipes of this row are over.
+  const [lifts, setLifts] = useState(0);
   const open = rows.open === item.id;
   const sliding = rows.sliding === item.id;
   const title = rowTitle(item);
@@ -490,13 +492,22 @@ function LiveRow({
     style.setProperty("transition", "none");
   }
 
+  // The finger's place is taken off the Delete in the same commit that gives
+  // it the classes it settles with, and never before: anything that measures
+  // the page in between, as `KeepFocusClearOfSave` does while something has
+  // focus, would have the slide start from the row's old resting place and
+  // not from the finger (USE-318). Not while a new swipe already moves it.
+  useLayoutEffect(() => {
+    if (tracked.current?.touch.phase !== "swiping") follow(null);
+  }, [lifts]);
+
   /** The touch is over: the row opens, closes, or (for a tap while a row was open) only closes the open row. */
   function finish(outcome: "open" | "close" | null, at: number) {
     const current = tracked.current;
     tracked.current = null;
     if (!current) return;
     if (holdClicksUntil.current === Infinity) holdClicksUntil.current = at + CLICK_AFTER_LIFT_MS;
-    follow(null);
+    if (current.touch.phase === "swiping") setLifts((count) => count + 1);
     setMoving(false);
     setShown(false);
     if (outcome === "open") rows.setOpen(item.id, item.id);
