@@ -514,9 +514,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
               <ConfirmView sheet={drawn} activeTokens={shown.activeTokens} importOnDevice={shown.importOnDevice} act={act} onContinue={() => void startSetup()} />
             ) : null}
             {drawn.step === "key" ? <KeyView sheet={drawn} phone={shown.isPhone} act={act} onTryAgain={() => void startSetup()} onGiveUp={giveUp} /> : null}
-            {drawn.step === "code" ? <CodeView sheet={drawn} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
+            {drawn.step === "code" ? <CodeView sheet={drawn} focus={shown.screen.focus} act={act} onSubmit={() => void confirm()} onGiveUp={giveUp} /> : null}
             {drawn.step === "ended" ? <EndedView sheet={drawn} importOnDevice={shown.importOnDevice} act={act} onStartAgain={startAgain} /> : null}
-            {drawn.step === "off" ? <OffView sheet={drawn} activeTokens={shown.activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
+            {drawn.step === "off" ? <OffView sheet={drawn} focus={shown.screen.focus} activeTokens={shown.activeTokens} act={act} onSubmit={() => void turnOff()} /> : null}
             {/* After the content. While the sheet is open the page behind it is inert, so "Getting your setup key…" and "Copied…" are read out from in here, and only while they are true. */}
             <p role="status" className="sr-only">
               {sheetAnnouncement(shown.screen)}
@@ -808,6 +808,8 @@ function QrPlate({ setup, className }: { setup: Setup; className?: string }) {
 type AppCodeFieldProps = {
   value: string;
   field: CodeField | null;
+  /** The last move of focus. Each answer to a code makes a new one, and typing makes none, so it stands for the answer the field's error came with. */
+  answer: Focus | null;
   wrongs: number;
   againMessage: string;
   busy: boolean;
@@ -816,7 +818,7 @@ type AppCodeFieldProps = {
   onChange(code: string): void;
 };
 
-function AppCodeField({ value, field, wrongs, againMessage, busy, selectOnFocus, onChange }: AppCodeFieldProps) {
+function AppCodeField({ value, field, answer, wrongs, againMessage, busy, selectOnFocus, onChange }: AppCodeFieldProps) {
   const error = field === "format" ? APP_CODE_FORMAT_MESSAGE : field === "wrong" ? wrongCodeMessage(wrongs, againMessage) : undefined;
   return (
     <TextField
@@ -825,6 +827,7 @@ function AppCodeField({ value, field, wrongs, againMessage, busy, selectOnFocus,
       type="text"
       label={APP_CODE_LABEL}
       error={error}
+      answer={answer}
       notice={field === "busy" ? APP_CODE_BUSY_MESSAGE : undefined}
       value={value}
       // Spaces and invisible characters are dropped as they arrive; no maxLength.
@@ -858,10 +861,10 @@ function ProblemArea({ problem, words }: { problem: CodeProblem | null; words: R
   );
 }
 
-type CodeProps = { sheet: Extract<Sheet, { step: "code" }>; act(action: SecondStepAction): void; onSubmit(): void; onGiveUp(): void };
+type CodeProps = { sheet: Extract<Sheet, { step: "code" }>; focus: Focus | null; act(action: SecondStepAction): void; onSubmit(): void; onGiveUp(): void };
 
 /** 2c. The first code from the app turns it on. */
-function CodeView({ sheet, act, onSubmit, onGiveUp }: CodeProps) {
+function CodeView({ sheet, focus, act, onSubmit, onGiveUp }: CodeProps) {
   const busy = sheet.busy;
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -878,6 +881,7 @@ function CodeView({ sheet, act, onSubmit, onGiveUp }: CodeProps) {
         <AppCodeField
           value={sheet.code}
           field={sheet.field}
+          answer={focus}
           wrongs={sheet.wrongs}
           againMessage={SETUP_CODE_WRONG_AGAIN_MESSAGE}
           busy={busy}
@@ -946,14 +950,14 @@ function EndedView({ sheet, importOnDevice, act, onStartAgain }: EndedProps) {
   );
 }
 
-type OffProps = { sheet: Extract<Sheet, { step: "off" }>; activeTokens: number | null; act(action: SecondStepAction): void; onSubmit(): void };
+type OffProps = { sheet: Extract<Sheet, { step: "off" }>; focus: Focus | null; activeTokens: number | null; act(action: SecondStepAction): void; onSubmit(): void };
 
 /**
  * Turning it off needs a current code, and signs out the other devices
  * (decision 96), which the sheet says before the code is entered. A primary
  * button, not a danger one: it can be undone by turning it on again.
  */
-function OffView({ sheet, activeTokens, act, onSubmit }: OffProps) {
+function OffView({ sheet, focus, activeTokens, act, onSubmit }: OffProps) {
   const busy = sheet.busy;
   const tokens = tokenLine(activeTokens);
   function submit(event: FormEvent) {
@@ -979,6 +983,7 @@ function OffView({ sheet, activeTokens, act, onSubmit }: OffProps) {
         <AppCodeField
           value={sheet.code}
           field={sheet.field}
+          answer={focus}
           wrongs={sheet.wrongs}
           againMessage={APP_CODE_WRONG_AGAIN_MESSAGE}
           busy={busy}

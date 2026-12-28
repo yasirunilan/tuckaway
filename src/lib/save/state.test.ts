@@ -276,6 +276,34 @@ describe("what is read out", () => {
     expect(heard.map((text) => text.replace(/\u00a0/g, ""))).toEqual(["Saving…", "Saving…", "Saving…", "Saving…", "Saved.", "Saved.", "Saved.", "Saved."]);
   });
 
+  // USE-359: as that sheet closes, an old "Saved." would sound like the answer for what was just typed.
+  it("lets go of an earlier Saved. when the add sheet opens, and says none that comes while it is open, but keeps every failure", () => {
+    const first = sent("first");
+    const second = sent("second", first.state);
+    const third = sent("third", second.state);
+    const words = (state: SaveState) => state.news.filter(({ answer }) => answer !== null).map(({ id, answer }) => [id, answer]);
+    const answered = saveReducer(saveReducer(third.state, saved(first.id)), failed(second.id, "server"));
+    expect(words(answered)).toEqual([
+      [first.id, "saved"],
+      [second.id, "failed"],
+    ]);
+    const open = saveReducer(answered, { type: "open" });
+    expect(words(open)).toEqual([[second.id, "failed"]]);
+    const later = saveReducer(open, saved(third.id));
+    expect(words(later)).toEqual([[second.id, "failed"]]);
+    // The row shows it all the same.
+    expect(titles(later)).toEqual(["third (pending)", "second (not_saved)", "first (pending)"]);
+    expect(words(saveReducer(later, { type: "close" }))).toEqual([[second.id, "failed"]]);
+  });
+
+  it("keeps a failure to be said however many lines come after it (USE-359)", () => {
+    const first = sent("first");
+    let state = saveReducer(first.state, failed(first.id, "server"));
+    for (let n = 1; n <= 30; n += 1) state = sent(`note ${n}`, state).state;
+    expect(state.news.filter(({ answer }) => answer === "failed").map(({ id }) => id)).toEqual([first.id]);
+    expect(state.news.length).toBeLessThan(30);
+  });
+
   it("says saving at the tap, then saved", () => {
     const { state, id } = sent("a note");
     expect(state.announcement).toBe("Saving…");

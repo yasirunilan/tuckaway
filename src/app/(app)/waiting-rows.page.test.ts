@@ -541,6 +541,24 @@ describe("what a screen reader hears (USE-336, test 16)", () => {
     expect(texts).toEqual(["A page you saved is ready."]);
   });
 
+  // USE-359: TalkBack may still be landing on the Save button, and drops a long line that comes then.
+  it("holds a line that first comes 0.5 s after the add sheet closed until 1.5 s after it", async () => {
+    const network = server();
+    render(home("visible"));
+    await act(async () => save({ type: "open" }));
+    network.world.finished[idOf(3)] = READY(3);
+    // Closed half a second before the first ask, at 10 seconds, is answered.
+    await wait(9_500);
+    await act(async () => save({ type: "close" }));
+    const texts = heard();
+    await wait(500);
+    expect(rowOf(3).textContent).toContain("Made-up page 3");
+    await wait(REGION_HOLD_MS - 500 - 1);
+    expect(texts).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(texts).toEqual(["A page you saved is ready."]);
+  });
+
   it("says nothing on a Back, even when the first page read brings finished rows", async () => {
     const network = server();
     const view = render(home("visible"));

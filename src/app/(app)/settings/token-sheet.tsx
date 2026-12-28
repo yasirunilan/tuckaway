@@ -6,7 +6,7 @@ import { Button, FOCUS, PRESS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CloseIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { BUSY_TOKEN_CREATE_TEXT, BUSY_TOKEN_REVOKE_TEXT } from "@/lib/auth/busy-words";
-import { isLabelProblem, type CreateError, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
+import { isLabelProblem, type CreateError, type Focus, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { BusyLine } from "../busy-line";
@@ -76,6 +76,8 @@ export function closable(sheet: Sheet): boolean {
 type TokenSheetProps = {
   ref: RefObject<HTMLDialogElement | null>;
   sheet: Sheet;
+  /** The last move of focus. Each refused label makes a new one, and typing makes none, so it stands for the answer the label's error came with. */
+  focus: Focus | null;
   tokens: readonly TokenSummary[] | null;
   act(action: TokenScreenAction): void;
   /** True once the page has been hidden by a navigation. */
@@ -84,7 +86,7 @@ type TokenSheetProps = {
   onRevoke(id: string): void;
 };
 
-export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevoke }: TokenSheetProps) {
+export function TokenSheet({ ref, sheet, focus, tokens, act, isHidden, onCreate, onRevoke }: TokenSheetProps) {
   // Escape: on the leave step it goes back to the token; on the token step and
   // while at work it does nothing; otherwise it closes.
   function escape() {
@@ -140,7 +142,7 @@ export function TokenSheet({ ref, sheet, tokens, act, isHidden, onCreate, onRevo
       className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
       <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-        {view?.step === "create" ? <CreateStep sheet={view} act={act} onCreate={onCreate} /> : null}
+        {view?.step === "create" ? <CreateStep sheet={view} focus={focus} act={act} onCreate={onCreate} /> : null}
         {view?.step === "reveal" ? <RevealStep sheet={view} act={act} /> : null}
         {view?.step === "leave" ? <LeaveStep act={act} /> : null}
         {view?.step === "revoke" ? <RevokeStep sheet={view} label={drawn?.label ?? ""} act={act} onRevoke={onRevoke} /> : null}
@@ -170,7 +172,7 @@ function Header({ title, onClose, busy = false }: { title: string; onClose(): vo
   );
 }
 
-function CreateStep({ sheet, act, onCreate }: { sheet: Extract<Sheet, { step: "create" }>; act(action: TokenScreenAction): void; onCreate(label: string): void }) {
+function CreateStep({ sheet, focus, act, onCreate }: { sheet: Extract<Sheet, { step: "create" }>; focus: Focus | null; act(action: TokenScreenAction): void; onCreate(label: string): void }) {
   const labelError = isLabelProblem(sheet.error) ? LABEL_ERRORS[sheet.error] : undefined;
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -187,6 +189,7 @@ function CreateStep({ sheet, act, onCreate }: { sheet: Extract<Sheet, { step: "c
           label="Label"
           helper="A name for the device that will use it, so you can tell your tokens apart."
           error={labelError}
+          answer={focus}
           value={sheet.label}
           onChange={(event) => act({ type: "label", label: event.target.value })}
           readOnly={sheet.busy}

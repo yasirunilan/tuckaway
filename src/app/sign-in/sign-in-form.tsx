@@ -202,6 +202,7 @@ export function SignInForm({
               placeholder="name@example.com"
               helper="We'll email you a 10-digit code. There is no password."
               error={request.step === "email" ? request.error : undefined}
+              answer={request}
               notice={answer?.kind === "notice" ? answer.text : undefined}
               info={answer?.kind === "info" ? answer.text : undefined}
               refusal={answer?.kind === "refusal" ? answer.text : undefined}

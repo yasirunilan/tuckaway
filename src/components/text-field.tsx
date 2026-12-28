@@ -1,13 +1,15 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
+import { LateAlert } from "./late-alert";
+
+/** A field that can be refused says which answer its error came with, so that the same words are said again after another press (`LateAlert`). */
+export type FieldError = { error?: undefined; answer?: undefined } | { error: string | undefined; answer: object | null };
 
 type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
   id: string;
   label: string;
   helper?: string;
-  /** Replaces the helper text and turns the border red. */
-  error?: string;
   /**
    * A message that is not a verdict on what was typed, such as the sign-in
    * service being busy. Shown where an error goes, but the border stays and
@@ -28,7 +30,7 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    */
   info?: string;
   inputClassName?: string;
-};
+} & FieldError;
 
 // After each "@", and before each "." with a letter or digit on both sides.
 const ADDRESS_BREAK = /(?<=@)|(?<=[\p{L}\p{N}])(?=\.[\p{L}\p{N}])/u;
@@ -62,8 +64,11 @@ export function withAddressBreaks(message: string): ReactNode[] {
   });
 }
 
-/** The text field of docs/DESIGN.md: label above, helper, error or notice below. */
-export function TextField({ id, label, helper, error, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
+/**
+ * The text field of docs/DESIGN.md: label above, helper, error or notice
+ * below. `error` replaces the helper text and turns the border red.
+ */
+export function TextField({ id, label, helper, error, answer, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
   const refused = error || refusal;
   const message = refused || notice || info;
@@ -89,9 +94,10 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
         className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
         {...props}
       />
-      {/* Always present, so a screen reader announces an error or a notice when it appears.
+      {/* Always present, so a screen reader announces a notice, a refusal or an answer that is
+          no error when it appears. An error is said later, by the region below it (USE-362).
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
-      <div id={noteId} role={message ? "alert" : undefined} className="mt-2 empty:hidden">
+      <div id={noteId} role={message && !error ? "alert" : undefined} className="mt-2 empty:hidden">
         {refused ? (
           <p data-fade-in className="flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
@@ -111,6 +117,7 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
           <p className="text-meta text-muted">{helper}</p>
         ) : null}
       </div>
+      {error ? <LateAlert words={error} answer={answer} /> : null}
     </div>
   );
 }

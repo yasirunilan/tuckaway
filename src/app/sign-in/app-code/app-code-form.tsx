@@ -159,6 +159,7 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
           type="text"
           label={APP_CODE_LABEL}
           error={fieldError}
+          answer={state}
           notice={fieldNotice}
           value={code}
           // Spaces and invisible characters, typed or pasted, are dropped as

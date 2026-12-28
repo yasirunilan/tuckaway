@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** How long each text stays in the region before the next replaces it. */
 export const REGION_HOLD_MS = 1500;
@@ -19,17 +19,27 @@ export const REGION_GAP_MS = 50;
  * leaves the queue only when it is written into the region, so one cut off
  * by hiding is said on coming back.
  *
- * While `held`, as while a sheet is open over the page, which makes the rest
- * of it inert, a text waits too. Once it is no longer held the queue goes on
- * after `REGION_HOLD_MS`, so what the sheet said as it closed, such as
- * "Saved.", is heard first (USE-336).
+ * Home alone gives `held`: whether a sheet is open over it, which makes the
+ * rest of home inert. A text waits then too. For `REGION_HOLD_MS` after it is
+ * no longer held every text waits, also one that first comes in that time:
+ * what the sheet said as it closed, such as "Saved.", is heard first
+ * (USE-336), and TalkBack, landing on the Save button, drops nothing
+ * (USE-359). Home's region is also emptied as a sheet opens and as home is
+ * left, because a screen reader reads again what it still holds when the
+ * sheet closes, or home is shown.
  */
-export function useRegion(held = false): [string, (text: string) => void, () => void] {
+export function useRegion(held?: boolean): [string, (text: string) => void, () => void] {
   const [text, setText] = useState("");
   const queue = useRef<string[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
-  const holding = useRef(held);
+  const holding = useRef(held === true);
+  const home = held !== undefined;
+  const [wasHeld, setWasHeld] = useState(held);
+  if (wasHeld !== held) {
+    setWasHeld(held);
+    if (held) setText("");
+  }
 
   const next = useCallback(function next() {
     if (queue.current.length === 0 || holding.current) {
@@ -50,13 +60,20 @@ export function useRegion(held = false): [string, (text: string) => void, () => 
       shown.current = false;
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      if (home) setText("");
     };
-  }, [next]);
+  }, [next, home]);
 
-  useEffect(() => {
-    holding.current = held;
-    if (held || !shown.current || timer.current || queue.current.length === 0) return;
-    timer.current = setTimeout(next, REGION_HOLD_MS);
+  useLayoutEffect(() => {
+    if (!held) return;
+    holding.current = true;
+    // A text about to be written stays in the queue.
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    return () => {
+      holding.current = false;
+      if (shown.current) timer.current = setTimeout(next, REGION_HOLD_MS);
+    };
   }, [held, next]);
 
   const say = useCallback(

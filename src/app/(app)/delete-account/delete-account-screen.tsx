@@ -368,6 +368,7 @@ function DeleteAccount({
             type="text"
             label="10-digit code"
             error={codeProblem?.kind === "error" ? codeProblem.text : undefined}
+            answer={codeProblem}
             notice={codeProblem?.kind === "notice" ? codeProblem.text : undefined}
             value={code}
             // Spaces and invisible characters, typed or pasted, are dropped as
@@ -394,6 +395,7 @@ function DeleteAccount({
               type="text"
               label="6-digit code from your authenticator app"
               error={appCodeProblem?.kind === "error" ? appCodeProblem.text : undefined}
+              answer={appCodeProblem}
               notice={appCodeProblem?.kind === "notice" ? appCodeProblem.text : undefined}
               value={appCode}
               onChange={(event) => setAppCode(removeCodeSpacing(event.target.value))}
