@@ -153,7 +153,9 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
     focused.current = null;
     // Focus has moved on already, as the person pressed something.
     if (document.activeElement !== null && document.activeElement !== document.body) return;
-    focusInPlaceOf((lost instanceof HTMLAnchorElement && lost.getAttribute("href")) || "", before.rows);
+    // In a row, the row's link says which: its Delete may be what had focus (USE-214).
+    const link = lost.closest("[data-swipe-row]")?.querySelector("a") ?? lost;
+    focusInPlaceOf((link instanceof HTMLAnchorElement && link.getAttribute("href")) || "", before.rows);
   });
 
   useLayoutEffect(() => {

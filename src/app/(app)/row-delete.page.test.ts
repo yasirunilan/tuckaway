@@ -439,6 +439,15 @@ describe("after deleting from a row", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it.each(["home", "search results"])("focuses the row now in its place when a delete that an item page left hidden finished takes away the row whose Delete has focus: %s", async (where) => {
+    // For the search, home's own list holds only the first row, so the results alone say which row took its place.
+    if (where === "home") home([A, B, C]);
+    else home([A], { search: results([A, B, C]) });
+    act(() => deleteOf(B).focus());
+    await act(async () => noteDeleted(OWNER, B.id, "announce"));
+    expect(document.activeElement).toBe(linkTo(C));
+  });
+
   it("reads Item deleted. out again when the line already shows from an earlier delete", async () => {
     const user = userEvent.setup();
     const network = heldFetch();
@@ -641,6 +650,27 @@ describe("the swipe, on a touch screen", () => {
     expect(isOpen(A)).toBe(false);
     // With no row open, a tap opens the item, as it always has.
     expect(tap(linkTo(B))).toBe(true);
+  });
+
+  it.each(["home", "search results"])("still opens an item from the next tap when a delete that an item page left hidden finished takes the open row away: %s", async (where) => {
+    home([A, B, C], where === "home" ? {} : { search: results([A, B, C]) });
+    swipe(linkTo(B), 88);
+    expect(isOpen(B)).toBe(true);
+    await act(async () => noteDeleted(OWNER, B.id, "announce"));
+    await wait(700);
+    expect(document.querySelectorAll("[data-row-open]")).toHaveLength(0);
+    expect([tap(linkTo(C)), tap(linkTo(C))]).toEqual([true, true]);
+  });
+
+  it("leaves the open row open when another row goes", async () => {
+    home([A, B, C]);
+    swipe(linkTo(A), 88);
+    await act(async () => noteDeleted(OWNER, B.id, "announce"));
+    expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(A.id), itemPath(C.id)]);
+    expect(isOpen(A)).toBe(true);
+    // It still counts as open: the next tap only closes it.
+    expect([tap(linkTo(C)), tap(linkTo(C))]).toEqual([false, true]);
+    expect(isOpen(A)).toBe(false);
   });
 
   it("opens the confirmation from a tap on the open row's Delete", () => {

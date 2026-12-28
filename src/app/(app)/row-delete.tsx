@@ -390,6 +390,16 @@ function LiveRow({
   const sliding = rows.sliding === item.id;
   const title = rowTitle(item);
 
+  // An open row that goes leaves no row open: a delete that an item page left
+  // running can take it away, and the next tap then opens the item it is on.
+  const { live, setOpen } = rows;
+  useLayoutEffect(
+    () => () => {
+      if (live.current.open === item.id) setOpen(null, null);
+    },
+    [live, setOpen, item.id],
+  );
+
   const point = (event: { clientX: number; clientY: number; timeStamp: number }): Point => ({ x: event.clientX, y: event.clientY, t: event.timeStamp });
 
   /**

@@ -1,14 +1,14 @@
 import { UNREADABLE_TITLE, type ItemKind, type ListItem } from "./summary";
 
 // What a row's Delete is named, and what its confirmation is told about the
-// item (USE-214, docs/DESIGN.md "Delete from a row"). The name and the
-// title line await the owner's approval, so each is decided in one place.
+// item (USE-214, docs/DESIGN.md "Delete from a row"). The owner approved the
+// name and the title line, so each is decided in one place.
 
 /**
  * Whether the row Delete's name carries the row's title, as text inside the
- * button: "Delete Train times from the station board" (the designer's
- * recommendation). False is the fallback the owner may choose instead: the
- * plain name "Delete", which then relies on coming right after its row.
+ * button: "Delete Train times from the station board", the name the owner
+ * approved. False gives the plain name "Delete", which relies on coming right
+ * after its row.
  */
 export const NAME_HAS_TITLE = true;
 
