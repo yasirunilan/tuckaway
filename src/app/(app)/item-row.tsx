@@ -30,7 +30,7 @@ import { notSavedView } from "@/lib/save/not-saved";
 import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 import { AskForItemFrame } from "./item-frame-ask";
-import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow } from "./row-delete";
+import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow, useRowHoldsFocus } from "./row-delete";
 import { useSave } from "./save-provider";
 import { shownSaveButton } from "./save-buttons";
 import { focusShowsWholeRow } from "./whole-row";
@@ -130,6 +130,10 @@ function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
  * a link in its guide is not on screen yet: focus waits on home's heading,
  * and goes to that link once the guide is back, unless the person has moved
  * it meanwhile. If the answer brings rows instead, it stays on the heading.
+ *
+ * Home left with a row's delete out says itself where focus goes as it is
+ * shown again: to the confirmation, or to the row in the deleted one's place
+ * (USE-351, `useRowHoldsFocus`).
  */
 export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
   const deleted = useDeleted(owner);
@@ -138,6 +142,7 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
   const focused = useRef<Element | null>(null);
   // The control to go back to once the skeleton is gone.
   const awaited = useRef<string | null>(null);
+  const rowHoldsFocus = useRowHoldsFocus();
 
   useLayoutEffect(() => {
     const before = drawn.current;
@@ -173,7 +178,7 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
   useEffect(() => {
     const timer = setTimeout(() => {
       const href = takeReturnFocus();
-      if (!href || focusOn(linkTo(href))) return;
+      if (!href || rowHoldsFocus() || focusOn(linkTo(href))) return;
       if (drawn.current.skeleton) {
         awaited.current = href;
         focusOn(onScreen(`main [${HOME_HEADING}]`));
@@ -182,7 +187,7 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
       focusInPlaceOf(href, drawn.current.rows);
     }, 0);
     return () => clearTimeout(timer);
-  }, []);
+  }, [rowHoldsFocus]);
 }
 
 /**

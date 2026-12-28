@@ -222,8 +222,10 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * the add sheet's movement and the switch's (USE-311);
   * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
   * S3: a tapped item opens at once with its title (USE-313);
+  * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * the AI note's block and the ways to save on the empty home and `/guide` (USE-316), and the magnifier on search's reason line (USE-317);
   * moments 4 and 5 for every other sheet (USE-332);
+  * the share page's status line, and its check in a tinted circle (USE-325);
   * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
@@ -263,7 +265,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 | Token | Use | Light | Dark |
 |---|---|---|---|
 | `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
-| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (USE-325) | `#E4EEE9` | `#24352F` |
+| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
 
 In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
 
@@ -401,11 +403,11 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
 | The tag chip | USE-321 | Nothing moves |
 | The Save pill's shape | USE-320 | Nothing moves; its press is as above |
-| The top bar's logo mark and gear | USE-315 | Nothing moves |
+| The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
 | A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
 | Labels and headings | USE-314 | Nothing moves |
 
-**Top bar** (USE-315).
+**Top bar** (built in USE-315).
 * The wordmark link, "Tuckaway, home", gets the logo mark before the word.
   * The mark is the app icon tile from [Logo (USE-73)](#logo-use-73): `docs/design/logo/icon.svg`, a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes, as the launcher icon is.
   * It is 32px square, one of the grid's whole-pixel sizes (16, 32 and 48), so its edges stay sharp, and sits 10px before the wordmark, centred on the word's line. Its size is in px, so it doesn't grow with the text. The tile's own margin is its clear space.
@@ -414,12 +416,12 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * Home's "Settings" gets a 20px outline gear before the word, 8px apart, in `muted` like the word. "Back" doesn't change.
   * The gear is `aria-hidden`, and the button's name stays "Settings".
   * It is a new icon, drawn in the app's outline style (1.5px strokes on the 20px grid, as the other icons) and shipped with the app. It stays 20px at every text size.
-  * The button stays at least 48px tall and wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
+  * The button stays at least 44px tall, as today, until USE-320 makes it 3rem (A2's sizes), and it is at least 48px wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
 * The hairline below the bar stays. A's render 01 draws none.
 * The bar's other rules stay:
   * it is 56px tall;
   * at least 12px separates the wordmark from the action;
-  * the action moves to its own line when the two don't fit, as at 320px with 200% text.
+  * the action moves to its own line when the two don't fit, as at 320px with 200% text. The bar then has 0.25rem of room above its first line and below its last, so the wordmark's focus ring shows whole (USE-273).
 * On an out-of-date page the bar keeps the wordmark with its mark.
 
 **Search box** (USE-320).
@@ -681,13 +683,13 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * **The page change** (moment 1) fades in the first frame, title included. The answer never restarts, holds up or cuts short the change. An answer that comes before the change ends fills in the rest of the page as it ends (S3).
 * **At 320px with 200% text** the title wraps whole, the bars keep their px heights and their widths, and nothing scrolls sideways. On a computer it is the same, in the 640px column.
 
-**Sign-in, and the steps that share its header** (USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
+**Sign-in, and the steps that share its header** (built in USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
 * The column still starts 96px from the top. From the top:
   * the logo mark tile, 48px, one of the grid's whole-pixel sizes, `aria-hidden`. A's render draws it at 40px;
   * the wordmark in `display`, 16px below the tile;
   * the tagline 8px below, and the heading 40px below, as today.
 * The form is therefore 64px lower than today.
-* This is the email step, the code step and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
+* This is the email step, the code step, [the authenticator app's step](#4-sign-in-the-app-code-step) and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
 * Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
 
 **Settings** (USE-322, with the headings from USE-314).
@@ -705,9 +707,9 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
 * Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
-* **The status line** (USE-325) is 40px tall in every state, so the heading and the shared item don't move when "Saving…" becomes "Saved" or "Not saved". Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text.
+* **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
-* The circle fades in over 100ms (moment 14). With reduced motion it shows at once.
+* The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
 * Every other state keeps today's icon, colour and words, centred in the 40px box. "Saved" stays in `foreground`, though A's render 04 draws it in `accent`.
 
 **Import page** (USE-322).
@@ -751,7 +753,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
 | 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
-| 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312. The share page's circle comes with USE-325 |
+| 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312, and the share page's circle in USE-325 |
 | 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 
 **Which sheets move.** Every sheet. USE-311 built moments 4 and 5 for the add sheet, and USE-332 gave its motion to the six other sheets: the import confirmation (the export page's confirmations are the same sheet), "Edit title and tags", the delete confirmation, the authenticator app's second step, "Sign out everywhere", and the capture token sheets. While one slides out it draws what it showed at its last moment open, and once it has gone it draws nothing.
@@ -810,11 +812,11 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
-| 10 | USE-315 | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
+| 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
 | 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
 | 12 | USE-316, built | The empty home | A5's empty home | Yes | – |
 | 13 | USE-317, built | Search's reason line | A5's search | Yes | – |
-| 14 | USE-325 | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
+| 14 | USE-325, built | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
 | Later | USE-332 | The six other sheets move as the add sheet does. **Built** | Moments 4 and 5; "Which sheets move" | No | USE-311 |
 | Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
 | Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
@@ -1083,9 +1085,9 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 ### Components
 
-**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left; it is a link to home with the accessible name "Tuckaway, home" and is not underlined. On the right, each at least 44px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings", with the Save button 8px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page.
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. On the left, the logo mark and the wordmark "Tuckaway", together one link to home with the accessible name "Tuckaway, home", not underlined. The mark is the app icon tile from [Logo (USE-73)](#logo-use-73), a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes. It is a 32px square, 10px before the word and centred on its line, drawn as an inline SVG shipped with the app and `aria-hidden`. The link's focus ring goes around the mark and the word together. On the right, each at least 44px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings" with a 20px outline gear 8px before the word, in `muted` too and `aria-hidden`, so the button's name stays "Settings". The Save button sits 8px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page. The mark and the gear stay 32px and 20px at every text size; the gaps beside them grow with the text, as every gap does (USE-315).
 
-When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
+When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge. The bar has 0.25rem of room above its first line and below its last. On one line that changes nothing, because the bar is 56px tall either way. When the action wraps, it keeps the wordmark's focus ring whole at the top of the page (USE-273).
 
 **Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
@@ -1276,9 +1278,9 @@ The Play Store icon (512, 32-bit PNG, full bleed) and the feature graphic (1024 
 
 ## Sign-in (USE-12)
 
-One page, `/sign-in`, with two steps. Step two replaces the form of step one; the wordmark and tagline do not move.
+One page, `/sign-in`, with two steps. Step two replaces the form of step one; the logo mark tile, the wordmark and the tagline do not move.
 
-Layout: one left-aligned column, 24px side margins, starting 96px from the top. Wordmark in `display`, tagline 8px below in `body-sm` colour `muted`, heading 40px below in `heading`.
+Layout: one left-aligned column, 24px side margins, starting 96px from the top. The logo mark tile first: the app icon tile from [Logo (USE-73)](#logo-use-73), 48px square, green in both themes, `aria-hidden`. Then the wordmark in `display` 16px below it, the tagline 8px below in `body-sm` colour `muted`, and the heading 40px below in `heading`. The tile stays 48px at every text size; the gaps grow with the text (USE-315).
 
 ### Step 1: email
 
@@ -1471,7 +1473,7 @@ Both lines below show only while sign-ups are open. The server draws the page kn
 
 ### 2. The create-account step
 
-At its own address, suggested `/sign-in/create`, inside the sign-in layout. It is the sign-in page's column: 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The wordmark and the tagline are the same as on sign-in. Browser tab title: "Create an account · Tuckaway".
+At its own address, suggested `/sign-in/create`, inside the sign-in layout. It is the sign-in page's column: 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The logo mark tile, the wordmark and the tagline are the same as on sign-in. Browser tab title: "Create an account · Tuckaway".
 
 | Element | Measurement and style | Text |
 | -- | -- | -- |
@@ -1551,7 +1553,7 @@ It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences
 
 ### 7. Sign-ups closed, and full for now
 
-Each view replaces the heading and everything below it. The wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept. The full view uses the closed view's layout and parts.
+Each view replaces the heading and everything below it. The logo mark tile, the wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept. The full view uses the closed view's layout and parts.
 
 | Element | Sign-ups closed (`closed`, `full`) | Full for now (`full_hour`, `full_day`, `full_month`; USE-104, designer, 16 December 2026) |
 | -- | -- | -- |
@@ -3147,7 +3149,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Element | Measurement and style |
 |---|---|
 | Top bar | As in Components. Wordmark only (a link home); nothing on the right |
-| Status line | 48px below the top bar. 20px icon, 8px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
+| Status line | 48px below the top bar, and 40px tall in every state that has one (USE-325). A 20px icon centred in a 40px box, 12px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
 | Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
@@ -3164,7 +3166,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 | State | Status line (icon, words, colour) | Heading | Paragraph | Block | Buttons |
 |---|---|---|---|---|---|
 | Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What was shared | None |
-| Saved | check-circle, "Saved", `foreground`. Stitch: Share - Saved, link | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
+| Saved | a 24px check in `accent` in an `accent-tint` circle (USE-325), "Saved", `foreground`. Stitch: Share - Saved, link; A - Share, saved - light and dark | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
 | Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
@@ -3188,7 +3190,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
 - **Check before saving.** "What was shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing. Every word on this screen is true whether or not the person shared anything: another website can open it with its own content, and the page can't tell that from a real share (threat 271, USE-213). Nothing on it, in the label above what was shared, or in the share line on the sign-in pages says the person shared something.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
-- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either. It has no script, so its markup and its style block do what "Focus and announcements" asks: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
+- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, at their own height, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either. It has no script, so its markup and its style block do what "Focus and announcements" asks: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
@@ -3238,7 +3240,7 @@ All paragraphs are in the States table, word for word.
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
 - **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
 - **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What was shared" and stops at 6 lines.
-- **200% text.** Status line, heading and paragraph wrap; the status icon stays 20px and aligns with the first line. Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
+- **200% text.** The heading and paragraph wrap. The status line stays one line, 40px tall, and its icon keeps its size (USE-325). Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
 
 ### Install guidance
@@ -4283,8 +4285,10 @@ Contents, top to bottom:
 - **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
 - **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
 - **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
-- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. It never moves the owner off the page they went to (USE-201):
+- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. Its answer lands as if the owner had never left, but only on the item page, and only once that page is shown. It never moves the owner off the page they went to (USE-201):
+  - **Opened again while the delete is out:** as soon as the page is shown again, by Forward or from its row, the sheet opens by itself and shows "Deleting…". It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs.
   - **Deleted** with the page shown: as the table says. With the page hidden, home leaves the row out and shows the "Item deleted." line, read out once from its polite status region and never focused. Focus moves only if it was in that row: to the row now in its place, else the row above, else the empty state's heading or the "No matches" line, as rule 3 of [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188) says for a row that is gone. In search results the count line drops by one and nothing else is said. If home is hidden too, this happens when home is shown again, as after any delete in this visit. The item page, shown again, says "Page not found".
+  - **A failure,** Tuckaway being busy included (B30): with the sheet open, as the table says. With it closed, the sheet opens by itself as it stays after that failure, as soon as the item page is shown: at once, or when the page is shown again. The failure's words are read out once, and focus goes where opening puts it, "Cancel", as in every confirmation of something that cannot be undone. Until then the row stays on home. If another sheet is open on the page then, it opens when that one closes. It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs. A page the app drew afresh shows the item and nothing else.
 
 ### After deleting
 
@@ -4323,7 +4327,7 @@ None of these says the item was deleted: the same answer is given for an id used
 
 ### Focus and announcements
 
-- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description. Opened again while "Deleting…" shows, focus goes to "Deleting…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without deleting.** Focus returns to "Delete item", or to the row's Delete when the sheet was opened from a row (USE-214).
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
@@ -4486,7 +4490,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 | The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
 | Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
 | Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
-| A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
+| A failure, Tuckaway being busy included, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region. When busy, it is B30 (USE-226) |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
 | The row goes while its Delete has focus and no sheet is open: a delete that an item page left running finishes, or home reads its list again | As for any row that is gone (USE-188, rule 3): the link of the row now in its place, else the row above, else the empty state's heading or the "No matches" heading | After a delete, "Item deleted." once. Otherwise nothing |
 | The row left the screen while the sheet was open (a search settled behind it) | Home's heading "Saved items", as for any control that had focus and is gone (USE-188): hidden from view, focused by script only, with no outline, and the page doesn't move | After a delete, "Item deleted." |
@@ -4500,6 +4504,12 @@ Never in an announcement or an attribute: the item's title, its address, its not
 - **Search results:** the count drops by one ("3 matches" becomes "2 matches") without searching again; with no match left, "No matches" shows. The same line shows under the search box.
 - **History** is not changed. Back goes where it went before.
 - The import row is not refreshed and other tabs are not told, as after any delete.
+- **Leaving home while "Deleting…" shows** (USE-201). Home is left as with any sheet open, and the delete carries on. Its answer lands as if the owner had never left, but only on home, and only once home is shown, as for the item page's sheet ([Delete an item (USE-45)](#delete-an-item-use-45), its answers). Nothing opens, moves or is said on the page the owner went to:
+  - **Opened again while the delete is out:** as soon as home is shown again, the sheet opens by itself and shows "Deleting…", with focus on "Deleting…".
+  - **Deleted:** once home is shown, as above and as the table's "Deleted" row says. The row is gone, "Item deleted." shows and is read out once, and focus goes as that row says. Nothing moves or is said while home is hidden.
+  - **A failure,** Tuckaway being busy included (B30): as soon as home is shown, the sheet opens by itself as it stays after that failure. Its words are read out once, and focus goes to "Cancel". Until then the row stays.
+  - **How it opens:** as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself. Its row stays closed behind it, and the sheet's title line says which item it is. While the page change runs, focus is on the row's Delete, as after the sheet closes, or on home's heading "Saved items" if the row is no longer on screen.
+  - **A home the app drew afresh** shows the list as it is and nothing else.
 
 ### Rows with no Delete
 
@@ -5931,7 +5941,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (1
 
 `/sign-in/app-code`. Stitch: Sign in - App code; Sign in - App code, lost authenticator app open; Sign in - App code, timed out; Sign in - App code, service busy, dark.
 
-The sign-in page's layout: one column with 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The wordmark and tagline as on the email step, and the step 40px below the tagline. Nothing of the signed-in area: no top bar, no "Settings", no item.
+The sign-in page's layout: one column with 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The logo mark tile, the wordmark and the tagline as on the email step, and the step 40px below the tagline. Nothing of the signed-in area: no top bar, no "Settings", no item.
 
 | Element | Measurement and style | Text |
 |---|---|---|
@@ -5957,7 +5967,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 | Too late | The timed-out view |
 | This sign-in was ended | The ended view |
 
-**The timed-out view and the ended view** replace the heading and everything below it; the wordmark and tagline stay. Heading; 16px; paragraph, `body-sm` `foreground`; 24px; primary "Start again", full width. When a view replaces the form, focus goes to its heading. On a page that loads already timed out, nothing is focused for it, and the heading is the first thing after the tagline.
+**The timed-out view and the ended view** replace the heading and everything below it; the logo mark tile, the wordmark and the tagline stay. Heading; 16px; paragraph, `body-sm` `foreground`; 24px; primary "Start again", full width. When a view replaces the form, focus goes to its heading. On a page that loads already timed out, nothing is focused for it, and the heading is the first thing after the tagline.
 
 | Element | Timed out | Ended |
 |---|---|---|
@@ -9194,6 +9204,7 @@ Differences between the renders and this specification. Build to the specificati
 - "Settings - Sign out everywhere, working, dark" keeps the danger fill while "Signing out…" shows. The build uses the house busy style (disabled fill, muted label), as the revoke and delete sheets do.
 - Behind each settings sheet the dimmed page is invented: a padlock in the top bar, serif token labels, chevrons, a red text "Revoke", the word "Active". Ignore it; the page is "Settings - Tokens list".
 - The token in "Settings - Token reveal" is a made-up example.
+- The Share renders draw the status line at its height before USE-325, with a 20px icon 8px before the words, and "Share - Saved, link" draws a check-circle. The line is 40px tall, and "Saved" has the check in a tinted circle, as on "A - Share, saved - light and dark".
 - "Share - Saved, link" shows the page title on the row; a just-shared link is pending and its title is the address without `https://`, in `muted`. Its metadata line ends with " ·", which the item row never does, and "Reading this page…" renders red-brown; it is `pending`.
 - The Share and "Settings - Privacy and install" renders were checked against this file by eye for layout only; the copy tables here are the text.
 - "Import - Start" says "on this phone"; the text is "on this device".

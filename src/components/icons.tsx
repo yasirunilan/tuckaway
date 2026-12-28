@@ -2,7 +2,7 @@
 // the app; none are loaded from another site. All are decorative: the words
 // next to an icon carry the meaning.
 
-type IconProps = { size?: 16 | 20 | 22; className?: string };
+type IconProps = { size?: 16 | 20 | 22 | 24; className?: string };
 
 function Icon({ size = 16, className, children }: IconProps & { children: React.ReactNode }) {
   return (
@@ -367,6 +367,19 @@ export function PencilIcon(props: IconProps) {
     <Icon {...props}>
       <path d="M13.5 3.5l3 3L7 16H4v-3z" />
       <path d="M11.5 5.5l3 3" />
+    </Icon>
+  );
+}
+
+/**
+ * Home's "Settings" (USE-315): a gear of eight teeth around a round hole,
+ * drawn for this app. Shown at 20px.
+ */
+export function GearIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M8.76 4.64 8.96 2.57A7.5 7.5 0 0 1 11.04 2.57L11.24 4.64A5.5 5.5 0 0 1 12.91 5.34L14.51 4.01A7.5 7.5 0 0 1 15.99 5.49L14.66 7.09A5.5 5.5 0 0 1 15.36 8.76L17.43 8.96A7.5 7.5 0 0 1 17.43 11.04L15.36 11.24A5.5 5.5 0 0 1 14.66 12.91L15.99 14.51A7.5 7.5 0 0 1 14.51 15.99L12.91 14.66A5.5 5.5 0 0 1 11.24 15.36L11.04 17.43A7.5 7.5 0 0 1 8.96 17.43L8.76 15.36A5.5 5.5 0 0 1 7.09 14.66L5.49 15.99A7.5 7.5 0 0 1 4.01 14.51L5.34 12.91A5.5 5.5 0 0 1 4.64 11.24L2.57 11.04A7.5 7.5 0 0 1 2.57 8.96L4.64 8.76A5.5 5.5 0 0 1 5.34 7.09L4.01 5.49A7.5 7.5 0 0 1 5.49 4.01L7.09 5.34A5.5 5.5 0 0 1 8.76 4.64Z" />
+      <circle cx="10" cy="10" r="2.5" />
     </Icon>
   );
 }
