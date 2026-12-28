@@ -4506,7 +4506,7 @@ Never in an announcement or an attribute: the item's title, its address, its not
   - **Opened again while the delete is out:** as soon as home is shown again, the sheet opens by itself and shows "Deleting…", with focus on "Deleting…".
   - **Deleted:** once home is shown, as above and as the table's "Deleted" row says. The row is gone, "Item deleted." shows and is read out once, and focus goes as that row says. Nothing moves or is said while home is hidden.
   - **A failure,** Tuckaway being busy included (B30): as soon as home is shown, the sheet opens by itself as it stays after that failure. Its words are read out once, and focus goes to "Cancel". Until then the row stays.
-  - **How it opens:** as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself. While the page change runs, focus is on the row's Delete, as after the sheet closes, or on home's heading "Saved items" if the row is no longer on screen.
+  - **How it opens:** as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself. Its row stays closed behind it, and the sheet's title line says which item it is. While the page change runs, focus is on the row's Delete, as after the sheet closes, or on home's heading "Saved items" if the row is no longer on screen.
   - **A home the app drew afresh** shows the list as it is and nothing else.
 
 ### Rows with no Delete
