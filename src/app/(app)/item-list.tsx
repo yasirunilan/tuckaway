@@ -36,6 +36,7 @@ import { ReviewNotice } from "./review-notice";
 import { RowDeletes, useCloseRows } from "./row-delete";
 import { useSave } from "./save-provider";
 import { SearchArea } from "./search";
+import { useSheetOverHome } from "./sheet-over-home";
 import { SlowDownLine } from "./slow-down-line";
 import { StaleNotice } from "./stale-notice";
 import { useWaitingRows } from "./waiting-rows";
@@ -282,7 +283,7 @@ function LoadedList({
   reviewAccount = false,
   search,
 }: ItemListProps) {
-  const { state: saving, dispatch } = useSave();
+  const { dispatch } = useSave();
   const added = useAdded(owner);
   const { now, timeZone } = useClock(serverNow);
   /** What the server drew home with. */
@@ -353,8 +354,8 @@ function LoadedList({
   const keepSearch = useCallback((next: KeptSearch) => noteHomeSearch(owner, next), [owner]);
   // Home's one polite status region, outside the list, so it outlasts the
   // list drawn again or search results in its place (USE-336). It waits while
-  // the add sheet is open, which makes the rest of home inert.
-  const [said, say] = useRegion(saving.open);
+  // a sheet is open over home, which makes the rest of home inert.
+  const [said, say] = useRegion(useSheetOverHome());
   // Home's waiting rows turn into their finished rows by themselves while it
   // is on screen (USE-336). The answers change only what is seen of a row:
   // never the list held, its cursor, or what keeps a row after Back.
@@ -689,7 +690,7 @@ export function LoadError(props: LoadErrorProps) {
 }
 
 function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
-  const { state: saving, dispatch } = useSave();
+  const { dispatch } = useSave();
   const saved = useAdded(owner);
   const added = useSeen(owner, saved);
   const arrivals = useArrivals(added);
@@ -698,7 +699,7 @@ function LoadErrorScreen({ owner, serverNow, search }: LoadErrorProps) {
   const { now, timeZone } = useClock(serverNow);
   // The rows saved in this visit fill in by themselves here too, and are said
   // as on home (USE-336). This screen shows no pause notice to follow.
-  const [said, say] = useRegion(saving.open);
+  const [said, say] = useRegion(useSheetOverHome());
   useWaitingRows({ owner, items: added, budget: null, onAccountChanged: () => dispatch({ type: "account_changed" }), say });
   return (
     <>

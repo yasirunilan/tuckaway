@@ -10,6 +10,7 @@ import { endTouch, moveTouch, revealOf, SETTLE_MS, startTouch, type Direction, t
 import type { ListItem } from "@/lib/items/summary";
 
 import { DeleteSheet } from "./items/[id]/delete-item";
+import { noteRowSheet } from "./sheet-over-home";
 
 // The Delete on every row of home and of search results that is a link to
 // its item (USE-214, docs/DESIGN.md "Delete from a row"). On a touch screen a
@@ -190,6 +191,13 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
       document.removeEventListener("visibilitychange", onHidden);
     };
   }, [setOpen]);
+
+  // Home's live regions wait while the sheet is open (USE-359).
+  const sheetOpen = sheet?.open === true;
+  useLayoutEffect(() => {
+    noteRowSheet(sheetOpen);
+    return () => noteRowSheet(false);
+  }, [sheetOpen]);
 
   // Leaving home (the router keeps it, hidden) closes the row and the sheet.
   useLayoutEffect(() => {

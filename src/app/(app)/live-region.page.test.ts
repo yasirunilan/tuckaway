@@ -102,16 +102,16 @@ describe("the live region", () => {
   });
 });
 
-// Home's region waits while the add sheet is open, which makes the rest of
-// home inert, and goes on once it has closed, after the sheet's own word
-// (USE-336).
+// Home's region waits while a sheet is open over home, which makes the rest
+// of it inert, and goes on once it has closed, after the sheet's own word
+// (USE-336). It is emptied as a sheet opens and as home is left (USE-359).
 describe("the live region, held", () => {
   function Held({ held }: { held: boolean }) {
     const [text, say] = useRegion(held);
     Object.assign(controls, { say });
     return createElement("p", { role: "status" }, text);
   }
-  const held = (value: boolean) => createElement(Held, { held: value });
+  const held = (value: boolean, mode = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(Held, { held: value }));
 
   it("holds a text while held, and says it REGION_HOLD_MS after it is let go", async () => {
     const view = render(held(true));
@@ -132,17 +132,67 @@ describe("the live region, held", () => {
     expect(region()).toBe("A page you saved is ready.");
   });
 
-  it("lets a text already said stay its 1.5 s when it becomes held, and holds the next", async () => {
+  it("empties itself of a text already said when it becomes held, never says that one again, and holds the next", async () => {
     const view = render(held(false));
+    const texts = heard();
     await say("A page you saved is ready.");
     await say("A note you saved is ready.");
     await wait(REGION_GAP_MS);
-    view.rerender(held(true));
     expect(region()).toBe("A page you saved is ready.");
+    view.rerender(held(true));
+    expect(region()).toBe("");
     await wait(REGION_HOLD_MS + REGION_GAP_MS + 60_000);
-    expect(region()).not.toBe("A note you saved is ready.");
+    expect(region()).toBe("");
     view.rerender(held(false));
     await wait(REGION_HOLD_MS + REGION_GAP_MS);
     expect(region()).toBe("A note you saved is ready.");
+    expect(texts.filter(Boolean)).toEqual(["A page you saved is ready.", "A note you saved is ready."]);
+  });
+
+  it("holds a text that was about to be written when it became held", async () => {
+    const view = render(held(false));
+    await say("A page you saved is ready.");
+    view.rerender(held(true));
+    await wait(60_000);
+    expect(region()).toBe("");
+    view.rerender(held(false));
+    await wait(REGION_HOLD_MS + REGION_GAP_MS);
+    expect(region()).toBe("A page you saved is ready.");
+  });
+
+  it("holds a text that first comes just after it is let go until REGION_HOLD_MS after that", async () => {
+    const view = render(held(true));
+    view.rerender(held(false));
+    await wait(500);
+    await say("A page you saved couldn't be read.");
+    await wait(REGION_HOLD_MS - 500 - 1);
+    expect(region()).toBe("");
+    await wait(1 + REGION_GAP_MS);
+    expect(region()).toBe("A page you saved couldn't be read.");
+    // Said at once again from then on.
+    await wait(REGION_HOLD_MS);
+    await say("A note you saved is ready.");
+    await wait(REGION_GAP_MS);
+    expect(region()).toBe("A note you saved is ready.");
+  });
+
+  it("is empty when home is shown again after a text was said, and the import and export pages' region isn't", async () => {
+    const view = render(held(false));
+    await say("A page you saved is ready.");
+    await wait(REGION_GAP_MS + REGION_HOLD_MS);
+    view.rerender(held(false, "hidden"));
+    await wait(1_000);
+    view.rerender(held(false));
+    await wait(60_000);
+    expect(region()).toBe("");
+    view.unmount();
+
+    const other = render(page("visible"));
+    await say("Import paused.");
+    await wait(REGION_GAP_MS + REGION_HOLD_MS);
+    other.rerender(page("hidden"));
+    await wait(1_000);
+    other.rerender(page("visible"));
+    expect(region()).toBe("Import paused.");
   });
 });
