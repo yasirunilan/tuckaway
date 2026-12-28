@@ -3,7 +3,7 @@
 // account through the app's own sign-in page, saves the made-up items through
 // the app's own save endpoints, runs the app's own worker route, and
 // photographs seven screens in a phone-sized window that acts as the
-// installed Android app: no address bar and no status bar.
+// installed Android app on a touch screen: no address bar and no status bar.
 //
 //   node scripts/play-listing/make-screenshots.mjs
 //
@@ -36,6 +36,7 @@ const OUT = path.join(process.cwd(), "docs/design/play-listing/screenshots");
 const PHONE = { width: 360, height: 640, deviceScaleFactor: 3, mobile: true };
 const SETTLE_MS = 1_000;
 const WORKER_TRIES = 12;
+const COPY_TRIES = 20;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const text = (value) => JSON.stringify(value);
@@ -133,6 +134,21 @@ async function save(tab, item, pictures) {
 }
 
 /**
+ * Gives a saved picture the small copy that its row on home shows (USE-115).
+ * The add box sends one with every picture, and `save` above doesn't. The
+ * item page then makes it from the picture it shows, so this opens that page,
+ * and leaves it only once the app says the copy is stored.
+ */
+async function makeSmallCopy(tab, id) {
+  await tab.open(`${APP}/items/${id}`, { until: `(document.querySelector('img[alt="Saved image"]')?.naturalWidth ?? 0) > 0` });
+  for (let tries = 0; tries < COPY_TRIES; tries += 1) {
+    if (await tab.run(`fetch("/api/items/${id}").then((reply) => reply.json()).then((body) => body.item?.image?.small === true)`)) return;
+    await sleep(500);
+  }
+  throw new Error("The item page didn't store a picture's small copy.");
+}
+
+/**
  * Waits until every item to describe shows its title on home. A save starts a
  * worker run once it has answered; the app's own worker route is run as well,
  * as the schedule would, in case one of those runs was lost.
@@ -176,11 +192,15 @@ async function main() {
     const tab = await chrome.newTab();
     await tab.actAsAndroidApp();
     await tab.send("Emulation.setDeviceMetricsOverride", PHONE);
-    await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    // With a mouse, home keeps room for Delete at the end of every row (USE-214); a phone has only touch.
+    await tab.emulate({ touch: true, reducedMotion: false });
+    // After `emulate`, whose own media settings this replaces: so it names the motion one again.
+    await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }, { name: "prefers-reduced-motion", value: "no-preference" }] });
     await signIn(tab);
 
     const ids = new Map();
     for (const item of ITEMS.filter((candidate) => !candidate.hold)) ids.set(item.letter, await save(tab, item, pictures));
+    for (const item of ITEMS.filter((candidate) => candidate.kind === "image")) await makeSmallCopy(tab, ids.get(item.letter));
     await waitForDescriptions(tab);
     // The worker gives up on a held item after a minute: the screens that
     // show it come first.
@@ -192,7 +212,8 @@ async function main() {
     const g = ITEMS.find((item) => item.letter === "G");
     const a = ITEMS.find((item) => item.letter === "A");
 
-    await tab.open(`${APP}/`, { until: pageShows(g.description.title, "Reading this page") });
+    const poster = `(document.querySelector('img[src="/api/items/${ids.get("G")}/image?size=small"]')?.naturalWidth ?? 0) > 0`;
+    await tab.open(`${APP}/`, { until: `${pageShows(g.description.title, "Reading this page")} && ${poster}` });
     await tab.run(blur);
     await shoot(tab, "1-home");
 
