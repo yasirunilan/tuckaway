@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { shareCheckHandler } from "../../scripts/share-check.mjs";
 import { signIn, type SessionUser } from "../db/app-session";
 import { createAccount, deleteAccount, keyOf, PNG, type TestUser } from "../db/helpers";
+import { openedItem } from "../db/opened";
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
@@ -128,6 +129,12 @@ async function shareIdIn(tab: ChromeTab): Promise<string> {
   return String(await tab.run(`new URLSearchParams(location.search).get("id")`));
 }
 
+/** Presses the check screen's Save, and waits for the share to be saved. */
+async function saveAfterAsking(tab: ChromeTab) {
+  await tab.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === "Save").click()`);
+  await tab.waitFor(`(${HEADING}) === "Saved to Tuckaway"`, "Save did not save");
+}
+
 /** Presses the check screen's Discard, so the share leaves the device. */
 async function discard(tab: ChromeTab) {
   await tab.run(`[...document.querySelectorAll("button")].find((button) => button.textContent.trim() === "Discard").click()`);
@@ -232,6 +239,44 @@ describe("a share made in the app's window (the control)", () => {
     expect(await itemCount()).toBe(before + 1);
     // The share's id is the item's id.
     expect(await sql`select id from public.items where id = ${id} and user_id = ${user.id}`).toHaveLength(1);
+  });
+
+  // USE-209: a link the app's window saves by itself keeps the title Chrome
+  // sent with it, sealed, for when its page can't be read.
+  it("saves a link with the title its sharing app sent", async () => {
+    await appWindow.bringToFront();
+    await appWindow.open(`${app.base}/`);
+    await appWindow.run(`(() => {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.enctype = "multipart/form-data";
+      form.action = "/share-target";
+      for (const [name, value] of [["title", "Share gate lantern page"], ["text", "https://share-gate.invalid/lantern"]]) {
+        const field = document.createElement("input");
+        field.type = "hidden";
+        field.name = name;
+        field.value = value;
+        form.append(field);
+      }
+      document.body.append(form);
+      form.submit();
+    })()`);
+    expect(await settledHeading(appWindow)).toBe("Saved to Tuckaway");
+    const id = await shareIdIn(appWindow);
+    expect(await openedItem(id)).toMatchObject({ user_id: user.id, kind: "link", source_url: "https://share-gate.invalid/lantern", shared_title: "Share gate lantern page", user_note: null });
+  });
+});
+
+describe("a link from another site's form, saved after asking (USE-209)", () => {
+  it("keeps no title: only a share the app saves by itself does", async () => {
+    const before = await itemCount();
+    await fromTheOtherSite(browser, submit("e"));
+    expect(await settledHeading(browser)).toBe(ASK);
+    const id = await shareIdIn(browser);
+    await saveAfterAsking(browser);
+    expect(await itemCount()).toBe(before + 1);
+    // Saved as the link it is, without the title the form sent with it.
+    expect(await openedItem(id)).toMatchObject({ user_id: user.id, kind: "link", source_url: "https://health-check-50.invalid/", shared_title: null, user_note: null });
   });
 });
 

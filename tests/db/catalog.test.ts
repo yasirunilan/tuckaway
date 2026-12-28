@@ -104,7 +104,9 @@ describe("every table, including ones added in future", () => {
       group by privilege_type order by 1`;
     // The readable note was the one column a user could change; it went with
     // USE-143, and its grant with it.
-    expect(columns.map((row) => ({ ...row }))).toEqual([{ privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "own_words", "skip_ai", "source_url_sealed", "user_note_sealed", "words_version"] }]);
+    expect(columns.map((row) => ({ ...row }))).toEqual([
+      { privilege_type: "INSERT", columns: ["file_path", "id", "import_id", "kind", "own_words", "shared_title_sealed", "skip_ai", "source_url_sealed", "user_note_sealed", "words_version"] },
+    ]);
     const tables = await sql`
       select privilege_type from information_schema.role_table_grants
       where table_schema = 'public' and table_name = 'items' and grantee = 'authenticated' order by 1`;
@@ -121,6 +123,16 @@ describe("every table, including ones added in future", () => {
              has_column_privilege('authenticated', 'public.items', 'read_failure', 'SELECT') as select,
              has_column_privilege('anon', 'public.items', 'read_failure', 'SELECT') as anon`;
     expect({ ...failure }).toEqual({ update: false, insert: false, select: true, anon: false });
+    // The title a sharing app sent with a link is chosen once, when the link
+    // is saved, and deleted only by the reading that replaces it (USE-209,
+    // threat 273): never changed through the API.
+    const [shared] = await sql`
+      select has_column_privilege('authenticated', 'public.items', 'shared_title_sealed', 'UPDATE') as update,
+             has_column_privilege('authenticated', 'public.items', 'shared_title_sealed', 'INSERT') as insert,
+             has_column_privilege('authenticated', 'public.items', 'shared_title_sealed', 'SELECT') as select,
+             has_column_privilege('anon', 'public.items', 'shared_title_sealed', 'SELECT') as anon,
+             has_column_privilege('service_role', 'public.items', 'shared_title_sealed', 'UPDATE') as service_update`;
+    expect({ ...shared }).toEqual({ update: false, insert: true, select: true, anon: false, service_update: true });
   });
 
   // USE-136, decision 125; USE-143. The column grants pinned above say who
@@ -129,7 +141,8 @@ describe("every table, including ones added in future", () => {
   it("keeps every content value in a sealed bytea column with no default, held to its shape, and no readable twin (USE-143)", async () => {
     const SIZES: Record<string, Record<string, number>> = {
       item_content: { extracted_text: 800029, item_type: 229, owner_tags_added: 1690, owner_tags_removed: 9750, owner_title: 829, summary: 16029, tags: 4890, title: 2029 },
-      items: { final_url: 2077, source_url: 8221, user_note: 40029 },
+      // USE-209: 200 characters of at most four bytes, sealed: 800 + 29.
+      items: { final_url: 2077, shared_title: 829, source_url: 8221, user_note: 40029 },
     };
     const columns = await sql`
       select table_name, column_name, data_type, is_nullable, column_default from information_schema.columns
@@ -139,8 +152,9 @@ describe("every table, including ones added in future", () => {
         Object.keys(sizes).map((column) => ({ table_name: table, column_name: `${column}_sealed`, data_type: "bytea", is_nullable: "YES", column_default: null })),
       ),
     );
+    // Only a link has an address it led to or a title its sharing app sent.
     const shape = (column: string, most: number) =>
-      column === "final_url"
+      column === "final_url" || column === "shared_title"
         ? `CHECK (((${column}_sealed IS NULL) OR ((kind = 'link'::text) AND ((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`
         : `CHECK (((${column}_sealed IS NULL) OR (((octet_length(${column}_sealed) >= 29) AND (octet_length(${column}_sealed) <= ${most})) AND (SUBSTRING(${column}_sealed FROM 1 FOR 1) = '\\x01'::bytea))))`;
     const checks = await sql`
@@ -155,7 +169,7 @@ describe("every table, including ones added in future", () => {
           .sort((one, two) => (one.conname < two.conname ? -1 : 1)),
       ),
     );
-    expect(checks).toHaveLength(11);
+    expect(checks).toHaveLength(12);
     // Made again on the sealed columns: dropping a readable one would have
     // dropped it without a word, and a link or a note could hold nothing.
     const [payload] = await sql`select pg_get_constraintdef(oid) as definition from pg_constraint where conrelid = 'public.items'::regclass and conname = 'items_kind_has_payload'`;
@@ -180,7 +194,7 @@ describe("every table, including ones added in future", () => {
     const [{ count }] = await sql`
       select count(*)::int as count from information_schema.columns
        where table_schema = 'public' and table_name in ('items', 'item_content') and data_type = 'bytea'`;
-    expect(count).toBe(11);
+    expect(count).toBe(12);
   });
 
   it("holds why an item couldn't be read to six fixed words, on a failed item only, with no default (USE-207, threat 268)", async () => {
@@ -283,14 +297,48 @@ describe("every table, including ones added in future", () => {
     expect(functions.some(({ source }) => /\buser_note_sealed\b/.test(source))).toBe(true);
   });
 
-  it("has search_sealed_items return the sealed values only (USE-143)", async () => {
+  // USE-209 added why a link couldn't be read and the title its sharing app
+  // sent, so the app opens that title only when it shows it.
+  it("has search_sealed_items return the sealed values only (USE-143, USE-209)", async () => {
     const [row] = await sql`
       select pg_get_function_result(p.oid) as result from pg_proc p join pg_namespace n on n.oid = p.pronamespace
       where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
     expect(row.result).toBe(
       "TABLE(id uuid, kind text, status text, skip_ai boolean, created_at timestamp with time zone, file_path text, small_file_path text, matched text[], " +
-        "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea)",
+        "source_url_sealed bytea, user_note_sealed bytea, owner_title_sealed bytea, title_sealed bytea, read_failure text, shared_title_sealed bytea)",
     );
+  });
+
+  // USE-209 dropped and made search_sealed_items again, to return two more
+  // columns. A function made again starts from the default grants and no
+  // comment, so the migration gives back exactly what it had: run by the
+  // caller's rights, with its search path empty, callable by signed-in users
+  // only, and no comment.
+  it("gives search_sealed_items back exactly its grants, rights, settings and comment (USE-209)", async () => {
+    const [row] = await sql`
+      select p.proacl::text as acl, p.prosecdef as definer, p.provolatile::text as volatility, p.proconfig as config,
+             obj_description(p.oid, 'pg_proc') as comment,
+             has_function_privilege('anon', p.oid, 'execute') as anon,
+             has_function_privilege('service_role', p.oid, 'execute') as service_role,
+             has_function_privilege('authenticated', p.oid, 'execute') as authenticated
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'search_sealed_items'`;
+    expect({ ...row }).toEqual({
+      acl: "{postgres=X/postgres,authenticated=X/postgres}",
+      definer: false,
+      volatility: "s",
+      config: ['search_path=""'],
+      comment: null,
+      anon: false,
+      service_role: false,
+      authenticated: true,
+    });
+    // complete_enrich_job was made again with create or replace, which keeps them: the worker's only.
+    const [complete] = await sql`
+      select p.proacl::text as acl, p.prosecdef as definer, p.proconfig as config, obj_description(p.oid, 'pg_proc') as comment
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.proname = 'complete_enrich_job'`;
+    expect({ ...complete }).toEqual({ acl: "{postgres=X/postgres,service_role=X/postgres}", definer: false, config: ['search_path=""'], comment: null });
   });
 
   it("keeps word fingerprints as bounded lists of numbers with the version that made them, and compares them with intarray (USE-138)", async () => {
@@ -447,6 +495,20 @@ describe("the rest of the schema", () => {
       }
       expect(source, proname).toMatch(/\b(tags|owner_title|user_note)_sealed\b/);
     }
+  });
+
+  // USE-209, threat 273: the title a sharing app sent is written only by the
+  // signed-in session's insert, deleted only by the reading that replaces it,
+  // and read only by search. fail_job, retry_item, analyze_item and
+  // delete_item don't name it, so they leave it as it is; no function a
+  // session can call changes it.
+  it("names a link's shared title in complete_enrich_job and search_sealed_items only (USE-209)", async () => {
+    const functions = await sql`
+      select n.nspname || '.' || p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname not in ('pg_catalog', 'information_schema') and p.prokind = 'f'
+         and regexp_replace(p.prosrc, '--[^\n]*', '', 'g') ~ 'shared_title'
+       order by 1`;
+    expect(functions.map((row) => row.name)).toEqual(["public.complete_enrich_job", "public.search_sealed_items"]);
   });
 
   // USE-203 (20261221200000) made check_capacity choose the old sign-in
