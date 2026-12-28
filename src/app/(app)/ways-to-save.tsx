@@ -72,7 +72,8 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   const Icon = note.icon === "eye-off" ? EyeOffIcon : InfoIcon;
   return (
     <div className="mt-5 flex items-start gap-[8px] rounded-[10px] bg-accent-tint p-[16px]">
-      <Icon className="mt-0.5 text-accent" />
+      {/* Centred on line 1's first line at any text size: `text-label` gives the icon that line's height. */}
+      <Icon className="mt-[calc((1lh_-_16px)/2)] text-label text-accent" />
       <div className="min-w-0">
         <Level className="text-label font-medium text-foreground">{AI_NOTE_HEADING}</Level>
         <p className="mt-1 text-body-sm text-muted">

@@ -2032,7 +2032,7 @@ When the text column would be narrower than 200px (320px at 200% text), the icon
 
 ### 3. The AI note
 
-The done line's pattern: a 16px icon, aligned with line 1, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. Line 1 is an `h3`. Since USE-316 the note sits on an `accent-tint` block with 10px corners and 16px padding, and its icon is in `accent`. The padding and the gap are in px, so at 200% text the words have the room.
+The done line's pattern: a 16px icon, centred on line 1's first line, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. Line 1 is an `h3`. Since USE-316 the note sits on an `accent-tint` block with 10px corners and 16px padding, and its icon is in `accent`. The padding and the gap are in px, so at 200% text the words have the room.
 
 | Line 1 | What's sent to an AI provider |
 | -- | -- |
@@ -2082,7 +2082,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 * **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search, or 7 when the setting isn't known. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
 * **320px.** The column is 272px, and each row's text column is 238px. Every sentence wraps, and nothing scrolls sideways.
-* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays aligned with line 1.
+* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays centred on line 1's first line.
 * **Desktop.** The 640px column. Buttons are as wide as their labels. The Save button is in the top bar, and row 2's button opens the 480px dialog.
 * **Dark theme.** Tokens only. The sentences are `muted` `#A99F92`, 6.9 to 1. On the AI note's block, line 2 is 4.96 to 1 and its links, `accent` `#8FC7B4`, are 6.8 to 1. Hairlines are `border` `#3A342D`.
 

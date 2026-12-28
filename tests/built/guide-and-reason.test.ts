@@ -12,8 +12,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // dark (docs/DESIGN.md, A5):
 // - the guide's AI note (USE-316), on the empty home and on `/guide`: it sits
 //   on an `accent-tint` block with 10px corners, all its words at least 4.5 to
-//   1 on it, and at 390x844 the first way's button still shows without
-//   scrolling, clear of the floating Save button;
+//   1 on it, its icon centred on the first line of its heading, and at
+//   390x844 the first way's button still shows without scrolling, clear of
+//   the floating Save button;
 // - search's reason line (USE-317): a 16px magnifier, hidden from screen
 //   readers, centred on the first line of the words, which wrap beside it,
 //   4px below the metadata, at least 4.5 to 1.
@@ -144,6 +145,23 @@ const GUIDE = `(() => {
   };
 })()`;
 
+// The note's icon: its size, and how far its middle is from the middle of the heading's first line.
+const NOTE_ICON = `(() => {
+  const heading = ${NOTE};
+  const mark = heading.parentElement.parentElement.querySelector("svg").getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(heading);
+  const [first] = range.getClientRects();
+  return { size: [mark.width, mark.height], offCentre: Math.abs((mark.top + mark.bottom) / 2 - (first.top + first.bottom) / 2) };
+})()`;
+
+/** The note's icon is 16px and centred on the heading's first line. */
+async function iconCentred(tab: ChromeTab, at: string) {
+  const icon = (await tab.run(NOTE_ICON)) as { size: number[]; offCentre: number };
+  expect(icon.size, at).toEqual([16, 16]);
+  expect(icon.offCentre, `the icon from the middle of the first line, ${at}`).toBeLessThanOrEqual(1);
+}
+
 describe.each([
   ["light", "/"],
   ["dark", "/"],
@@ -160,7 +178,10 @@ describe.each([
     expect(guide.words).toHaveLength(4);
     for (const color of guide.words) expect(contrast(color, guide.fill)).toBeGreaterThanOrEqual(4.5);
     expect(guide.wayBottom).toBeLessThanOrEqual(844);
+    await iconCentred(tab, "at 390px and 100% text");
     await fitsNarrow(tab);
+    // Still at 320px and 200%.
+    await iconCentred(tab, "at 320px and 200% text");
   });
 });
 
