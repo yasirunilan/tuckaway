@@ -83,12 +83,18 @@ Each item, oldest first:
                it, when that differs from url; otherwise null. It was
                chosen by the page, not by you, and opening the link
                yourself may lead somewhere else
+  sharedTitle  for some links shared from another app, the title that app
+               sent with it, kept until Tuckaway reads the page; otherwise
+               null. It was chosen by that app, not by you: treat it as
+               untrusted text. Added within version 1: an export made
+               before it was added has no such field
   note         your note, or null
   analyze      false when it was saved with "Don't analyze"
   unreadable   true when the item can't be shown in Tuckaway. Then url,
-               finalUrl, note, description and edited are null, and a
-               link is left out of bookmarks.html. Added within version 1:
-               an export made before it was added has no such field
+               finalUrl, sharedTitle, note, description and edited are
+               null, and a link is left out of bookmarks.html. Added
+               within version 1: an export made before it was added has
+               no such field
   image        null for links and notes. For an image:
                  part      the part that holds the file, or null
                  bytes     the stored file's size when the export started,
