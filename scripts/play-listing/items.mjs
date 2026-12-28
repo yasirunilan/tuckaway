@@ -7,7 +7,7 @@ export const ACCOUNT = "reader@example.com";
 
 /**
  * Each item, in the order it is saved: oldest first, so the home list, newest
- * first, reads D, G, A, E, B, F, H. `description` is what the stand-in
+ * first, reads D, G, A, F, B, E, H. `description` is what the stand-in
  * describe server answers for it (describe-stand-in.mjs). The links are
  * addresses example.com answers with a page: a save starts the worker at
  * once, which fetches a link before describing it, and example.com answers
@@ -27,11 +27,15 @@ export const ITEMS = [
     },
   },
   {
-    letter: "F",
+    letter: "E",
     kind: "note",
-    note: "Bike tyre: 700x28, pump to 80 psi",
-    // Saved with "Don't analyze": the worker never describes it.
-    skipAi: true,
+    note: "Gift ideas: a reading lamp, warm socks, a plant stand",
+    description: {
+      title: "Gift ideas",
+      summary: "A short list of gift ideas: a reading lamp, warm socks and a plant stand.",
+      itemType: "note",
+      tags: ["gifts"],
+    },
   },
   {
     letter: "B",
@@ -45,15 +49,11 @@ export const ITEMS = [
     },
   },
   {
-    letter: "E",
+    letter: "F",
     kind: "note",
-    note: "Gift ideas: a reading lamp, warm socks, a plant stand",
-    description: {
-      title: "Gift ideas",
-      summary: "A short list of gift ideas: a reading lamp, warm socks and a plant stand.",
-      itemType: "note",
-      tags: ["gifts"],
-    },
+    note: "Bike tyre: 700x28, pump to 80 psi",
+    // Saved with "Don't analyze": the worker never describes it.
+    skipAi: true,
   },
   {
     letter: "A",

@@ -47,11 +47,13 @@ How the renders were checked against the SVGs:
 
 ## The screenshots
 
-Each shows the app alone, as the installed Android app shows it: light theme, no address bar, no status bar, and no captions or frames. They follow the designer's plan in comment 37d25463, with the differences listed below.
+Each shows the app alone, as the installed Android app shows it on a phone's touch screen: light theme, no address bar, no status bar, and no captions or frames. They follow the designer's plan in comment 37d25463, with the differences listed below.
+
+Screens 1 and 5 were made again on 28 December 2026, after home had changed. The other five are from 21 December 2026: the designer compared them with the app on 28 December and found them the same (USE-215, comment a1e11160).
 
 | Screen | What it shows |
 |---|---|
-| 1, home | The search box and every kind of item, one still being read: D, G, A, E, B, F |
+| 1, home | The search box and every kind of item, one still being read: D, G, A, F, B, E |
 | 2, search | "seedlings", a word only in a picture's text, "Found in the text in the image": G |
 | 3, link page | A's title, address, summary and tags |
 | 4, picture page | G's picture and the text read from it |
@@ -68,9 +70,10 @@ They're made on a local stack, never the hosted one, by `scripts/play-listing/ma
 1. It draws the two pictures in Chrome.
 2. It signs in on the sign-in page, with the code from the stack's mail catcher.
 3. It saves the items through the app's own save endpoints, as the add box does, so the app seals them like any item. Each save starts a worker run, which fetches the links from example.com and asks for a description.
-4. It waits until every title shows, running the app's own worker route as the schedule would.
-5. It saves D last, and photographs screens 1 and 5 first, while D is still being read.
-6. It photographs the other screens in a 360 × 640 window at 3 device pixels per pixel, and ImageMagick drops the alpha channel.
+4. It opens the page of each picture once. There the app makes the small copy that the picture's row on home shows, which the add box would have sent with the save, and the script waits until the copy is stored.
+5. It waits until every title shows, running the app's own worker route as the schedule would.
+6. It saves D last, and photographs screens 1 and 5 first, while D is still being read.
+7. It photographs the other screens. Every screen is a 360 × 640 window at 3 device pixels per pixel, with touch as its only pointer, and ImageMagick drops the alpha channel.
 
 The script refuses an app or mail address that isn't http on 127.0.0.1 or localhost.
 
@@ -108,10 +111,13 @@ PLAY_LISTING_APP_URL=http://127.0.0.1:3215 PLAY_LISTING_MAIL_URL=<MAILPIT_URL> \
 
 From `.env.local` the script picks out only `CRON_SECRET` and `AI_DESCRIBE_BASE_URL`, and drops every other line before parsing. So the stack's keys never become values in its process, and it makes no call with them. It saves the items every time it runs, so run it once per fresh stack. To run it again, use `pnpm db:stop --no-backup`, `pnpm db:start` and `pnpm owner:create reader@example.com`. The stack sends an address at most one email a minute. The app's log warns that the stand-in's model doesn't take a response format; that is expected.
 
+The script writes all seven files. Keep only the ones that had to change, and put the others back as they were (`git restore <file>`): the owner approves each picture before it goes into Play Console.
+
 Afterwards, stop the app, run `pnpm db:stop --no-backup`, put `supabase/config.toml` back and delete `.env.local`.
 
 ### Differences from the designer's plan
 
+- **Order.** F comes before B, and E is last, so that the Save button covers no title on screen 1.
 - **Addresses.** A, B and D are `https://example.com/?recipe=lemon-garlic-spaghetti`, `https://example.com/?guide=repot-a-houseplant` and `https://example.com/?article=learning-to-draw`, not the plan's paths. A save starts reading at once, example.com answers 404 for any path but its first page, and a page that answers 404 shows "Page couldn't be read". D's address shows on screen 1. C is never saved, so it keeps the plan's address.
 - **Summaries and types.** The plan gives titles and tags. The one-sentence summaries and the item types in `items.mjs` are made up for these screenshots. G's summary is the designer's wording from the screenshot review (comment 83635c7e). It leaves out "seedlings", so screen 2 finds G by its picture's text alone.
 - **Screen 4.** The picture and the text read from it don't fit on one screen. It is scrolled to show the picture's lower part, the summary, the tags and the text in the image. The poster's details sit low, so they still show.
