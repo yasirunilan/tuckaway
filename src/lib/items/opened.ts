@@ -272,11 +272,16 @@ function changed() {
   for (const watcher of watchers) watcher();
 }
 
-/** The item page deleted `owner`'s item. Anything noted for another account is dropped first. */
-export function noteDeleted(owner: string, id: string, mode: "announce" | "focus"): void {
+/**
+ * The item page, or a row's Delete, deleted `owner`'s item. Anything noted
+ * for another account is dropped first. With no `mode`, the item goes and
+ * the line stays as it is: home itself was left with the delete out, and
+ * shows the line once it is shown again (USE-351).
+ */
+export function noteDeleted(owner: string, id: string, mode: "announce" | "focus" | null): void {
   if (!isUuid(id)) return;
   deleted = { owner, ids: new Set([...(deleted?.owner === owner ? deleted.ids : []), id]) };
-  notice = { owner, mode };
+  if (mode) notice = { owner, mode };
   changed();
 }
 

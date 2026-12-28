@@ -4,12 +4,13 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { flushSync } from "react-dom";
 
 import { TrashIcon } from "@/components/icons";
-import { deletedFor, itemPath, noteDeleted, replacementPath } from "@/lib/items/opened";
+import { deletedFor, deletedNoticeFor, itemPath, noteDeleted, replacementPath } from "@/lib/items/opened";
 import { NAME_HAS_TITLE, rowTitle, sheetItemOf, type SheetItem } from "@/lib/items/row-delete";
 import { endTouch, moveTouch, revealOf, SETTLE_MS, startTouch, type Direction, type Point, type RowTouch } from "@/lib/items/row-swipe";
 import type { ListItem } from "@/lib/items/summary";
 
 import { DeleteSheet } from "./items/[id]/delete-item";
+import { usePageShown } from "./page-shown";
 import { noteRowSheet } from "./sheet-over-home";
 
 // The Delete on every row of home and of search results that is a link to
@@ -42,7 +43,7 @@ type Live = {
   scrolledAt: number;
   /** The touch and pen pointers down now. */
   fingers: Set<number>;
-  /** Whether the confirmation is open. */
+  /** Whether the confirmation is open, or was left with its delete out or its failure unseen and opens again by itself (USE-351). */
   sheet: boolean;
   /** Ends the swipe in progress, if any, and closes its row. */
   abort: (() => void) | null;
@@ -59,24 +60,35 @@ type Rows = {
   track(abort: () => void): void;
   /** Closes the open row at once, and ends a swipe in progress. */
   close(): void;
+  /** Whether a delete that was out as home was left says where focus goes as home is shown again (USE-351). */
+  holdsFocus(): boolean;
   live: { current: Readonly<Live> };
 };
 
 const RowsContext = createContext<Rows | null>(null);
 
 const NO_ROWS = () => {};
+const NOT_HELD = () => false;
 
 /** Closes the open row at once, and ends a swipe in progress: for a list read again, or a search that settled. The same function for as long as the list is drawn. */
 export function useCloseRows(): () => void {
   return useContext(RowsContext)?.close ?? NO_ROWS;
 }
 
+/** Tells, as home is shown again, whether a delete that was out as home was left says where focus goes (USE-351). The same function for as long as the list is drawn. */
+export function useRowHoldsFocus(): () => boolean {
+  return useContext(RowsContext)?.holdsFocus ?? NOT_HELD;
+}
+
 /** Whether an element can be seen: a page the router keeps is hidden, not removed. */
 const shown = (element: Element) => (element as HTMLElement).checkVisibility?.() ?? true;
 
-/** The links of the rows on screen, in order. */
-function rowLinks(): HTMLAnchorElement[] {
-  return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(shown);
+/** In a row that has a Delete. Only home's rows do, so this finds them while home is hidden too. */
+const deletable = (element: Element) => element.closest("[data-swipe-row]") !== null;
+
+/** The links of the rows on screen, in order, or of those that `which` picks. */
+function rowLinks(which = shown): HTMLAnchorElement[] {
+  return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(which);
 }
 
 /** Home's heading, as for any control that had focus and is gone (USE-188). Moving focus into the search box could raise the phone's keyboard. */
@@ -92,22 +104,20 @@ function rowDeleteOf(id: string): HTMLButtonElement | null {
 }
 
 /**
- * Where focus goes once the row of `id` is deleted, worked out while it is
- * still on screen: the row that takes its place, else the row above, else the
- * empty state's heading or "No matches", else home's heading. Home's heading
- * too when the row had already left the screen (a search settled behind the
- * sheet).
+ * Where focus goes once the row of `id` is deleted. The rows are read while
+ * it is still one of them, on screen or on a home that is hidden: the row
+ * that takes its place, else the row above, else the empty state's heading or
+ * "No matches", else home's heading. Home's heading too when the row had
+ * already left the screen (a search settled behind the sheet). Called once
+ * the delete is noted: a home shown again later may have lost more rows.
  */
-function focusAfterDelete(owner: string, id: string): () => void {
+function focusAfterDelete(owner: string, id: string, which = shown): () => void {
   const path = itemPath(id);
-  const paths = rowLinks().map((link) => link.getAttribute("href") ?? "");
+  const paths = rowLinks(which).map((link) => link.getAttribute("href") ?? "");
   if (!path || !paths.includes(path)) return focusHomeHeading;
-  const next = replacementPath(
-    paths.map((href) => ({ id: href.slice(href.lastIndexOf("/") + 1) })),
-    path,
-    new Set([...deletedFor(owner), id]),
-  );
+  const rows = paths.map((href) => ({ id: href.slice(href.lastIndexOf("/") + 1) }));
   return () => {
+    const next = replacementPath(rows, path, deletedFor(owner));
     const link = next ? rowLinks().find((element) => element.getAttribute("href") === next) : undefined;
     if (link) return link.focus({ preventScroll: true });
     const fallback = [...document.querySelectorAll<HTMLElement>(`main [${RETURN_FOCUS_FALLBACK}]`)].find(shown);
@@ -137,6 +147,12 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
   const live = useRef<Live>({ open: null, scrolledAt: -Infinity, fingers: new Set(), sheet: false, abort: null });
   // Set when the sheet closes because its item was deleted: focus then goes elsewhere.
   const deleted = useRef(false);
+  // Its delete is out, or its failure unseen (`DeleteSheet`).
+  const waitingRef = useRef(false);
+  const pageShown = usePageShown();
+  // A row's delete that was answered once home was left (USE-351): the item,
+  // and where focus goes, until home is shown again.
+  const late = useRef<{ id: string; focus: () => void } | null>(null);
 
   const setOpen = useCallback((id: string | null, slide: string | null) => {
     // A row let go after a short swipe was never open, and still slides back.
@@ -199,24 +215,57 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
     return () => noteRowSheet(false);
   }, [sheetOpen]);
 
-  // Leaving home (the router keeps it, hidden) closes the row and the sheet.
+  // Leaving home (the router keeps it, hidden) closes the row.
   useLayoutEffect(() => {
     const state = live.current;
     return () => {
       state.open = null;
-      state.sheet = false;
       // Nothing is set when nothing changes. As the list gives way to the
       // out-of-date notice, an update here would make React draw again at
       // once, and run the page's waiting effects in the same task: the add
       // sheet coming back would take focus before the notice's heading has
       // had it (USE-248).
       setOpened((now) => (now.id === null && now.sliding === null ? now : { id: null, sliding: null }));
-      setSheet(null);
     };
+  }, []);
+  // And the sheet, unless its delete is out or its failure unseen: that one
+  // is kept, and opens by itself once home is shown (USE-351). Its row stays
+  // closed then, as home closes it anyway when it reads its list again.
+  useLayoutEffect(
+    () => () => {
+      if (waitingRef.current) return;
+      live.current.sheet = false;
+      setSheet(null);
+    },
+    [],
+  );
+
+  // Home shown again after a row's delete was answered while it was hidden
+  // (USE-351): the row is gone, and "Item deleted." is drawn with it, here
+  // and not as the answer came, as only the home that asked says it. Strict
+  // Mode clears the line as home is shown (`useClearDeletedOnLeave`) and runs
+  // this again, so the answer is held until the task below. A line already
+  // there is a later delete's, whose own rules then hold.
+  useLayoutEffect(() => {
+    if (!late.current) return;
+    if (deletedNoticeFor(owner)) late.current = null;
+    else noteDeleted(owner, late.current.id, "announce");
+  }, [owner]);
+  // Focus goes as after any delete from a row, once every listener of the
+  // step that showed home has run, as home's own does (`useReturnFocus`).
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const answered = late.current;
+      late.current = null;
+      answered?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
   }, []);
 
   const ask = useCallback(
     (row: ListItem) => {
+      // Kept through the hide, a sheet is on its way open by itself.
+      if (live.current.sheet) return;
       // Fixed as it opens, from what the row knows now.
       const item = sheetItemOf(row);
       if (!item) return;
@@ -238,7 +287,12 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
     setOpen(null, null);
   }, [setOpen]);
 
-  const rows = useMemo(() => ({ open: opened.id, sliding: opened.sliding, setOpen, ask, track, close, live }), [opened, setOpen, ask, track, close]);
+  const holdsFocus = useCallback(() => live.current.sheet || late.current !== null, []);
+
+  const rows = useMemo(
+    () => ({ open: opened.id, sliding: opened.sliding, setOpen, ask, track, close, holdsFocus, live }),
+    [opened, setOpen, ask, track, close, holdsFocus],
+  );
 
   function closeSheet() {
     live.current.sheet = false;
@@ -254,11 +308,19 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
           owner={owner}
           backups={backups}
           open={sheet.open}
+          waitingRef={waitingRef}
           onCancel={closeSheet}
           onDeleted={() => {
             const id = sheet.item.id;
-            const focus = focusAfterDelete(owner, id);
             deleted.current = true;
+            // Home was left meanwhile (USE-351): the row goes, and the rest waits for home to be shown.
+            if (!pageShown()) {
+              late.current = { id, focus: focusAfterDelete(owner, id, deletable) };
+              noteDeleted(owner, id, null);
+              closeSheet();
+              return;
+            }
+            const focus = focusAfterDelete(owner, id);
             // The row goes at once, and home says "Item deleted." under the
             // search box, read out once. Drawn in this task, with the sheet's
             // effects, its dialog's close() among them, so focus moves straight
@@ -276,14 +338,14 @@ export function RowDeletes({ owner, backups, onAccountChanged, children }: RowDe
             live.current.sheet = false;
             onAccountChanged();
           }}
-          onClosed={() => {
+          onClosed={(options) => {
             if (deleted.current) return;
             // Closed without deleting: the row closes, and focus goes back to
             // its Delete, which shows the row open again for a keyboard.
             const id = sheet.item.id;
             setOpen(null, id);
             const button = rowDeleteOf(id);
-            if (button) button.focus();
+            if (button) button.focus(options);
             else focusHomeHeading();
           }}
         />

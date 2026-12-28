@@ -75,6 +75,42 @@ describe("the top bar", () => {
   });
 });
 
+describe("the app icon and the gear (USE-315)", () => {
+  const PAGES = [HomeTopBar, SettingsTopBar, ItemTopBar, TopBar];
+  const wordmark = (header: string) => header.match(/<a [^>]*aria-label="Tuckaway, home"[^>]*>([\s\S]*?)<\/a>/);
+
+  it("puts the 32px app icon before the word in the home link, which keeps its name, on every page and when the tab is out of date", () => {
+    for (const page of PAGES) {
+      for (const stale of [false, true]) {
+        const link = wordmark(bar(render(createElement(page), stale)).header);
+        expect(link?.[1]).toMatch(/^<svg width="32" height="32" viewBox="0 0 48 48" aria-hidden="true" focusable="false"[^>]*>[\s\S]*<\/svg>Tuckaway$/);
+        // 10px between the icon and the word, and the focus ring around the link: around both.
+        expect(link?.[0]).toMatch(/class="flex min-h-11 items-center gap-2\.5 [^"]*focus-visible:outline-2/);
+      }
+    }
+  });
+
+  it("puts a 20px gear before home's Settings, hidden from screen readers, 8px from the word", () => {
+    const settings = bar(render(createElement(HomeTopBar))).header.match(/<a [^>]*href="\/settings"[^>]*>([\s\S]*?)<\/a>/);
+    expect(settings?.[1]).toMatch(/^<svg width="20" height="20" viewBox="0 0 20 20" [^>]*aria-hidden="true" focusable="false"[^>]*>[\s\S]*<\/svg>Settings$/);
+    expect(settings?.[0]).toMatch(/class="inline-flex min-h-11 items-center gap-2 [^"]*text-muted/);
+  });
+
+  it("leaves Back as it was: its 16px arrow, 6px from the word, and no gear", () => {
+    for (const page of [SettingsTopBar, ItemTopBar]) {
+      const back = [...bar(render(createElement(page))).header.matchAll(/(<a [^>]*>)([\s\S]*?)<\/a>/g)].find(([, tag]) => !tag.includes("aria-label"));
+      expect(back?.[1]).toMatch(/class="inline-flex min-h-11 items-center gap-1\.5 /);
+      expect(back?.[2]).toMatch(/^<svg width="16" height="16" viewBox="0 0 20 20" [^>]*>[\s\S]*<\/svg>Back$/);
+    }
+  });
+
+  it("keeps room above and below the bar's line, so that a focus ring there stays on screen when the action wraps (USE-273)", () => {
+    for (const page of PAGES) {
+      expect(bar(render(createElement(page))).header).toMatch(/<div class="[^"]*\bmin-h-14\b[^"]*\bpy-1\b[^"]*">/);
+    }
+  });
+});
+
 describe("signing out", () => {
   const signOutForm = /<form[^>]*><button type="submit"[^>]*>Sign out<\/button><\/form>/;
 
