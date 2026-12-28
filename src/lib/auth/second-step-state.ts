@@ -205,13 +205,6 @@ export const APP_CODE_VIEWS = {
  */
 export const LOST_APP_SUMMARY = "Lost your authenticator app?";
 
-/**
- * Whether paragraph 4 says the removal takes at least 3 days. Only if the
- * owner approves USE-118's wait (its question 1), as email 2's sentence in
- * braces does: the owner's answer on USE-221 sets it.
- */
-export const LOST_APP_WAIT_APPROVED = false;
-
 /** Paragraph 1. */
 export const LOST_APP_FIRST = "If you also added Tuckaway to another device or a password manager, use the code from there.";
 
@@ -222,12 +215,10 @@ export const LOST_APP_ASK = {
   after: " from the address your account uses, and ask for the authenticator app to be removed. There are no backup codes.",
 } as const;
 
-/** Paragraphs 3 to 5. */
+/** Paragraphs 3 to 5. Paragraph 4's 3 days are the wait in "Requests about an account" (the owner's decision of 22 December 2026, USE-118). */
 export const LOST_APP_LATER = [
   "You'll then get a new email at that address asking you to confirm, with a reference to keep in your reply.",
-  LOST_APP_WAIT_APPROVED
-    ? "Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in."
-    : "Within 7 days of your reply, the authenticator app is removed from your account. You'll get an email when it's done. Then a code from your email is enough to sign in.",
+  "Within 7 days of your reply, the authenticator app is removed from your account. This takes at least 3 days. You'll get an email when it's done. Then a code from your email is enough to sign in.",
   "No one from Tuckaway will ask you for a sign-in code, so don't send one.",
 ] as const;
 
