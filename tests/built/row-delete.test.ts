@@ -19,6 +19,12 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   finger lifts goes from there to where it settles, over 180ms with the
 //   arriving curve, or at once with "reduce motion", whatever has focus
 //   (USE-318, look A's moment 13);
+// - the first tap after a quick sideways move works, on the Delete, on the
+//   row closed again and on a row whose Delete never showed: on Linux and
+//   Android, Chrome spends it on stopping the touch's glide unless the row
+//   has cancelled the touch's moves (USE-318). A Mac's Chrome never does, so
+//   there these cases pass either way;
+// - a finger that goes up from a row still scrolls the page;
 // - pressed, nothing in a Delete changes size or place: it is the row's own
 //   end, and doesn't shrink as a button does (look A's moments 2 and 3).
 //
@@ -335,6 +341,83 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
       await phone.waitFor(`document.querySelector("dialog[open]") === null && ${ON_DELETE}`, "the focus back on the row's Delete");
       expect(await phone.run(`document.querySelectorAll("[data-swipe-row]").length`), "every row is still there").toBe(rows);
     });
+  });
+
+  it("asks before it deletes at the first tap after a flick at a finger's pace", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      // About 160px in 105ms, and up without a rest. An Android emulator lost
+      // every tap after a swipe at this pace before the row cancelled the
+      // moves, but Chrome on Linux lost none after one much like it. So this
+      // passing doesn't show that Android is fixed: only a check there does.
+      await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+      for (const by of [9, 45, 85, 125, 160]) {
+        await new Promise((done) => setTimeout(done, 20));
+        await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x - by, y: from.y }] });
+      }
+      await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+      const at = (await phone.run(`(() => {
+        const box = document.querySelector("[data-swipe-row] [data-row-delete]").getBoundingClientRect();
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+      })()`)) as { x: number; y: number };
+      await phone.touch([at]);
+      await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
+    });
+  });
+
+  // The sideways moves that show no Delete start the same glide.
+  it.each([
+    ["toward its end", [[0, 0], [12, 0], [30, 0], [50, 0]]],
+    ["too slanted to be a swipe", [[0, 0], [-12, 8], [-30, 20], [-45, 30]]],
+  ])("opens its item at the first tap after a quick sideways move %s", async (_, steps) => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      await phone.touch(steps.map(([across, down]) => ({ x: from.x + across, y: from.y + down })));
+      expect(await phone.run("[window.__row.open || window.__row.settling, location.pathname]"), "no Delete, and still at home").toEqual([false, "/"]);
+      await phone.touch([from]);
+      await phone.waitFor(`location.pathname.startsWith("/items/")`, "the item's page");
+    });
+  });
+
+  it("closes again, and the next tap on it opens its item at once", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      const settled = `window.__row.settled && !document.querySelector("[data-swipe-row] [data-row-delete] > span").className.includes("transition-[translate]")`;
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+      await phone.waitFor(`window.__row.open && ${settled}`, "the swiped row to open and settle");
+      await phone.run("(window.__row.settling = window.__row.settled = false, true)");
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - 50 + by, y: from.y })));
+      await phone.waitFor(`${settled} && !document.querySelector("[data-swipe-row]").hasAttribute("data-row-open")`, "the row swiped back to close and settle");
+      await phone.touch([from]);
+      await phone.waitFor(`location.pathname.startsWith("/items/")`, "the item's page");
+    });
+  });
+
+  it("scrolls the page with a finger that goes up from it, and shows no Delete", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    const { x, y } = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+    expect(await phone.run("[scrollY, document.scrollingElement.scrollHeight > innerHeight + 60]"), "at the top, with room to scroll").toEqual([0, true]);
+    // Up and a little sideways, as a thumb goes.
+    await phone.touch([0, 9, 20, 40, 60, 80].map((by) => ({ x: x - Math.round(by / 4), y: y - by })));
+    await phone.waitFor("scrollY >= 40", "the page to scroll with the finger");
+    expect(await phone.run("window.__row.open || window.__row.settling"), "the row moved").toBe(false);
   });
 
   it("turns its own darker red at once while the open Delete is pressed, and nothing in it changes size", async () => {

@@ -15,7 +15,7 @@ import { AddControl } from "./add-control";
 import { DELETE_BACKUPS_SENTENCE, DELETE_PARAGRAPH, DELETE_PENDING_LINE, DELETE_PROVIDER_LINE } from "./items/[id]/delete-item";
 import { ItemList, LoadError } from "./item-list";
 import { HomeHeading, ItemRow } from "./item-row";
-import { RowDeletes } from "./row-delete";
+import { RowDeletes, SwipeRow } from "./row-delete";
 import { SaveProvider } from "./save-provider";
 import { focusWhenClosed } from "../../../tests/focus-when-gone";
 
@@ -836,6 +836,105 @@ describe("the swipe, on a touch screen", () => {
     home([A]);
     swipe(rowOf(A), 80);
     expect(isOpen(A)).toBe(false);
+  });
+});
+
+describe("the browser's own glide after a quick sideways move, which takes the next tap", () => {
+  /** The browser asks at each move of a touch, after its pointer event; true when the row keeps it. */
+  function touchMove(target: Element, ...points: [number, number][]): boolean {
+    const event = new Event("touchmove", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "touches", { value: points.map(([clientX, clientY]) => ({ clientX, clientY })) });
+    act(() => void target.dispatchEvent(event));
+    return event.defaultPrevented;
+  }
+  /** One finger that comes down at 500,100 on A and goes through `points`: what the row keeps of each move. */
+  function moves(points: [number, number][], kind = "touch"): boolean[] {
+    const at = (clock += 1_000);
+    pointer(rowOf(A), "pointerdown", 500, 100, { at, kind });
+    return points.map(([x, y], n) => {
+      pointer(rowOf(A), "pointermove", x, y, { at: at + 20 * (n + 1), kind });
+      return touchMove(rowOf(A), [x, y]);
+    });
+  }
+
+  it("is kept from starting by a swipe, from its first move on, which can come before it counts as a swipe", () => {
+    home([A]);
+    expect(moves([[491, 100], [470, 100], [440, 104]])).toEqual([true, true, true]);
+    expect(followed(A)).toBe("calc(100% - 60px) 0");
+  });
+
+  it("is kept from starting by a sideways move that shows no Delete either", () => {
+    home([A]);
+    // Toward the row's end, with the row closed; then too far off level for a swipe.
+    expect(moves([[509, 100], [560, 100]])).toEqual([true, true]);
+    pointer(rowOf(A), "pointerup", 560, 100);
+    expect(moves([[491, 106], [470, 120]])).toEqual([true, true]);
+    expect(isOpen(A)).toBe(false);
+  });
+
+  it("is kept from starting for the rest of a touch that set off sideways, wherever it goes then", () => {
+    home([A]);
+    expect(moves([[491, 100], [480, 160], [500, 260]])).toEqual([true, true, true]);
+  });
+
+  it("is kept from starting once the touch is a swipe, even one whose first few px went down", () => {
+    home([A]);
+    expect(moves([[495, 106], [470, 106]])).toEqual([false, true]);
+    expect(followed(A)).toBe("calc(100% - 30px) 0");
+  });
+
+  it("is kept from starting when home reads its list again in the middle of the swipe, which ends it", () => {
+    const list = (serverNow: number) =>
+      createElement(SaveProvider, null, createElement("main", null, createElement(HomeHeading), createElement(ItemList, { owner: OWNER, initial: { items: [A], nextCursor: null }, serverNow })));
+    heldFetch();
+    const view = render(list(NOW));
+    // The page can be given its first move only now that it is a swipe.
+    const at = (clock += 1_000);
+    pointer(rowOf(A), "pointerdown", 500, 100, { at });
+    pointer(rowOf(A), "pointermove", 440, 100, { at: at + 20 });
+    expect(touchMove(rowOf(A), [440, 100])).toBe(true);
+    expect(followed(A)).toBe("calc(100% - 60px) 0");
+    const kept = rowOf(A);
+    view.rerender(list(NOW + 60_000));
+    expect(rowOf(A)).toBe(kept);
+    expect(followed(A), "the swipe is over").toBe("");
+    pointer(rowOf(A), "pointermove", 420, 100, { at: at + 40 });
+    expect(touchMove(rowOf(A), [420, 100])).toBe(true);
+    // The next touch is asked about afresh.
+    pointer(rowOf(A), "pointerup", 420, 100, { at: at + 60 });
+    expect(touchMove(rowOf(A), [300, 100])).toBe(false);
+    expect(moves([[500, 60]])).toEqual([false]);
+  });
+
+  it("leaves the page a touch that goes up or down, whatever it does later, and shows no Delete", () => {
+    home([A]);
+    expect(moves([[500, 91], [500, 60], [300, 60]])).toEqual([false, false, false]);
+    pointer(rowOf(A), "pointerup", 300, 60);
+    expect(moves([[494, 109], [470, 160]])).toEqual([false, false]);
+    expect(isOpen(A)).toBe(false);
+  });
+
+  it("leaves the page a finger lying still, a second finger, and any touch where a mouse is the main pointer", () => {
+    home([A]);
+    expect(moves([[497, 101]])).toEqual([false]);
+    pointer(rowOf(A), "pointerup", 497, 101);
+    moves([[470, 100]]);
+    expect(touchMove(rowOf(A), [440, 100], [300, 200])).toBe(false);
+    pointer(rowOf(A), "pointerup", 470, 100);
+    pointing(true);
+    expect(moves([[470, 100]])).toEqual([false]);
+  });
+
+  it("is kept from starting on a row that became a link while it was shown", () => {
+    const list = (link: boolean) =>
+      createElement(RowDeletes, { owner: OWNER, backups: false, onAccountChanged() {} }, createElement("ul", null, createElement(SwipeRow, { item: A, link, className: "" } as ComponentProps<typeof SwipeRow>, createElement("a", { href: itemPath(A.id) }, "First made-up item"))));
+    const view = render(list(false));
+    const before = rowOf(A);
+    view.rerender(list(true));
+    expect(rowOf(A)).toBe(before);
+    expect(moves([[470, 100]])).toEqual([true]);
+    view.unmount();
+    expect(touchMove(before, [440, 100]), "gone with the row").toBe(false);
   });
 });
 

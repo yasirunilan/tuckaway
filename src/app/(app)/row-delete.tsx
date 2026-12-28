@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 import { TrashIcon } from "@/components/icons";
 import { deletedFor, deletedNoticeFor, itemPath, noteDeleted, replacementPath } from "@/lib/items/opened";
 import { NAME_HAS_TITLE, rowTitle, sheetItemOf, type SheetItem } from "@/lib/items/row-delete";
-import { endTouch, moveTouch, revealOf, SETTLE_MS, startTouch, type Direction, type Point, type RowTouch } from "@/lib/items/row-swipe";
+import { endTouch, goesSideways, moveTouch, revealOf, SETTLE_MS, startTouch, type Direction, type Point, type RowTouch } from "@/lib/items/row-swipe";
 import type { ListItem } from "@/lib/items/summary";
 
 import { DeleteSheet } from "./items/[id]/delete-item";
@@ -449,6 +449,10 @@ function LiveRow({
   );
   const button = useRef<HTMLButtonElement>(null);
   const tracked = useRef<Tracked | null>(null);
+  // Where the only finger down came down, and whether it goes sideways, once
+  // it has moved. Not part of `tracked`, which is over as soon as a swipe is
+  // ended early, by home reading its list again, while the finger still moves.
+  const heading = useRef<{ from: Point; sideways: boolean | null } | null>(null);
   // Until then, a click from a touch does not reach the row's link.
   const holdClicksUntil = useRef(-Infinity);
   // The part of the Delete that moves, and whether a finger moves it now and
@@ -501,6 +505,28 @@ function LiveRow({
     if (tracked.current?.touch.phase !== "swiping") follow(null);
   }, [lifts]);
 
+  // After a quick sideways move Chrome glides on, even here where nothing
+  // scrolls sideways, and on Linux and Android it spends the next tap on
+  // stopping that glide: the first tap on the Delete did nothing (USE-318,
+  // measured on Linux). It never glides after a move that the page has
+  // cancelled. Only a touch that sets off more sideways than up or down is
+  // cancelled, which `touch-pan-y` keeps from scrolling anyway: up and down
+  // stay the page's. React listens for `touchmove` without being able to
+  // cancel it, so this is the row's own listener.
+  useEffect(() => {
+    const element = row.current;
+    if (!link || !element) return;
+    const onTouchMove = (event: TouchEvent) => {
+      const finger = heading.current;
+      if (!finger || event.touches.length !== 1) return;
+      if (tracked.current?.touch.phase === "swiping") finger.sideways = true;
+      else finger.sideways ??= goesSideways(finger.from, { x: event.touches[0].clientX, y: event.touches[0].clientY });
+      if (finger.sideways && event.cancelable) event.preventDefault();
+    };
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => element.removeEventListener("touchmove", onTouchMove);
+  }, [link]);
+
   /** The touch is over: the row opens, closes, or (for a tap while a row was open) only closes the open row. */
   function finish(outcome: "open" | "close" | null, at: number) {
     const current = tracked.current;
@@ -522,6 +548,7 @@ function LiveRow({
 
   function onPointerDown(event: PointerEvent<HTMLLIElement>) {
     const live = rows.live.current;
+    if (event.pointerType !== "mouse") heading.current = null;
     // A mouse never swipes, nor does anything where the main pointer is a mouse or trackpad.
     if (event.pointerType === "mouse" || window.matchMedia(FINE_POINTER).matches) return;
     // A second finger never starts a swipe. A touch whose finger is up is over.
@@ -539,6 +566,7 @@ function LiveRow({
       anyOpen: live.open !== null,
       onShownDelete,
     };
+    heading.current = { from: point(event), sideways: null };
     rows.track(abort);
   }
 
@@ -564,12 +592,14 @@ function LiveRow({
   }
 
   function onPointerUp(event: PointerEvent<HTMLLIElement>) {
+    heading.current = null;
     const current = tracked.current;
     if (!current || event.pointerId !== current.pointer) return;
     finish(endTouch(current.touch, point(event), current.full, current.direction), event.timeStamp);
   }
 
   function onPointerCancel(event: PointerEvent<HTMLLIElement>) {
+    heading.current = null;
     const current = tracked.current;
     if (!current || event.pointerId !== current.pointer) return;
     // The system took the touch: a swipe ends, and the row closes.

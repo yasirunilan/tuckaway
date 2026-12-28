@@ -4413,6 +4413,7 @@ Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`
 | A touch starts within 24px of the screen's left or right edge | Never a row swipe. On a phone with gesture navigation it is Android's Back |
 | A touch starts within 150ms after the page last scrolled | It only stops the list. It never becomes a swipe |
 | The first 10px of movement | Decide the touch, once: a swipe when the movement so far is toward the row's start (left) and at least twice as far sideways as up or down. Anything else is a scroll or nothing, and the row does not move again during that touch |
+| A touch that sets off more sideways than up or down | Never scrolls the page, whether or not it becomes a swipe, and the next tap works at once (USE-318) |
 | Swiping | The Delete comes in from the row's end edge, its leading edge under the finger, over the row's end. It stops at its full width: no further travel and no full-swipe action. The row's pressed fill goes |
 | Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
 | Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |

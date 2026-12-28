@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AFTER_SCROLL_MS, DECIDE_PX, EDGE_PX, endTouch, FLICK_MS, FLICK_PX_PER_MS, isTap, moveTouch, revealOf, SETTLE_MS, SIDEWAYS, startTouch, type Direction, type Point, type RowTouch } from "./row-swipe";
+import { AFTER_SCROLL_MS, CLAIM_PX, DECIDE_PX, EDGE_PX, endTouch, FLICK_MS, FLICK_PX_PER_MS, goesSideways, isTap, moveTouch, revealOf, SETTLE_MS, SIDEWAYS, startTouch, type Direction, type Point, type RowTouch } from "./row-swipe";
 
 // The touch rules of docs/DESIGN.md "Delete from a row (USE-214)": the 24px
 // edges, the 150ms after a scroll, the first 10px at least twice as sideways
@@ -88,6 +88,31 @@ describe("the first 10px", () => {
   it("on a closed row, ignore a swipe toward the row's end (right): it only ever closes an open row", () => {
     expect(touch(at(200, 300, 0), [at(212, 300, 20)]).phase).toBe("ignored");
     expect(touch(at(200, 300, 0), [at(212, 300, 20)], { open: true }).phase).toBe("swiping");
+  });
+});
+
+describe("whether the page may scroll with the touch", () => {
+  const from = { x: 200, y: 300 };
+  const to = (across: number, down: number) => goesSideways(from, { x: from.x + across, y: from.y + down });
+
+  it("is answered from 6px across or down, before the 10px that decide a swipe", () => {
+    expect(CLAIM_PX).toBe(6);
+    for (const way of [-1, 1]) {
+      expect(to(way * 5, 0)).toBeNull();
+      expect(to(way * 6, 0)).toBe(true);
+      expect(to(way * 9, 0)).toBe(true);
+      expect(to(0, way * 5)).toBeNull();
+      expect(to(0, way * 6)).toBe(false);
+      expect(to(0, way * 9)).toBe(false);
+    }
+    expect(to(-5, 5), "7px in all, and still not 6px either way").toBeNull();
+  });
+
+  it("goes by the way it leans most, and leaves an even one to the page", () => {
+    expect(to(-9, 8)).toBe(true);
+    expect(to(-8, 9)).toBe(false);
+    expect(to(-8, 8)).toBe(false);
+    expect(to(6, 6)).toBe(false);
   });
 });
 
