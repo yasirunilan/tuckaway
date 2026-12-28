@@ -17,6 +17,7 @@ describe("what a sealed value is bound to (USE-134)", () => {
       "items.source_url",
       "items.final_url",
       "items.user_note",
+      "items.shared_title",
       "item_content.title",
       "item_content.summary",
       "item_content.item_type",

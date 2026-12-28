@@ -45,6 +45,11 @@ export default class StackRunner extends TestRunner {
     // Called for the file itself, then for each block in it.
     if (suite.file === suite) {
       const file = testFileOf(suite.file.filepath);
+      // In CI's built-app jobs, which name their part in BUILT_PART, the log
+      // shows when each file starts, beside the order the sequencer printed
+      // (vitest.config.mts, USE-345). GitHub stamps every line of a job's
+      // log with the time it came.
+      if (process.env.BUILT_PART) process.stdout.write(`${file} starts, in part ${process.env.BUILT_PART}\n`);
       const stop = lockModeOf(file) === "exclusive" ? stopOf(inject("stackRun")) : undefined;
       if (stop) {
         const note = skipNote(stop);

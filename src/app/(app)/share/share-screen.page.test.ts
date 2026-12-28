@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
-import type { ShareSaveResult } from "@/lib/share/save";
+import type { ShareSaveInput, ShareSaveResult } from "@/lib/share/save";
 
 import { defaultLocale } from "../../../../tests/default-locale";
 
@@ -20,12 +20,13 @@ import { ShareScreen } from "./share-screen";
 // coming back, and that one is drawn: in the check, while saving and on the
 // saved row.
 
-const saving = vi.hoisted(() => ({ answers: [] as ((result: ShareSaveResult) => void)[], ids: [] as string[] }));
+const saving = vi.hoisted(() => ({ answers: [] as ((result: ShareSaveResult) => void)[], ids: [] as string[], inputs: [] as ShareSaveInput[] }));
 // What the page sends is tested in src/lib/share/save.test.ts; here each save waits for the test's answer.
 vi.mock("@/lib/share/save", () => ({
-  saveShare: ({ id }: { id: string }) =>
+  saveShare: (input: ShareSaveInput) =>
     new Promise<ShareSaveResult>((resolve) => {
-      saving.ids.push(id);
+      saving.ids.push(input.id);
+      saving.inputs.push(input);
       saving.answers.push(resolve);
     }),
 }));
@@ -61,6 +62,7 @@ beforeEach(async () => {
   vi.useFakeTimers({ now: NOW });
   saving.answers = [];
   saving.ids = [];
+  saving.inputs = [];
   made = [];
   revoked = [];
   const create = URL.createObjectURL.bind(URL);
@@ -285,6 +287,66 @@ describe("saving without asking, by how the share page was reached", () => {
     await until(() => heading("Save this to Tuckaway?") !== null);
     await settle(5_000);
     expect(saving.answers).toHaveLength(0);
+  });
+
+  // USE-209: the title Chrome sent with a link goes only with a share saved
+  // without asking, on every try of it. A share the page asks about may come
+  // from a form on another website (threat 271).
+  describe("with the title its sharing app sent", () => {
+    beforeEach(async () => {
+      const storage = new FakeCacheStorage();
+      const cache = await storage.open(SHARE_CACHE);
+      const meta = { id: SHARE, receivedAt: NOW - 1000, title: "A shared page", text: "https://example.com/a", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 };
+      await cache.put(metaKey(SHARE), Response.json(meta));
+      vi.stubGlobal("caches", storage.asCacheStorage());
+    });
+
+    const link = { kind: "link", url: "https://example.com/a", sharedTitle: "A shared page" };
+
+    it("sends it when the share is saved without asking, and again with Try again and after the minute's wait", async () => {
+      installedWindow(ANDROID, 1);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(page("visible"));
+      await until(() => saving.answers.length === 1);
+      expect(saving.inputs[0]).toMatchObject({ what: link, withTitle: true });
+
+      await act(async () => saving.answers[0]({ outcome: "failed" }));
+      await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await until(() => saving.answers.length === 2);
+      expect(saving.inputs[1]).toMatchObject({ what: link, withTitle: true });
+
+      await act(async () => saving.answers[1]({ outcome: "slow_down", slowDown: { retryAfter: 60, resetsAt: "2026-12-10T12:01:00.000Z", forTheDay: false, at: NOW } }));
+      await settle(61_000);
+      await until(() => saving.answers.length === 3);
+      expect(saving.inputs[2]).toMatchObject({ what: link, withTitle: true });
+    });
+
+    it("never sends it when the page asked first, Try again included", async () => {
+      installedWindow(ANDROID, 0);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(page("visible"));
+      await until(() => heading("Save this to Tuckaway?") !== null);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await until(() => saving.answers.length === 1);
+      expect(saving.inputs[0]).toMatchObject({ what: link, withTitle: false });
+
+      await act(async () => saving.answers[0]({ outcome: "failed" }));
+      await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await until(() => saving.answers.length === 2);
+      expect(saving.inputs[1]).toMatchObject({ what: link, withTitle: false });
+    });
+
+    it("shows the address, not the title, in what was shared and on the saved row", async () => {
+      installedWindow(ANDROID, 1);
+      render(page("visible"));
+      await until(() => saving.answers.length === 1);
+      await act(async () => saving.answers[0]({ outcome: "saved", skipAi: false }));
+      await until(() => heading("Saved to Tuckaway") !== null);
+      expect(document.body.textContent).not.toContain("A shared page");
+      expect(document.body.textContent).toContain("example.com/a");
+    });
   });
 });
 

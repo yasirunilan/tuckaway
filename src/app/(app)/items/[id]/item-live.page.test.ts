@@ -59,6 +59,7 @@ function detail(change: Partial<ItemDetail> = {}): ItemDetail {
     createdAt: stamp(LOADED_AT - 60_000),
     skipAi: false,
     title: "A made-up note",
+    sharedTitle: null,
     titleChanged: false,
     tagsChanged: false,
     url: null,

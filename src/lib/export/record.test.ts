@@ -25,7 +25,7 @@ function row(change: Partial<ReadableExportRow> = {}): ReadableExportRow {
 describe("an item as the export writes it", () => {
   it("names exactly these fields, and nothing about the owner, the file, tokens or the worker", () => {
     const record = toExportRecord(toExportRow(row()), null);
-    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "finalUrl", "note", "analyze", "unreadable", "image", "description", "edited"]);
+    expect(Object.keys(record)).toEqual(["id", "kind", "status", "createdAt", "updatedAt", "url", "finalUrl", "sharedTitle", "note", "analyze", "unreadable", "image", "description", "edited"]);
     expect(Object.keys(record.description!)).toEqual(["title", "summary", "type", "tags", "text", "model", "updatedAt"]);
     expect(record).toEqual({
       id: ID,
@@ -35,6 +35,7 @@ describe("an item as the export writes it", () => {
       updatedAt: "2026-12-05T10:00:00.000000Z",
       url: "https://example.com/a",
       finalUrl: null,
+      sharedTitle: null,
       note: "my note",
       analyze: true,
       unreadable: false,
@@ -67,6 +68,23 @@ describe("an item as the export writes it", () => {
     expect(toExportRow(row({ skip_ai: true, final_url: "https://www.example.com/landing" })).finalUrl).toBe("https://www.example.com/landing");
     expect(EXPORT_COLUMNS.split(", ")).toContain("final_url_sealed");
     expect(exportRowReply.safeParse({ ...toExportRow(row()), finalUrl: 7 }).success).toBe(false);
+  });
+
+  it("writes the title a sharing app sent, for links only, whether the app shows it or not (USE-209)", () => {
+    expect(toExportRow(row({ shared_title: "A shared page" })).sharedTitle).toBe("A shared page");
+    // Exported with a description too, and for "don't analyze": it is not one.
+    expect(toExportRow(row({ shared_title: "A shared page", skip_ai: true })).sharedTitle).toBe("A shared page");
+    expect(toExportRow(row({ shared_title: null })).sharedTitle).toBeNull();
+    expect(toExportRow(row({ shared_title: "" })).sharedTitle).toBeNull();
+    expect(toExportRow(row()).sharedTitle).toBeNull();
+    expect(toExportRow(row({ kind: "note", shared_title: "A shared page" })).sharedTitle).toBeNull();
+    expect(EXPORT_COLUMNS.split(", ")).toContain("shared_title_sealed");
+    expect(exportRowReply.safeParse({ ...toExportRow(row({ shared_title: "A shared page" })) }).success).toBe(true);
+    expect(exportRowReply.safeParse({ ...toExportRow(row()), sharedTitle: 7 }).success).toBe(false);
+    const without: Record<string, unknown> = { ...toExportRow(row()) };
+    delete without.sharedTitle;
+    expect(exportRowReply.safeParse(without).success).toBe(false);
+    expect(toExportRecord(toExportRow(row({ shared_title: "A shared page" })), null).sharedTitle).toBe("A shared page");
   });
 
   it("writes an address for links only, and keeps the image's place for image items only", () => {
@@ -131,6 +149,7 @@ describe("an item whose saved content can't be read (USE-136)", () => {
       updatedAt: "2026-12-05T10:00:00.000000Z",
       url: null,
       finalUrl: null,
+      sharedTitle: null,
       note: null,
       analyze: false,
       unreadable: true,

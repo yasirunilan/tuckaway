@@ -163,7 +163,17 @@ export function ItemLoadError() {
  * found it finished (`noteSeen`).
  */
 function noteRow(owner: string, item: ItemDetail, options: { fresh?: boolean } = {}) {
-  const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
+  const source: ItemSource = {
+    id: item.id,
+    kind: item.kind,
+    status: item.status,
+    sourceUrl: item.url,
+    note: item.note,
+    skipAi: item.skipAi,
+    createdAt: item.createdAt,
+    title: item.title,
+    sharedTitle: item.sharedTitle,
+  };
   // An item that can't be read shows the same fixed state in its row (USE-136).
   const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
   const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;

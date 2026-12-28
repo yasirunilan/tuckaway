@@ -22,8 +22,14 @@ const USER = { id: SUB, aud: "authenticated", role: "authenticated", email: "bus
 const SESSION_COOKIE = "tuckaway-auth-token";
 
 const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-/** A token of the library's shape, made up here: HS256, so the library checks it with `/user`, which answers below. */
-const token = (exp: number) => `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: SUB, exp, iat: exp - 3600, aud: "authenticated", role: "authenticated", session_id: "s-1" })}.${part("signature")}`;
+const SESSION_ID = "22222222-2222-4222-8222-222222222222";
+/**
+ * A token of the service's shape, made up here: HS256, and the project's key
+ * set below is empty, as a project with legacy keys publishes. So the refresh
+ * guard checks its shape alone (USE-225), and the library checks it with
+ * `/user`, which answers below.
+ */
+const token = (exp: number) => `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: SUB, exp, iat: exp - 3600, aud: "authenticated", role: "authenticated", session_id: SESSION_ID })}.${part("signature")}`;
 const session = (expiresAt: number, refresh = "made-up-refresh") => ({ access_token: token(expiresAt), token_type: "bearer", expires_in: 3600, expires_at: expiresAt, refresh_token: refresh, user: USER });
 const cookieOf = (value: unknown) => `${SESSION_COOKIE}=base64-${part(value)}`;
 const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -41,6 +47,9 @@ const TOKEN_ANSWERS = {
 type Call = { method: string; url: URL };
 const net = {
   calls: [] as Call[],
+  // The refresh guard's fetches of the key set, counted apart: this file is
+  // about what the library asks (src/proxy-guard.test.ts counts them).
+  keyFetches: 0,
   token: TOKEN_ANSWERS.limited as () => Response,
   state: "live" as string,
   // Runs as the database is asked for the session's state.
@@ -55,6 +64,10 @@ beforeEach(() => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const method = (init?.method ?? "GET").toUpperCase();
+    if (url.origin === SUPABASE && url.pathname === "/auth/v1/.well-known/jwks.json") {
+      net.keyFetches += 1;
+      return json(200, { keys: [] });
+    }
     net.calls.push({ method, url });
     if (url.origin !== SUPABASE) throw new Error(`unexpected call to ${url.origin}`);
     if (url.pathname === "/auth/v1/token") return net.token();

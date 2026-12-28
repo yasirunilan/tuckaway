@@ -46,14 +46,14 @@ describe("a share's save at one of the account's limits (USE-102)", () => {
     ],
   ])("brings back the limit for %s, with its number, so the page can say it and not offer Try again", async (_what, what, replies) => {
     const { fetcher } = fakeFetch(replies);
-    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
+    expect(await saveShare({ what, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
   });
 });
 
 describe("a share's save", () => {
   // The owner's setting decides (USE-25): a share never says whether to analyze.
   it.each<[string, Saveable, Response[]]>([
-    ["a link", { kind: "link", url: "https://example.com/" }, [saved()]],
+    ["a link", { kind: "link", url: "https://example.com/", sharedTitle: null }, [saved()]],
     ["a note", { kind: "note", note: "n" }, [saved()]],
     [
       "an image",
@@ -62,7 +62,7 @@ describe("a share's save", () => {
     ],
   ])("of %s sends no skipAi, uses the share's id, and names the page's account", async (_what, what, replies) => {
     const { fetcher, calls } = fakeFetch(replies);
-    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(await saveShare({ what, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
     for (const call of calls) {
       if (call.body instanceof Blob) continue;
       expect(call.body).not.toHaveProperty("skipAi");
@@ -73,12 +73,13 @@ describe("a share's save", () => {
 
   // USE-172: a share's page is often left at once; the save goes on.
   it.each<[string, Saveable]>([
-    ["a link", { kind: "link", url: "https://example.com/" }],
+    ["a link", { kind: "link", url: "https://example.com/", sharedTitle: null }],
+    ["a link with its shared title", { kind: "link", url: "https://example.com/", sharedTitle: "A made-up title" }],
     ["a note", { kind: "note", note: "n" }],
   ])("of %s goes with keepalive, so it can finish if the page closes", async (_what, what) => {
     const sent: RequestInit[] = [];
     const fetcher: Fetcher = async (_url, init) => (sent.push(init), saved());
-    expect(await saveShare({ what, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(await saveShare({ what, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
     expect(sent.map((init) => init.keepalive)).toEqual([true]);
   });
 
@@ -86,7 +87,7 @@ describe("a share's save", () => {
     const sent: RequestInit[] = [];
     const replies = [uploaded(), saved()];
     const fetcher: Fetcher = async (_url, init) => (sent.push(init), replies.shift()!);
-    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: null });
     expect(sent.map((init) => init.keepalive ?? false)).toEqual([false, false]);
   });
 
@@ -100,22 +101,47 @@ describe("a share's save", () => {
     ["x", null],
   ])("reads whether the item will be analyzed from the server's reply %j only when it says true or false", async (reply, stored) => {
     const { fetcher } = fakeFetch([saved(reply)]);
-    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
+    expect(await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: stored });
   });
 
   it("reads it from the confirm step of an image", async () => {
     const { fetcher } = fakeFetch([uploaded(), saved({ id: ID, status: "saved", skipAi: true })]);
-    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: true });
+    expect(await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "saved", skipAi: true });
   });
 
   it("passes on a refusal and never reports it as saved", async () => {
     const { fetcher } = fakeFetch([Response.json({ error: "account_changed" }, { status: 409 })]);
-    expect(await saveShare({ what: { kind: "link", url: "https://example.com/" }, id: ID, owner: OWNER, fetcher, image: ready })).toEqual({ outcome: "account_changed" });
+    expect(await saveShare({ what: { kind: "link", url: "https://example.com/", sharedTitle: null }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready })).toEqual({ outcome: "account_changed" });
+  });
+
+  it("sends a link's shared title only when the share was saved without asking (USE-209)", async () => {
+    const link: Saveable = { kind: "link", url: "https://example.com/", sharedTitle: "A page" };
+    const asked = fakeFetch([saved()]);
+    await saveShare({ what: link, id: ID, owner: OWNER, withTitle: true, fetcher: asked.fetcher, image: ready });
+    expect(asked.calls[0].body).toEqual({ kind: "link", id: ID, url: "https://example.com/", sharedTitle: "A page" });
+
+    const unasked = fakeFetch([saved()]);
+    await saveShare({ what: link, id: ID, owner: OWNER, withTitle: false, fetcher: unasked.fetcher, image: ready });
+    expect(unasked.calls[0].body).toEqual({ kind: "link", id: ID, url: "https://example.com/" });
+
+    const none = fakeFetch([saved()]);
+    await saveShare({ what: { ...link, sharedTitle: null }, id: ID, owner: OWNER, withTitle: true, fetcher: none.fetcher, image: ready });
+    expect(none.calls[0].body).toEqual({ kind: "link", id: ID, url: "https://example.com/" });
+  });
+
+  it("sends no title with a note or an image (USE-209)", async () => {
+    const { fetcher, calls } = fakeFetch([saved(), uploaded(), saved()]);
+    await saveShare({ what: { kind: "note", note: "n" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready });
+    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: ready });
+    for (const call of calls) {
+      if (call.body instanceof Blob) continue;
+      expect(call.body).not.toHaveProperty("sharedTitle");
+    }
   });
 
   it("uploads nothing for a picture that cannot be made ready", async () => {
     const { fetcher, calls } = fakeFetch([]);
-    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: async () => ({ ok: false, cause: "too_large" }) });
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: async () => ({ ok: false, cause: "too_large" }) });
     expect(result).toEqual({ outcome: "unusable_image", cause: "too_large" });
     expect(calls).toEqual([]);
   });
@@ -172,7 +198,7 @@ describe("a share's small copy (USE-115)", () => {
 
   it("is sent once the picture is saved, before the share answers Saved, and its answer changes nothing", async () => {
     const { fetcher, calls } = fakeFetch([uploaded(), saved(), Response.json({ error: "storage_full" }, { status: 429 })]);
-    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    const result = await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: withSmall });
     expect(result.outcome).toBe("saved");
     expect(calls.map((call) => call.url)).toEqual([`/api/capture/upload?id=${ID}`, "/api/capture", `/api/items/${ID}/small-image`]);
     expect(calls[2].body).toBe(SMALL.blob);
@@ -180,7 +206,7 @@ describe("a share's small copy (USE-115)", () => {
 
   it("is not sent when the save was refused", async () => {
     const { fetcher, calls } = fakeFetch([uploaded(), Response.json({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" }, { status: 429 })]);
-    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, fetcher, image: withSmall });
+    await saveShare({ what: { kind: "image" }, id: ID, owner: OWNER, withTitle: true, fetcher, image: withSmall });
     expect(calls).toHaveLength(2);
   });
 });
