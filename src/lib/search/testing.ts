@@ -133,16 +133,17 @@ export function stubClient(script: Script = {}): { client: SupabaseClient; calls
 export const ROW_OWNER = "11111111-1111-4111-8111-111111111111";
 
 /**
- * A row as `search_sealed_items` returns it since USE-143: sealed values
- * only. A link's `source_url`, a note's `user_note`, `owner_title` and
- * `ai_title` given in `change` are sealed with `stubKey(owner)` for the row's
- * own id, as the app stores them; null leaves the sealed column null.
+ * A row as `search_sealed_items` returns it since USE-209: sealed values
+ * only. A link's `source_url`, a note's `user_note`, `owner_title`,
+ * `ai_title` and a link's `shared_title` given in `change` are sealed with
+ * `stubKey(owner)` for the row's own id, as the app stores them; null leaves
+ * the sealed column null.
  */
 export function row(change: Record<string, unknown> = {}, owner: string = ROW_OWNER) {
-  const { source_url = null, user_note = "a note", owner_title = null, ai_title = null, ...rest } = change;
+  const { source_url = null, user_note = "a note", owner_title = null, ai_title = null, shared_title = null, ...rest } = change;
   const id = (rest.id as string | undefined) ?? crypto.randomUUID();
   const key = stubKey(owner);
-  const seal = (field: "items.source_url" | "items.user_note" | "item_content.owner_title" | "item_content.title", value: unknown) =>
+  const seal = (field: "items.source_url" | "items.user_note" | "items.shared_title" | "item_content.owner_title" | "item_content.title", value: unknown) =>
     typeof value === "string" ? sealText(key, field, id, value) : null;
   return {
     id,
@@ -157,6 +158,8 @@ export function row(change: Record<string, unknown> = {}, owner: string = ROW_OW
     user_note_sealed: seal("items.user_note", user_note),
     owner_title_sealed: seal("item_content.owner_title", owner_title),
     title_sealed: seal("item_content.title", ai_title),
+    read_failure: null,
+    shared_title_sealed: seal("items.shared_title", shared_title),
     ...rest,
   };
 }

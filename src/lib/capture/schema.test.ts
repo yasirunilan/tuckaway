@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES } from "./schema";
+import { MAX_FILE_BYTES, MAX_SHARED_TITLE_LENGTH, parseCapture, parseUploadTarget, VALIDATION_MESSAGES } from "./schema";
 
 /** The upload's address and type, as the upload route reads them (USE-101). */
 const target = (query: string, type: string | null = "image/png") => parseUploadTarget(new URL(`https://tuckaway.example/api/capture/upload${query}`), type);
@@ -277,6 +277,48 @@ describe("parseCapture: an image's import (USE-24)", () => {
     expect(code(parseCapture({ kind: "link", url: "https://example.com/", importId: IMPORT }))).toBe("unknown_field");
     expect(code(parseCapture({ kind: "note", note: "n", importId: IMPORT }))).toBe("unknown_field");
     expect(code(target(`?importId=${IMPORT}`))).toBe("unknown_field");
+  });
+});
+
+describe("parseCapture: a link's shared title (USE-209)", () => {
+  const link = { kind: "link", url: "https://example.com/" };
+
+  it("accepts text of up to 1,000 UTF-16 units on a session's link, as sent: the save cleans it", () => {
+    expect(MAX_SHARED_TITLE_LENGTH).toBe(1000);
+    expect(value(parseCapture({ ...link, sharedTitle: " A page\n" }))).toEqual({ ...link, sharedTitle: " A page\n" });
+    expect(value(parseCapture({ ...link, sharedTitle: "" }))).toMatchObject({ sharedTitle: "" });
+    expect(value(parseCapture({ ...link, sharedTitle: "x".repeat(1000) }))).toMatchObject({ sharedTitle: "x".repeat(1000) });
+    expect(value(parseCapture({ ...link, sharedTitle: "😀".repeat(500) }))).toMatchObject({ sharedTitle: "😀".repeat(500) });
+    expect(value(parseCapture(link))).not.toHaveProperty("sharedTitle");
+    expect(value(parseCapture({ ...link, sharedTitle: "A page" }, "session"))).toMatchObject({ sharedTitle: "A page" });
+  });
+
+  it.each([
+    ["1,001 units", "x".repeat(1001)],
+    ["501 emoji", "😀".repeat(501)],
+    ["a number", 7],
+    ["null", null],
+    ["a list", ["A page"]],
+    ["an object", { text: "A page" }],
+  ])("refuses %s as invalid_title", (_what, sharedTitle) => {
+    expect(code(parseCapture({ ...link, sharedTitle }))).toBe("invalid_title");
+  });
+
+  it("is refused as an unknown field on a note or an image", () => {
+    expect(code(parseCapture({ kind: "note", note: "n", sharedTitle: "A page" }))).toBe("unknown_field");
+    expect(code(parseCapture({ kind: "image", id: ID, contentType: "image/png", sharedTitle: "A page" }))).toBe("unknown_field");
+  });
+
+  it("is refused from a capture token as any unlisted field is, whatever its value, after a bad listed field", () => {
+    for (const sharedTitle of ["A page", "", 7, "x".repeat(5000)]) {
+      expect(code(parseCapture({ ...link, sharedTitle }, "token"))).toBe("unknown_field");
+    }
+    expect(code(parseCapture({ kind: "link", url: "not a link", sharedTitle: "A page" }, "token"))).toBe("invalid_url");
+    expect(value(parseCapture(link, "token"))).toEqual(link);
+  });
+
+  it("has a message that names the field and the limit, and nothing sent", () => {
+    expect(VALIDATION_MESSAGES.invalid_title).toBe('"sharedTitle" must be text of at most 1,000 characters.');
   });
 });
 
