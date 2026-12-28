@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { createElement, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BUSY_DELETE_ITEM_TEXT } from "@/lib/auth/busy-words";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { deletedFor, itemPath, noteDeleted, resetOpened } from "@/lib/items/opened";
 import { toListItem, unreadableListItem, type ItemSource, type ListItem } from "@/lib/items/summary";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
@@ -478,6 +480,26 @@ describe("after deleting from a row", () => {
     expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Delete" }));
     expect(linkTo(A)).toBeDefined();
     expect(deletedFor(OWNER).size).toBe(0);
+  });
+
+  // Tuckaway busy (USE-226) says that nothing was deleted, and nothing changes behind the confirmation (USE-351).
+  it.each(["home", "search results"])("keeps the row, focus in the confirmation and the count when Tuckaway is busy: %s", async (where) => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    if (where === "home") home([A, B, C]);
+    else home([A, B, C], { search: { ...results([A, B, C]), announcement: "3 matches" } });
+    const said = status();
+    await user.click(deleteOf(B));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await network.answer(sessionBusyResponse());
+    const sheet = screen.getByRole("alertdialog");
+    expect((sheet as HTMLDialogElement).open).toBe(true);
+    expect(within(sheet).getByRole("alert").textContent).toContain(BUSY_DELETE_ITEM_TEXT);
+    expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Delete" }));
+    expect([A, B, C].map((item) => rowOf(item).isConnected)).toEqual([true, true, true]);
+    expect(deletedFor(OWNER).size).toBe(0);
+    expect(status()).toBe(said);
+    if (where === "search results") expect(screen.getByRole("heading", { name: "3 matches" })).toBeDefined();
   });
 
   it("shows the out-of-date notice, saying the item wasn't deleted, when the session is another account's", async () => {

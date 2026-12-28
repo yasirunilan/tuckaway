@@ -4282,8 +4282,10 @@ Contents, top to bottom:
 - **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
 - **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
 - **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
-- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. It never moves the owner off the page they went to (USE-201):
+- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. Its answer lands as if the owner had never left, but only on the item page, and only once that page is shown. It never moves the owner off the page they went to (USE-201):
+  - **Opened again while the delete is out:** as soon as the page is shown again, by Forward or from its row, the sheet opens by itself and shows "Deleting…". It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs.
   - **Deleted** with the page shown: as the table says. With the page hidden, home leaves the row out and shows the "Item deleted." line, read out once from its polite status region and never focused. Focus moves only if it was in that row: to the row now in its place, else the row above, else the empty state's heading or the "No matches" line, as rule 3 of [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188) says for a row that is gone. In search results the count line drops by one and nothing else is said. If home is hidden too, this happens when home is shown again, as after any delete in this visit. The item page, shown again, says "Page not found".
+  - **A failure,** Tuckaway being busy included (B30): with the sheet open, as the table says. With it closed, the sheet opens by itself as it stays after that failure, as soon as the item page is shown: at once, or when the page is shown again. The failure's words are read out once, and focus goes where opening puts it, "Cancel", as in every confirmation of something that cannot be undone. Until then the row stays on home. If another sheet is open on the page then, it opens when that one closes. It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Delete item" while the page change runs. A page the app drew afresh shows the item and nothing else.
 
 ### After deleting
 
@@ -4322,7 +4324,7 @@ None of these says the item was deleted: the same answer is given for an id used
 
 ### Focus and announcements
 
-- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description. Opened again while "Deleting…" shows, focus goes to "Deleting…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without deleting.** Focus returns to "Delete item", or to the row's Delete when the sheet was opened from a row (USE-214).
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
@@ -4485,7 +4487,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 | The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
 | Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
 | Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
-| A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
+| A failure, Tuckaway being busy included, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region. When busy, it is B30 (USE-226) |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
 | The row goes while its Delete has focus and no sheet is open: a delete that an item page left running finishes, or home reads its list again | As for any row that is gone (USE-188, rule 3): the link of the row now in its place, else the row above, else the empty state's heading or the "No matches" heading | After a delete, "Item deleted." once. Otherwise nothing |
 | The row left the screen while the sheet was open (a search settled behind it) | Home's heading "Saved items", as for any control that had focus and is gone (USE-188): hidden from view, focused by script only, with no outline, and the page doesn't move | After a delete, "Item deleted." |
@@ -4499,6 +4501,12 @@ Never in an announcement or an attribute: the item's title, its address, its not
 - **Search results:** the count drops by one ("3 matches" becomes "2 matches") without searching again; with no match left, "No matches" shows. The same line shows under the search box.
 - **History** is not changed. Back goes where it went before.
 - The import row is not refreshed and other tabs are not told, as after any delete.
+- **Leaving home while "Deleting…" shows** (USE-201). Home is left as with any sheet open, and the delete carries on. Its answer lands as if the owner had never left, but only on home, and only once home is shown, as for the item page's sheet ([Delete an item (USE-45)](#delete-an-item-use-45), its answers). Nothing opens, moves or is said on the page the owner went to:
+  - **Opened again while the delete is out:** as soon as home is shown again, the sheet opens by itself and shows "Deleting…", with focus on "Deleting…".
+  - **Deleted:** once home is shown, as above and as the table's "Deleted" row says. The row is gone, "Item deleted." shows and is read out once, and focus goes as that row says. Nothing moves or is said while home is hidden.
+  - **A failure,** Tuckaway being busy included (B30): as soon as home is shown, the sheet opens by itself as it stays after that failure. Its words are read out once, and focus goes to "Cancel". Until then the row stays.
+  - **How it opens:** as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself. While the page change runs, focus is on the row's Delete, as after the sheet closes, or on home's heading "Saved items" if the row is no longer on screen.
+  - **A home the app drew afresh** shows the list as it is and nothing else.
 
 ### Rows with no Delete
 

@@ -1,10 +1,10 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Component, createElement, StrictMode, Suspense, use, type ActivityProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
+import { BUSY_DELETE_ITEM_TEXT, BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { ItemDetail } from "@/lib/items/detail";
 import { resetLiveHalt } from "@/lib/items/live";
@@ -48,6 +48,8 @@ const NEW_TITLE = "A made-up new title";
 /** A title given to the item somewhere else while its page was hidden. */
 const ELSEWHERE = "A made-up title from another device";
 const SAVE_FAILED = "Couldn't save your changes. Something went wrong on our side. Try again.";
+const DELETE_FAILED = "Couldn't delete this item. It is still saved. Something went wrong on our side. Try again.";
+const SIGNED_OUT = "You've been signed out, so this item wasn't deleted. Sign in again to continue.";
 
 function detail(change: Partial<ItemDetail> = {}): ItemDetail {
   return {
@@ -155,7 +157,13 @@ beforeEach(() => {
   });
 });
 
+// Everything goes after each case, also what a failing one leaves: a sheet
+// of its own still open would hold back every sheet that opens by itself in
+// the cases after it. The pages go first, while the clock and the dialog's
+// close() are still the test's.
 afterEach(() => {
+  cleanup();
+  document.body.replaceChildren();
   delete (document as { activeViewTransition?: unknown }).activeViewTransition;
   document.documentElement.removeAttribute(STEP_MARK);
   vi.restoreAllMocks();
@@ -355,6 +363,210 @@ describe.each([
       expect(router.replace).toHaveBeenCalledWith("/", { transitionTypes: BACK_CHANGE });
       expect(router.back).not.toHaveBeenCalled();
       expect(deletedNoticeFor(OWNER)?.mode).toBe("focus");
+    });
+  });
+
+  // USE-351: the confirmation keeps a delete that is out, or a failure not
+  // yet seen, through the hide, and opens by itself once the page is shown.
+  describe("a delete's confirmation", () => {
+    const confirmation = () => {
+      const sheets = openDialogs();
+      expect(sheets).toHaveLength(1);
+      expect(within(sheets[0]).getByRole("heading", { name: "Delete this item?" })).toBeTruthy();
+      return sheets[0];
+    };
+    const alertIn = (sheet: HTMLElement) => within(sheet).getByRole("alert");
+
+    it.each([
+      ["by Forward", (view: ReturnType<typeof render>) => go(view, "visible", ITEM)],
+      ["from its row", tapRow],
+    ])("opened again %s while the delete is out: it opens by itself on Deleting…, sends no second delete, and the answer lands in it", async (_how, showAgain) => {
+      const network = heldFetch();
+      const view = open(true, ROW);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+
+      await showAgain(view);
+      const sheet = confirmation();
+      const danger = within(sheet).getByRole("button", { name: "Deleting…" });
+      expect(document.activeElement).toBe(danger);
+      // Nothing in it sends a second delete, and nothing closes it.
+      await user().click(danger);
+      await user().keyboard("{Enter}{Escape}");
+      await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+      await user().click(within(sheet).getByRole("button", { name: "Close" }));
+      expect(confirmation()).toBe(sheet);
+      expect(network.stub).toHaveBeenCalledTimes(1);
+
+      act(() => danger.focus());
+      await network.answer(sessionBusyResponse());
+      expect(confirmation()).toBe(sheet);
+      expect(alertIn(sheet).textContent).toContain(BUSY_DELETE_ITEM_TEXT);
+      expect(danger.textContent).toBe("Delete");
+      expect(document.activeElement).toBe(danger);
+      noNavigation();
+    });
+
+    it("opened again while the delete is out, which then succeeds: one step back, as from a page never left", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      confirmation();
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      expect(openDialogs()).toEqual([]);
+      expect(router.back).toHaveBeenCalledTimes(1);
+      expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+    });
+
+    it.each([
+      ["a server error", () => new Response("down", { status: 500 }), DELETE_FAILED],
+      ["Tuckaway being busy (B30)", () => sessionBusyResponse(), BUSY_DELETE_ITEM_TEXT],
+      ["the session ended", () => Response.json({ error: "signed_out" }, { status: 401 }), SIGNED_OUT],
+    ])("failing with %s while the page is hidden: nothing opens there; shown again, it opens by itself on Cancel, and its words go in a moment after", async (_how, failure, words) => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      const elsewhere = document.createElement("button");
+      document.body.append(elsewhere);
+      elsewhere.focus();
+      await network.answer(failure());
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(elsewhere);
+      noNavigation();
+      expect(deletedFor(OWNER).has(ID)).toBe(false);
+
+      await go(view, "visible", ITEM);
+      const sheet = confirmation();
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
+      expect(alertIn(sheet).textContent).toBe("");
+      await wait(100);
+      expect(alertIn(sheet).textContent).toContain(words);
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
+
+      // Seen and closed, it is not kept again, nor is a sheet opened afresh and left.
+      await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+      expect(openDialogs()).toEqual([]);
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete item" }));
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      await user().click(screen.getByRole("button", { name: "Delete item" }));
+      expect(alertIn(confirmation()).textContent).toBe("");
+      expect(document.activeElement?.textContent).toBe("Cancel");
+      await go(view, "hidden", "/");
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+    });
+
+    it("failing while hidden: Delete in the sheet that opened by itself tries again", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "visible", ITEM);
+      await wait(100);
+      await user().click(within(confirmation()).getByRole("button", { name: "Delete" }));
+      expect(network.stub).toHaveBeenCalledTimes(2);
+      expect(alertIn(confirmation()).textContent).toBe("");
+      await network.answer(reply({ result: "deleted", owner: OWNER }));
+      expect(router.back).toHaveBeenCalledTimes(1);
+    });
+
+    it("failing while hidden, shown, and left again with the failure unanswered: it opens by itself again", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "visible", ITEM);
+      await wait(100);
+      confirmation();
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+      await go(view, "visible", ITEM);
+      const sheet = confirmation();
+      expect(alertIn(sheet).textContent).toBe("");
+      await wait(100);
+      expect(alertIn(sheet).textContent).toContain(BUSY_DELETE_ITEM_TEXT);
+    });
+
+    it("failing between Back's change of address and the hide: shown again, it opens by itself with the failure", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      window.history.replaceState(null, "", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "hidden", "/");
+      expect(openDialogs()).toEqual([]);
+      await go(view, "visible", ITEM);
+      const sheet = confirmation();
+      await wait(100);
+      expect(alertIn(sheet).textContent).toContain(BUSY_DELETE_ITEM_TEXT);
+    });
+
+    it("waits for the page change, with focus on Delete item meanwhile, and a failure that lands then shows as it opens", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      const end = linkChange();
+      await go(view, "visible", ITEM);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      const opener = screen.getByRole("button", { name: "Delete item" });
+      expect(document.activeElement).toBe(opener);
+      // Pressed meanwhile, it opens nothing sooner and sends nothing.
+      await user().click(opener);
+      expect(openDialogs()).toEqual([]);
+      await network.answer(sessionBusyResponse());
+      expect(openDialogs()).toEqual([]);
+
+      await end();
+      const sheet = confirmation();
+      expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
+      expect(alertIn(sheet).textContent).toBe("");
+      await wait(100);
+      expect(alertIn(sheet).textContent).toContain(BUSY_DELETE_ITEM_TEXT);
+      expect(network.stub).toHaveBeenCalledTimes(1);
+    });
+
+    it("Back and Forward within a frame while the delete is out: the hide's close event, come once the page is shown, leaves it to open by itself", async () => {
+      heldFetch();
+      const view = open(true);
+      await deleteIt();
+      const end = linkChange();
+      await act(async () => {
+        window.history.replaceState(null, "", "/");
+        flushSync(() => view.rerender(page("hidden")));
+        window.history.replaceState(null, "", ITEM);
+        flushSync(() => view.rerender(page("visible")));
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      // The close event has come, and the page change still runs.
+      expect(openDialogs()).toEqual([]);
+      await end();
+      expect(document.activeElement?.textContent).toBe("Deleting…");
+      confirmation();
+    });
+
+    it("a page the app drew afresh shows the item and nothing else", async () => {
+      const network = heldFetch();
+      const view = open(true);
+      await deleteIt();
+      await go(view, "hidden", "/");
+      await network.answer(sessionBusyResponse());
+      await go(view, "visible", ITEM, 1);
+      await wait(1_000);
+      expect(openDialogs()).toEqual([]);
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
     });
   });
 
