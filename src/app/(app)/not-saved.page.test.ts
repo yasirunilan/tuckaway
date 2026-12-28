@@ -113,7 +113,7 @@ async function add(user: ReturnType<typeof userEvent.setup>, text: string) {
 
 /** What the save's own live region last read out, without the mark that makes a repeat heard. It follows the sheet. */
 const said = () => document.querySelector("dialog + p[role=status]")?.textContent?.trim();
-/** Waits until it says `words`: an answer that comes as the sheet closes is said once that second is up (USE-358). */
+/** Waits until it says `words`: an answer that comes as the sheet closes is said once `LANDING_MS` is up (USE-358). */
 const says = (words: string) => waitFor(() => expect(said()).toBe(words), { timeout: LANDING_MS + 2000 });
 /** Each row's title, in the list's order. */
 const titlesOf = () => [...document.querySelectorAll("main li > div > p:first-child bdi")];
@@ -195,7 +195,7 @@ describe("a row whose save failed", () => {
     expect(document.activeElement).toBe(link);
     // Back to a row that is a link, and no longer a stop of its own.
     expect(row.hasAttribute("tabindex")).toBe(false);
-    // Never within a second of the answer before it (USE-358).
+    // Never within `LANDING_MS` of the answer before it (USE-358).
     await says("Saved.");
     expect(within(row).getByText("Saved")).toBeTruthy();
   });
@@ -793,7 +793,7 @@ describe("what TalkBack speaks of a save, as the sheet closes", () => {
 
   // The product owner's two limits (16bc37f3): only what is still true is
   // said, and a failure is never lost to another answer.
-  describe("when more happens in that second", () => {
+  describe("when more happens during the wait", () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     });

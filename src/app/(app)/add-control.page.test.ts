@@ -154,7 +154,7 @@ describe("the add sheet", () => {
       reply(Response.json({ skipAi: false }, { status: 201 }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    // Said once the second after the close is up (USE-358).
+    // Said once the wait after the close is up (USE-358).
     await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."), { timeout: LANDING_MS + 2000 });
     expect(document.activeElement).toBe(page[which]);
     expect(saved).toHaveBeenCalledTimes(1);

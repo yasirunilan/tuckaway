@@ -190,7 +190,7 @@ describe("home with nothing saved: the guide", () => {
     expect(screen.getByText("Recent")).toBeTruthy();
     // One of the two Save buttons: the browser shows only one of them at any width.
     expect(screen.getAllByRole("button", { name: "Save" })).toContain(document.activeElement);
-    // Said once the second after the close is up (USE-358).
+    // Said once the wait after the close is up (USE-358).
     await waitFor(() => expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain("Saved."), { timeout: LANDING_MS + 2000 });
   });
 

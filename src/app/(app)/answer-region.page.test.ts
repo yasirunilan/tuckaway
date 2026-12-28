@@ -1,12 +1,12 @@
 import { act, render } from "@testing-library/react";
-import { Activity, createElement, type ActivityProps } from "react";
+import { Activity, createElement, useEffect, type ActivityProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { toListItem } from "@/lib/items/summary";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, saveReducer, type SaveAction, type SaveState } from "@/lib/save/state";
 
 import { LANDING_MS, useSaveRegion } from "./answer-region";
-import { REGION_HOLD_MS } from "./live-region";
+import { REGION_GAP_MS, REGION_HOLD_MS, useRegion } from "./live-region";
 
 // The add sheet's live region (USE-358): TalkBack drops a long line that
 // comes while it lands on the Save button, as the sheet closes. What it holds
@@ -73,7 +73,7 @@ afterEach(() => {
 });
 
 describe("the add sheet's live region", () => {
-  it("holds Saving… at the close, and an answer that comes in the second after it once that second is up", async () => {
+  it("holds Saving… at the close, and an answer that comes during the wait after it once the wait is up", async () => {
     const page = sheet();
     page.add(A);
     expect(page.text()).toBe("Saving…");
@@ -121,7 +121,7 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", "Saving…", words]);
   });
 
-  it("loses a failure to no other answer in the same second, whichever comes first", async () => {
+  it("loses a failure to no other answer in the same wait, whichever comes first", async () => {
     const page = sheet();
     page.add(A);
     page.add(B);
@@ -160,7 +160,7 @@ describe("the add sheet's live region", () => {
     expect(other.text()).toBe("Saved.");
   });
 
-  it("holds a failure drawn together with the close once the second is up, and Saving… at once", async () => {
+  it("holds a failure drawn together with the close once the wait is up, and Saving… at once", async () => {
     const page = sheet();
     page.step({ type: "open" });
     page.addAnd(A, fails(A));
@@ -169,7 +169,7 @@ describe("the add sheet's live region", () => {
     expect(page.text()).toBe(FAILED);
   });
 
-  it("keeps the other row's failure when one of two is discarded in the same second", async () => {
+  it("keeps the other row's failure when one of two is discarded in the same wait", async () => {
     const page = sheet();
     page.add(A);
     page.add(B);
@@ -180,7 +180,7 @@ describe("the add sheet's live region", () => {
     expect(page.text()).toBe(FAILED);
   });
 
-  it("starts the second again when the sheet closes again, and keeps what waits", async () => {
+  it("starts the wait again when the sheet closes again, and keeps what waits", async () => {
     const page = sheet();
     page.add(A);
     page.fail(A);
@@ -203,7 +203,7 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", ""]);
   });
 
-  it("holds what still waited when home was left a whole second after home is shown again", async () => {
+  it("holds what still waited when home was left the whole wait after home is shown again", async () => {
     const page = sheet();
     page.add(A);
     page.fail(A);
@@ -217,7 +217,7 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", FAILED]);
   });
 
-  it("holds an answer that comes after home was left within the second a second after home is shown again, and an old one never", async () => {
+  it("holds an answer that comes after home was left during the wait the whole wait after home is shown again, and an old one never", async () => {
     const page = sheet();
     page.add(A);
     page.add(B);
@@ -233,7 +233,50 @@ describe("the add sheet's live region", () => {
     expect(page.texts).toEqual(["Saving…", "Discarded.", FAILED]);
   });
 
+  // The most that TalkBack's two delays make together, worked out from QA's
+  // log and TalkBack's public source: a shorter wait could lose the answer.
+  it("waits longer than TalkBack may take to land", () => {
+    const [LATE_TO_THE_CLOSE_MS, LANDING_PUT_OFF_MS] = [691, 550];
+    expect(LANDING_MS).toBeGreaterThan(LATE_TO_THE_CLOSE_MS + LANDING_PUT_OFF_MS);
+  });
+
   it("waits less than home's own region, which speaks after it (USE-336)", () => {
     expect(LANDING_MS).toBeLessThan(REGION_HOLD_MS);
+  });
+
+  it("holds the save's answer before home's own region holds the line that waited while the sheet was open", async () => {
+    let save = saveReducer(INITIAL_SAVE_STATE, { type: "open" });
+    let say: (text: string) => void = () => {};
+    // Home's region first, as home draws it.
+    function Home() {
+      const [line, sayLine] = useRegion(save.open);
+      useEffect(() => void (say = sayLine));
+      return createElement("p", { "data-region": "home" }, line);
+    }
+    const drawn = () => createElement("div", null, createElement(Home), createElement(Sheet, { save }));
+    const view = render(drawn());
+    const texts: { at: number; text: string }[] = [];
+    let closed = 0;
+    new MutationObserver((changes) => {
+      for (const { target } of changes) if (target.textContent) texts.push({ at: Date.now() - closed, text: target.textContent });
+    }).observe(view.container, { childList: true, characterData: true, subtree: true });
+
+    say("A page you saved is ready.");
+    await wait(5_000);
+    expect(texts).toEqual([]);
+    const item = toListItem({ id: A, kind: "note", status: "saving", sourceUrl: null, note: "n", skipAi: false, createdAt: "2026-12-05T11:00:00Z", title: null });
+    save = saveReducer(save, { type: "start", key: save.key, item, draft: { ...EMPTY_DRAFT, id: A, text: "n" }, sending: { kind: "text", input: { kind: "note", id: A, note: "n" } }, quiet: false });
+    closed = Date.now();
+    view.rerender(drawn());
+    await wait(100);
+    save = saveReducer(save, fails(A));
+    view.rerender(drawn());
+    // In small steps, so that each text is drawn when it comes.
+    for (let ms = 0; ms < 5_000; ms += 10) await wait(10);
+    expect(texts).toEqual([
+      { at: 0, text: "Saving…" },
+      { at: LANDING_MS, text: FAILED },
+      { at: REGION_HOLD_MS + REGION_GAP_MS, text: "A page you saved is ready." },
+    ]);
   });
 });
