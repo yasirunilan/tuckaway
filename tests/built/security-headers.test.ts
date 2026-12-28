@@ -16,13 +16,17 @@ import { type BuiltApp, startBuiltApp } from "./start-app";
 // request, and no reply that carries one may be stored by a shared cache.
 // Sessions are signed in with a production build's cookie names (`__Host-`,
 // USE-70): under the unprefixed name the build would see no session.
-// Needs `pnpm build` and the local Supabase stack.
+// The replies come from a server of this file's own, with this run's made-up
+// main key, so the accounts' items are drawn as saved items, not as items that
+// can't be read (USE-274). Needs `pnpm build` and the local Supabase stack.
 //
 // The expected values are written out here, not taken from
 // src/lib/security/headers.ts, so a source added there fails this file too.
 // Only the nonce and the storage origin vary.
 
-const BASE = inject("builtApp");
+let keyed: BuiltApp;
+let BASE: string;
+let LOG: string;
 const ROOT = process.cwd();
 const STORAGE = new URL(inject("supabase").url).origin;
 const NONCE = /'nonce-([A-Za-z0-9+/]{24})'/;
@@ -108,12 +112,16 @@ let owner: SessionUser;
 let other: SessionUser;
 
 beforeAll(async () => {
+  keyed = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
+  BASE = keyed.base;
+  LOG = keyed.log;
   owner = await signIn(await createUserWithData("csp-owner"), { secure: true });
   other = await signIn(await createUserWithData("csp-other"), { secure: true });
   await parkQueuedJobs(owner, other);
 });
 
 afterAll(async () => {
+  keyed?.stop();
   await deleteUser(owner);
   await deleteUser(other);
 });
@@ -231,7 +239,7 @@ describe("the Android app's Digital Asset Links file (USE-74)", () => {
     expectSecurityHeaders(reply, false);
   }
 
-  describe("with both settings blank, as the shared server is started", () => {
+  describe("with both settings blank, as this file's own server is started", () => {
     it.each(asked)("%s, %s: 404", async (method, _who, cookie) => {
       const reply = await send(ADDRESS, { method, cookie: cookie() });
       expect(reply.status).toBe(404);
@@ -297,7 +305,7 @@ describe("the Android app's Digital Asset Links file (USE-74)", () => {
 
 // USE-103: with the security check's site key set, every page the proxy
 // draws carries Cloudflare's origin in script-src and frame-src, and nothing
-// else changes; without it (the shared server), the policy above. The fixed
+// else changes; without it (this file's own server), the policy above. The fixed
 // policy never changes.
 describe("the security check's two sources (USE-103)", () => {
   const CLOUDFLARE = "https://challenges.cloudflare.com";
@@ -309,7 +317,8 @@ describe("the security check's two sources (USE-103)", () => {
 
   beforeAll(async () => {
     // Cloudflare's published always-pass site key: public, and nothing here loads its script.
-    app = await startBuiltApp({ TURNSTILE_SITE_KEY: "1x00000000000000000000BB" });
+    // This run's key too, as home here draws the owner's items (USE-274).
+    app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK!, TURNSTILE_SITE_KEY: "1x00000000000000000000BB" });
   }, 90_000);
 
   afterAll(() => app?.stop());
@@ -331,7 +340,7 @@ describe("the security check's two sources (USE-103)", () => {
     expect(reply.body).not.toMatch(/<script[^>]*challenges\.cloudflare\.com/);
   });
 
-  it("the shared server, with no site key, sends the policy without them", async () => {
+  it("this file's own server, with no site key, sends the policy without them", async () => {
     const reply = await send(SIGN_IN);
     expect(reply.headers.get("content-security-policy")?.[0]).not.toContain("cloudflare");
   });
@@ -596,7 +605,6 @@ describe("addresses the framework would answer before any header is added", () =
   // gets Next.js's 405, which base-server.js sends before any module runs.
   // This records what happens today: when it starts failing, the documents
   // and this test should say so.
-  const LOG = inject("builtAppLog");
   /** The reply, and what the server logged for it once it has written nothing more for half a second. */
   async function sendAndLog(address: string, method: string): Promise<{ reply: Reply; logged: string }> {
     const start = statSync(LOG).size;
@@ -720,7 +728,6 @@ describe("addresses the framework would answer before any header is added", () =
 // the one way out, is checked in ./google.test.ts.
 describe("No redirect leaves the site (USE-212)", () => {
   const HOSTILE_NEXT = ["//evil.example", "/\\evil.example", "/\\\\evil.example", "https://evil.example", "javascript:alert(1)", "/\t/evil.example", "/items\n/1", "/items\u0000"];
-  const ORIGIN = new URL(BASE).origin;
   type Row = { address: string; signedIn: boolean; redirects: boolean };
   const rows: Row[] = [
     // Next.js answers these itself, before the proxy, whoever asks.
@@ -744,7 +751,7 @@ describe("No redirect leaves the site (USE-212)", () => {
     }
     expect([303, 307, 308]).toContain(reply.status);
     expect(locations).toHaveLength(1);
-    expect(new URL(locations[0], BASE).origin).toBe(ORIGIN);
+    expect(new URL(locations[0], BASE).origin).toBe(new URL(BASE).origin);
   });
 });
 
