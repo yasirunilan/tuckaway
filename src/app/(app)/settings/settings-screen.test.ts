@@ -449,15 +449,22 @@ describe("the New items section", () => {
   const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
   const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";
 
-  it("comes first, under the page heading, then Save from other apps, Capture tokens and Account, 40px apart", () => {
+  it("comes first, under the page heading, then Save from other apps, Capture tokens and Account, each under a hairline 40px below the last", () => {
     for (const html of [render(initialTokenScreen([])), withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))]) {
       const order = ["<h1", ">New items</h2>", ">Save from other apps</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
       expect(order.every((at) => at >= 0)).toBe(true);
       expect([...order].sort((x, y) => x - y)).toEqual(order);
       expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading"[^>]* class="mt-6">/);
-      expect(html).toMatch(/<section id="save-from-other-apps" aria-labelledby="install-heading" class="mt-10 /);
+      expect(html).toMatch(/<section id="save-from-other-apps" aria-labelledby="install-heading" class="scroll-mt-4 mt-10 border-t border-border pt-6">/);
       // tabindex -1: "See your capture tokens" in the sign-out-everywhere sheet moves focus here.
-      expect(html).toContain('<h2 id="tokens-heading" tabindex="-1" class="mt-10 ');
+      expect(html).toContain('<h2 id="tokens-heading" tabindex="-1" class="outline-none ');
+      // Every section heading is one style (USE-314), and every section but this one has the hairline above it.
+      const headings = [...html.matchAll(/<section([^>]*)><h2[^>]*class="([^"]*)"/g)];
+      expect(headings.length).toBeGreaterThanOrEqual(7);
+      for (const [n, [, section, heading]] of headings.entries()) {
+        expect(heading.replace("outline-none ", "")).toBe("px-4 font-serif text-section font-medium md:px-0");
+        expect(section.includes("mt-10 border-t border-border pt-6")).toBe(n > 0);
+      }
       // tabindex -1: the guide's "Don't analyze new items" moves focus here (USE-107).
       expect(html).toContain('<h2 id="new-items-heading" tabindex="-1" class="outline-none ');
     }

@@ -34,7 +34,7 @@ const SEARCH_SENT = "This doesn't cover searching: what you type in the search b
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /**
- * The section label: the same as every other on the page. Focused, without
+ * The section heading: the same style as every other on the page. Focused, without
  * an outline, after the guide's "Don't analyze new items" link (USE-107).
  */
 export function NewItemsHeading({ className }: { className: string }) {

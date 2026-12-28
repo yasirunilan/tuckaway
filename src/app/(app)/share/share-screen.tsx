@@ -462,7 +462,7 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
   }
   return (
     <section aria-labelledby="shared-label" className="mt-6 border-y border-border py-3">
-      <h2 id="shared-label" className="mb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+      <h2 id="shared-label" className="mb-2 text-label font-medium text-muted">
         What was shared
       </h2>
       {content}

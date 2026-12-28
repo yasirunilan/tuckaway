@@ -49,6 +49,7 @@ import { BusyLine } from "../busy-line";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
+import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
 
 // The settings page's "Sign-in" section and its sheet (USE-49, docs/DESIGN.md
@@ -174,7 +175,7 @@ type SecondStepProps = {
 /** While the page is read: the label, and a stand-in for the lines. No paragraph and no button. */
 export function SecondStepLoading({ headingClassName }: { headingClassName: string }) {
   return (
-    <section aria-labelledby="sign-in-heading" aria-busy="true" className="mt-10">
+    <section aria-labelledby="sign-in-heading" aria-busy="true" className={SECTION}>
       <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in
       </h2>
@@ -404,7 +405,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const section = screen.section;
   const alert = sheet.step === "confirm" || sheet.step === "ended";
   return (
-    <section aria-labelledby="sign-in-heading" className="mt-10">
+    <section aria-labelledby="sign-in-heading" className={SECTION}>
       {/* Focused, without an outline, after "Sign in again" brings the owner back here. */}
       <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in

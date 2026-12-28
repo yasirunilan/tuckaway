@@ -128,7 +128,7 @@ function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
 
 function SectionLabel({ id, children }: { id?: string; children: string }) {
   return (
-    <h2 id={id} className="scroll-mt-4 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+    <h2 id={id} className="scroll-mt-4 text-label font-medium text-muted">
       {children}
     </h2>
   );

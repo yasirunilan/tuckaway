@@ -19,6 +19,7 @@ import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 import { SettingsReadingNotice } from "./reading-notice";
+import { SECTION } from "./section-styles";
 
 // Settings, section "Limits" (USE-102): the fifth section, after "Export".
 // The account's items, today's new items and the space its images use
@@ -72,7 +73,7 @@ export function LimitsSection({
   }
 
   return (
-    <section aria-labelledby="limits-heading" className="mt-10">
+    <section aria-labelledby="limits-heading" className={SECTION}>
       <h2 id="limits-heading" className={headingClassName}>
         Limits
       </h2>
@@ -134,7 +135,7 @@ export function LimitRows({ limits, dataBudget = null }: { limits: MyLimits; dat
 /** While the page is read: the fixed words, then stand-ins for the rows. */
 export function LimitsLoading({ headingClassName }: { headingClassName: string }) {
   return (
-    <section aria-labelledby="limits-heading" aria-busy="true" className="mt-10">
+    <section aria-labelledby="limits-heading" aria-busy="true" className={SECTION}>
       <h2 id="limits-heading" className={headingClassName}>
         Limits
       </h2>

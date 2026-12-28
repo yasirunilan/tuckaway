@@ -221,6 +221,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * moment 1, S1 and S4: pages fade in, with no white flash in dark (USE-310);
   * the add sheet's movement and the switch's (USE-311);
   * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
+  * labels in sentence case, larger titles and headings, and serif section headings in Settings (USE-314);
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * moments 4 and 5 for every other sheet (USE-332);
@@ -291,9 +292,9 @@ In dark, `tile` and `sunken` are the same colour. A link's tile and an image's p
 
 Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the tint fades straight to `background`, so the contrast moves steadily from one end's figure to the other's.
 
-**Type.** Build issue: USE-314.
+**Type.** Built in USE-314.
 
-| Style | Today | Refined | Use |
+| Style | Before | Refined | Use |
 |---|---|---|---|
 | `heading` | Newsreader 22px, line height 1.3 | Newsreader **24px** (1.5rem), weight 500, line height **1.25** | Page and sheet headings, the item page's title, empty states |
 | `title` | Newsreader 17px | Newsreader **18px** (1.125rem), weight 500, line height 1.3 | Item titles in rows |
@@ -371,7 +372,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
   --text-title: 1.125rem;
   --text-section: 1.25rem;
   --text-section--line-height: 1.3;
-  /* --text-caps goes once nothing uses it. */
+  /* --text-caps is gone (USE-314). */
 
   --radius-control: 10px;
   --radius-sheet: 20px;
@@ -404,7 +405,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | The Save pill's shape | USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
 | A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
-| Labels and headings | USE-314 | Nothing moves |
+| Labels and headings | Built in USE-314 | Nothing moves |
 
 **Top bar** (built in USE-315).
 * The wordmark link, "Tuckaway, home", gets the logo mark before the word.
@@ -434,7 +435,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 **Item row.**
 * 16px top and bottom padding (was 14px), and 16px side padding, as today (USE-323).
 * Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (USE-320).
-* The title is in `title`, now 18px (USE-314).
+* The title is in `title`, now 18px (built in USE-314).
 * On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (USE-323):
   * an image: its small copy (USE-115) or the placeholder, as today;
   * a link: its site tile (below);
@@ -474,7 +475,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 
 **Thumbnail placeholder** (images; USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image becomes 64px with 10px corners too.
 
-**Labels** (the `caps` style goes; USE-314).
+**Labels** (the `caps` style is gone; built in USE-314).
 * Every 12px capital label becomes `label` (Geist 14px, weight 500) in `muted`, sentence case, with no letter spacing.
 * The words don't change. The markup already holds them in sentence case, and only CSS turns them into capitals.
 * The hairline under a label goes. What follows starts 8px below the label, and blocks keep the space they have between them.
@@ -484,10 +485,11 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
   * search: the count line ("3 matches", "Searching…", "Best 50 matches");
   * the item page: "Your note", "Summary", "Tags", "Text from the page" and "Text in the image";
   * the share page: "What was shared", whose block keeps its hairlines above and below;
-  * the import page's failure lists;
+  * the import page's failure lists and "Reading";
+  * the export page: "Your export";
   * the delete-account page's labels.
 
-**Settings section headings** (USE-314; po111 took the serif for Settings, comment cea23986 on USE-296).
+**Settings section headings** (built in USE-314; the serif was chosen for Settings in comment cea23986 on USE-296).
 * Settings' section headings, including the install section's, take the new `section` style: Newsreader 20px, weight 500, `foreground`, sentence case. Each stays an `h2`.
 * Why not `label`: Settings' paragraphs are `body-sm`, 15px, in `muted`. A 14px label in `muted` would be smaller than the text it heads. USE-296's improvement 3 allowed 14 to 28px, and A's render 09 draws these headings in the serif.
 * A 1px `border` hairline sits above each section except the first, 40px below the previous section's content. The heading sits 24px below the hairline, and the section's content starts 16px below the heading.
@@ -643,7 +645,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * The icon is `aria-hidden`. TalkBack reads the line once, as today.
 * Results stay one ranked list, with no groups.
 
-**Item page** (USE-321, with the title's size from USE-314).
+**Item page** (USE-321, with the title's size built in USE-314).
 * The title is an `h1` in `heading`, now 24px, `foreground`. It is the largest and darkest thing on the page.
 * The link block:
   * "Open link" (primary) and "Copy link" sit side by side, 16px under the address. "Copy link" becomes an outlined button, 3.25rem. Each takes half the column, 12px apart.
@@ -691,7 +693,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * This is the email step, the code step, [the authenticator app's step](#4-sign-in-the-app-code-step) and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
 * Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
 
-**Settings** (USE-322, with the headings from USE-314).
+**Settings** (USE-322, with the headings built in USE-314).
 * Top to bottom:
   1. The page heading "Settings", the `h1`.
   2. 24px below, the block's heading, "What's sent to an AI provider" (the owner's words, A8), in `section`, an `h2`. It takes the place of "New items". The guide's AI note links to it, at `/settings#new-items`, as it links to "New items" today: the heading comes to the top and takes focus. The fragment stays `#new-items`.
@@ -705,7 +707,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
-* Its layout and words stay. It takes the labels (USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
+* Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (USE-320).
 * **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
 * The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
@@ -806,7 +808,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 2 | USE-310 | Pages fade in; no white flash in dark | Moment 1, S1, S4; `color-scheme` | No | USE-193 and USE-249, for line 3 |
 | 3 | USE-311 | The add sheet and the switch move. **Built** | Moments 4 and 5, for the add sheet only, and 12 | No | – |
 | 4 | USE-312, built | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
-| 5 | USE-314 | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
+| 5 | USE-314, built | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
 | 6 | USE-320 | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
 | 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
@@ -1008,8 +1010,6 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
   --font-mono: var(--font-geist-mono);
   --font-serif: var(--font-newsreader);
 
-  --text-caps: 0.75rem;
-  --text-caps--line-height: 1.2;
   --text-meta: 0.8125rem;
   --text-meta--line-height: 1.4;
   --text-label: 0.875rem;
@@ -1018,14 +1018,16 @@ This replaces the current contents. Tailwind v4 syntax; check the names against 
   --text-body-sm--line-height: 1.5;
   --text-body: 1rem;
   --text-body--line-height: 1.5;
-  --text-title: 1.0625rem;
+  --text-title: 1.125rem;
   --text-title--line-height: 1.3;
   --text-wordmark: 1.125rem;
   --text-wordmark--line-height: 1.2;
   --text-code: 1.25rem;
   --text-code--line-height: 1.2;
-  --text-heading: 1.375rem;
-  --text-heading--line-height: 1.3;
+  --text-section: 1.25rem;
+  --text-section--line-height: 1.3;
+  --text-heading: 1.5rem;
+  --text-heading--line-height: 1.25;
   --text-display: 1.75rem;
   --text-display--line-height: 1.2;
 
@@ -1052,14 +1054,14 @@ Sizes are in rem so they follow the person's text size setting.
 | Style | Font | Size | Weight | Line height | Use |
 |---|---|---|---|---|---|
 | `display` | Newsreader | 28px | 500 | 1.2 | Wordmark on sign-in |
-| `heading` | Newsreader | 22px | 500 | 1.3 | Screen and sheet headings, empty state |
+| `heading` | Newsreader | 24px | 500 | 1.25 | Screen and sheet headings, the item page's title, empty state |
+| `section` | Newsreader | 20px | 500 | 1.3 | Settings' section headings only |
 | `wordmark` | Newsreader | 18px | 500 | 1.2 | Wordmark in the top bar |
-| `title` | Newsreader | 17px | 500 | 1.3 | Item titles |
+| `title` | Newsreader | 18px | 500 | 1.3 | Item titles |
 | `body` | Geist | 16px | 400, buttons 500 | 1.5 | Field text, buttons, switch label |
 | `body-sm` | Geist | 15px | 400 | 1.5 | Paragraphs, secondary buttons |
-| `label` | Geist | 14px | 500 | 1.4 | Field labels, text buttons, error text (400) |
+| `label` | Geist | 14px | 500 | 1.4 | Field labels, section labels, text buttons, error text (400) |
 | `meta` | Geist | 13px | 400 | 1.4 | Item metadata, helper text |
-| `caps` | Geist | 12px | 500 | 1.2 | Section labels, uppercase, 0.06em letter spacing |
 | `code` | Geist Mono | 20px | 400 | 1.2 | Sign-in code field, 0.12em letter spacing |
 
 Field text is never smaller than 16px, so phones do not zoom the page on focus.
@@ -1716,7 +1718,7 @@ The code step stays. The code field keeps its text. The answer goes 8px below "S
 
 ## Home (USE-18)
 
-Layout, top to bottom: top bar; search box; section label "RECENT" in `caps`, colour `muted`, with a hairline below; the item rows; "Show more"; the Save button floating at the bottom right. The list has 6rem (96px at the default text size) of bottom padding so the Save button never covers the last row, at any text size. The Save button also never covers the control that has focus (USE-184; see the Save button under [Components](#components)).
+Layout, top to bottom: top bar; search box; section label "Recent" in `label`, colour `muted`, with no hairline; the item rows, 8px below it; "Show more"; the Save button floating at the bottom right. The list has 6rem (96px at the default text size) of bottom padding so the Save button never covers the last row, at any text size. The Save button also never covers the control that has focus (USE-184; see the Save button under [Components](#components)).
 
 The search box sits 12px below the top bar and the section label 16px below the box. While the box holds a query the section label and rows show search results instead; see [Search](#search-use-20). In the empty state there is no search box.
 
@@ -1939,7 +1941,7 @@ Home is built to this section. These are the places where the build differs from
 - **"Sign in again" and "Reload" under a message** are text buttons in `accent`, `label` size, weight 500, at least 44px tall, left aligned, not underlined, directly below the message. "Sign in again" is a link to `/sign-in` that loads it as a new page.
 - **Kept draft.** Built as designed: closing by the scrim, Escape or the close button keeps a draft that has text, an image or the switch on, and Save opens with it. Leaving home while the sheet is open closes it the same way, and it stays closed when home is shown again (USE-149). The fallback (a scrim tap that does nothing) was not needed. The draft is held with the rest of the page's per-account state, so it goes on sign-out, on a change of account and on reload.
 - **Other tabs.** When the session changes in another tab (sign-out, or sign-in as someone else), a tab showing items checks with the server and, if it is no longer signed in as the account it was drawn for, loads itself again without being pressed: to the sign-in screen, or to the other account's home. An unsaved draft in that tab is lost. It checks again when the tab comes back to the front. The out-of-date notice above is what shows if a press gets there first.
-- **Page not found** (reviewed by the designer in USE-32). One screen for an item that is not there and for an address no route has, so a mistyped address and a missing item look the same. Top bar with the wordmark alone. Heading "Page not found" in `heading` (Newsreader 22px, weight 500), `foreground`, 120px below the top bar. 12px below, "There is nothing at this address." in `body-sm`, `muted`. 16px below, the text link "Go to your items" in `accent`, `label` size, weight 500, at least 44px tall. 24px side padding on a phone; from 768px, the 640px column. The tab title is "Page not found · Tuckaway" for an unknown address and "Saved item · Tuckaway" for a missing item, because the item page names its tab before it looks the item up; the title shows nothing the address does not. A signed-out visitor never sees this screen: every address sends them to sign-in, and after signing in they land on the address they asked for.
+- **Page not found** (reviewed by the designer in USE-32). One screen for an item that is not there and for an address no route has, so a mistyped address and a missing item look the same. Top bar with the wordmark alone. Heading "Page not found" in `heading` (Newsreader 24px, weight 500), `foreground`, 120px below the top bar. 12px below, "There is nothing at this address." in `body-sm`, `muted`. 16px below, the text link "Go to your items" in `accent`, `label` size, weight 500, at least 44px tall. 24px side padding on a phone; from 768px, the 640px column. The tab title is "Page not found · Tuckaway" for an unknown address and "Saved item · Tuckaway" for a missing item, because the item page names its tab before it looks the item up; the title shows nothing the address does not. A signed-out visitor never sees this screen: every address sends them to sign-in, and after signing in they land on the address they asked for.
 - **A save while "Couldn't load your items" shows.** Built as designed: the rows added in this visit come first under "Added in this visit" (USE-172), and the error block follows 40px below the last row.
 - **Text direction.** A title and a site name are each wrapped so that their own reading direction cannot change the order of the text around them. A title that holds direction-changing characters can still read in a different order within itself.
 - **A failed image upload reopens the sheet.** The sheet closes when an image starts uploading, as designed, so a failure cannot be shown in an open sheet. The "Uploading…" row is removed and the sheet opens again with the image, the note, the switch and the error. If the person has meanwhile opened the sheet for something else, the failed one opens when that one closes. USE-172 replaces this with a row that stays and says "Not saved" (its section 6).
@@ -2138,12 +2140,12 @@ Phone, 16px side margins. Top to bottom:
 |---|---|
 | Top bar | As in Components. Right action: "Back" |
 | Page heading "Settings" | 24px below the top bar. `heading`. This is the page's `h1` |
-| Section label "Capture tokens" | 24px below. `caps`, colour `muted`, hairline below, the same as "Recent" on home. An `h2` |
+| Section heading "Capture tokens" | A 1px `border` hairline 40px below the section before it, and the heading 24px below the hairline. `section` (Newsreader 20px, weight 500), `foreground`, with no hairline under it. What follows starts 16px below. An `h2` |
 | What a token is | 16px below. One paragraph, `body-sm`, colour `muted` |
 | Daily limit line | 8px below. `meta`, colour `muted` |
 | "Create a token" | 16px below. Outlined button, 48px tall, full width, 20px plus icon before the label |
 | Token list | 24px below. Token rows, hairline above the first row and between rows |
-| Section label "Account" | 40px below the list. Same style as the first label. An `h2` |
+| Section heading "Account" | The same hairline, spaces and style, below the list. An `h2` |
 | Account row | 16px below. "Signed in as" and the address in `body-sm`, colour `muted`, on the left. Outlined button "Sign out", 44px tall, on the right; then, after "Sign out everywhere", the delete block (USE-105) |
 | Bottom padding | 40px plus the safe area |
 
@@ -2315,7 +2317,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 ### Focus order and screen readers
 
 - **Page focus order:** wordmark, "Back", "Create a token", each "Revoke" from the top, "Sign out".
-- **Headings:** "Settings" is the `h1`. "Capture tokens" and "Account" are `h2`, styled as section labels. Each sheet heading names its dialog.
+- **Headings:** "Settings" is the `h1`. "Capture tokens" and "Account" are `h2`, in `section`. Each sheet heading names its dialog.
 - **The list** is a list, so a screen reader says how many tokens there are. A row reads: label, then line 2 in full. A revoked row reads "Revoked" as a word; the icon is decorative.
 - **Sheets** are dialogs: focus moves in, stays in, and returns as described above. The revoke confirmation and the leave confirmation are alert dialogs described by their paragraph, so the consequence is read when they open.
 - **The reveal.** When the sheet changes to the token step, focus moves to the heading "Copy your token" and the warning is read as the dialog's description. The token itself is **not** in a live region and is not part of any description: it is never read out unasked, since it is 47 characters of noise and may be heard by someone nearby. A screen reader user reaches it by moving to it, where it is named "Token".
@@ -2600,7 +2602,7 @@ USE-50 (built, not yet checked on the owner's phone) adds the edited line and "E
 
 | Part | Spec |
 |---|---|
-| Title | An `h1` in `heading` (Newsreader 22px, weight 500), `foreground`, 24px below the top bar. Never cut off: it wraps to as many lines as it needs and long words break. Always `foreground`, also while pending |
+| Title | An `h1` in `heading` (Newsreader 24px, weight 500), `foreground`, 24px below the top bar. Never cut off: it wraps to as many lines as it needs and long words break. Always `foreground`, also while pending |
 | Title when the item has none | Link: the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it (USE-209), otherwise the host, as in the link block. Note: "Note". Image: "Image". Never the first words of the note or the whole address; both are shown in full further down |
 | Metadata line | 8px below, `meta`, `muted`: kind icon, kind word ("Link", "Note", "Image"), " · ", "Saved 12 Nov 2026 at 14:05". The date is day, short month, year; the time is 24-hour, in the device's time zone; both inside a `time` element. For a not-analyzed item: " · ", crossed-eye icon, "Not analyzed". The wrap rule for " · " from the item row applies |
 | Token line | Only when a capture token added the item. 4px below, `meta`, `muted`: "Added with " and the token's label. Shown the same way when the token has since been revoked. Not a link |
@@ -2753,7 +2755,7 @@ A picture whose file won't open still turns the whole page into "This item can't
 
 ### Text sections
 
-"Your note", "Summary", "Tags" and the read text. Each has a label: an `h2` in `caps`, uppercase, 0.06em letter spacing, weight 500, `muted`, with no hairline under it. Content starts 8px below.
+"Your note", "Summary", "Tags" and the read text. Each has a label: an `h2` in `label` (Geist 14px, weight 500), `muted`, in sentence case, with no hairline under it. Content starts 8px below.
 
 | Section | Content |
 |---|---|
@@ -2979,13 +2981,13 @@ When the box shows:
 | Signed out | none | The signed-out block |
 | Tab out of date | none | The out-of-date notice from home. The query and any results are dropped |
 
-The section label is the same element and style as "Recent": an `h2` in `caps`, uppercase, 0.06em letter spacing, weight 500, colour `muted`, hairline below.
+The section label is the same element and style as "Recent": an `h2` in `label` (Geist 14px, weight 500), colour `muted`, in sentence case, with no hairline. The rows start 8px below.
 
 **Searching.** Not rendered. Nothing changes for the first 300 ms of a request, so a fast answer never flickers. After that the section label reads "Searching…", and whatever was on screen (the recent list, the previous results, the no-matches block or the error block) stays below it at full strength, not dimmed. If no label was on screen, "Searching…" appears in the label's place, 16px below the box. There is no spinner and no skeleton. The region holding the rows is marked busy for assistive technology. An answer to a query that is no longer in the box is thrown away.
 
 **Results.** Each row is the home item row, with its status, "Not analyzed", time and thumbnail exactly as on home. Pending and failed items appear with their home status. Order is the server's; do not re-sort. No score, rank number or kind grouping.
 
-**No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 22px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
+**No matches.** 32px below the box, left aligned: heading in `heading` (Newsreader 24px, an `h2`); 12px below, a paragraph in `body-sm`, `muted`; 12px below, a second paragraph in the same style; 8px below, a text button "Clear search" (`accent`, standalone, not underlined, at least 44px tall). No illustration and no icon. The query is not repeated in the text; it is in the box directly above.
 
 **Error.** Same position and type as no matches: heading; 12px below, a paragraph in `body-sm`, `muted`; 20px below, an outlined button "Try again", 44px tall, as wide as its label; 4px below, the text button "Clear search". The heading is `foreground`, not `danger`: the block replaces the content and is not a field error. Previous results are removed, because they do not answer what is in the box. "Try again" sends the same query. It shows no busy label and isn't a **Busy button**: its press puts focus in the box first ([Keyboard and focus](#keyboard-and-focus)), and it is then `disabled` while the query is in flight, so focus can't land on a button that is about to go. Typing a different query also searches again. Every failure other than signed out shows this block, including no connection and a reply the app cannot read.
 
@@ -3149,10 +3151,10 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 |---|---|
 | Top bar | As in Components. Wordmark only (a link home); nothing on the right |
 | Status line | 48px below the top bar, and 40px tall in every state that has one (USE-325). A 20px icon centred in a 40px box, 12px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
-| Heading | 8px below. `heading` (Newsreader 22px, 500), `foreground`. The page's `h1` |
+| Heading | 8px below. `heading` (Newsreader 24px, 500), `foreground`. The page's `h1` |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
-| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `caps` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `label` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 48px |
@@ -3254,7 +3256,7 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 | B | Settings only | Not taken alone. New owners would rarely find it, and two-tap capture is the point of the app |
 | C | Settings section always, plus one line in home's empty state | **Taken.** The empty state is where a new owner looks for how to start; settings is where anyone looks later. Home with items stays a search box and a list |
 
-**Settings section "Save from other apps".** Stitch: Settings - Privacy and install. Section label in `caps` with a hairline, as the others. Its content depends on where the page is open:
+**Settings section "Save from other apps".** Stitch: Settings - Privacy and install. Section heading in `section` with a hairline above it, as the others. Its content depends on where the page is open:
 
 | Where | Paragraph (`body-sm`, `muted`) | Control |
 |---|---|---|
@@ -3334,7 +3336,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 
 ### Settings page order
 
-| Order | Section (an `h2`, styled as a section label) | Issue |
+| Order | Section (an `h2` in `section`) | Issue |
 |---|---|---|
 | 1 | New items | USE-25 |
 | 2 | Save from other apps | USE-22 |
@@ -3349,7 +3351,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 
 ### The setting
 
-The Switch component (Components) as a settings row: the whole row is the touch target, at least 56px tall, label left, switch right, helper text below the label. 16px below the section label's hairline. No hairline under the row.
+The Switch component (Components) as a settings row: the whole row is the touch target, at least 56px tall, label left, switch right, helper text below the label. 16px below the section heading. No hairline under the row.
 
 | Element | Text |
 |---|---|
@@ -3453,7 +3455,7 @@ Not in the add sheet: the sheet is for one thing at a time, and a second image b
 | Notes | 16px below. Quiet lines: 16px icon, 8px gap, `meta` `muted`, 8px between lines |
 | Switch (Start, Chosen) | 24px below the paragraph. The settings-row Switch (Components), at least 56px tall |
 | Buttons | 24px below the last element above. Phone: stacked, full width, 12px apart, primary first. From 768px: side by side, as wide as their labels plus 20px side padding, 12px apart, left aligned |
-| Lists (failures) | 32px below the buttons. Section label in `caps` `muted` with hairline below, as "Recent" on home, then rows |
+| Lists (failures) | 32px below the buttons. Section label in `label` `muted`, as "Recent" on home, then rows 8px below |
 | Bottom padding | 40px plus the safe area |
 
 There is no Save button and no search box on this page.
@@ -4244,7 +4246,7 @@ Contents, top to bottom:
 | Element | Measurement and style |
 |---|---|
 | Header row | Heading on the left, close button on the right |
-| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else the host; "Note"; "Image"). Opened from a row (USE-214), the row's own title instead, as the row shows it. A text node only, with its own reading direction |
+| Item title | 12px below. `title` (Newsreader 18px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else the host; "Note"; "Image"). Opened from a row (USE-214), the row's own title instead, as the row shows it. A text node only, with its own reading direction |
 | Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
 | Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
 | Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
@@ -4614,11 +4616,11 @@ After "Sign out everywhere", in the Account section, last on the page:
 | -- | -- | -- |
 | Heading, the `h1` | 24px below the top bar. `heading` | Delete your account |
 | Paragraph | 12px below. `body-sm`, `foreground` | This deletes your Tuckaway account and everything in it. It can't be undone, and nobody can bring it back. While the deployment keeps backups (USE-47, A7): "This deletes your Tuckaway account and everything in it. It can't be undone." |
-| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Keep a copy |
-| Export line | 16px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
+| Section label | 32px below. `label`, `muted`. Not a heading. What follows starts 8px below | Keep a copy |
+| Export line | 8px below. `body-sm`, `muted` | Download everything you've saved first if you want to keep it. After your account is deleted, there is nothing to download. |
 | "Download everything" | 12px below. **Button, outlined**, 48px tall, with a 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export`, as in Settings | Download everything |
-| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | What is deleted |
-| Lines | 16px below, 12px apart. Each has a 16px icon aligned with its first line, an 8px gap, and the text in `body-sm` `foreground`. A `ul` | See the lines table |
+| Section label | 32px below. `label`, `muted`. Not a heading. What follows starts 8px below | What is deleted |
+| Lines | 8px below, 12px apart. Each has a 16px icon aligned with its first line, an 8px gap, and the text in `body-sm` `foreground`. A `ul` | See the lines table |
 | Code line | 24px below the last line. `meta`, `muted` | We'll email a code to {address}. Your account is deleted only when you enter it. |
 | Error area | Empty until a failure. 12px above the primary button. The shared error line: 16px error icon, `label`, `danger`. An alert region | See view 1's answers |
 | Primary button | 24px below the code line (or 12px below the error). **Button, primary**, full width on a phone | Email me a code / Sending… |
@@ -4867,7 +4869,7 @@ Stitch: Settings - Export section. 40px above, as between every section.
 
 | Element | Spec | Text |
 |---|---|---|
-| Section label (`h2`) | `caps`, `muted`, hairline below | Export |
+| Section heading (`h2`) | `section`, hairline above | Export |
 | Paragraph | 16px below. `body-sm`, `muted` | Download everything you've saved: your items, your links as bookmarks, and every image, as files other apps can open. |
 | Line | 8px below. 16px warning-triangle icon, `meta`, `muted` | The files aren't encrypted. |
 | Button | 16px below. Outlined, 48px, 20px download icon. Full width on a phone, as wide as its label from 768px. A link to `/export` | Download everything |
@@ -4886,7 +4888,7 @@ The section shows the same way in every state of the settings page; it reads not
 | Paragraph | 12px below. `body-sm`, `muted` | Everything you've saved, as files other apps can open. Your browser saves them where it saves downloads. |
 | What's in it | 16px below. Three quiet lines: 16px icon, 8px gap, `meta`, `muted`, 8px apart | (list icon) Your items, with links, notes, titles, summaries, tags, read text and dates / (bookmark icon) Your links as a bookmarks file most browsers can import / (image icon) Every image as it was saved, without location, time or device details (USE-58; was "Every image, as it was saved") |
 | Not encrypted | 20px below. 20px warning-triangle icon, 8px gap, `body-sm` weight 500, `foreground`. No box, no fill, no colour: the icon and the words carry it, as the token warning does | These files aren't encrypted. Anyone who opens them can read everything you've saved, including your notes and images. |
-| Section label | 32px below. `caps`, `muted`, hairline below. Not a heading | Your export |
+| Section label | 32px below. `label`, `muted`. Not a heading. What follows starts 8px below | Your export |
 | Then | The plan block for the state, below | |
 
 **Summary rows** (not a new component: the import page's Counts in their row form, at every width). Label on the left in `body-sm` `foreground`, value on the right in `body` weight 500 with tabular figures, 14px top and bottom padding, at least 48px tall, hairline between rows and below the last. A `dl`. When the label and value do not fit on one line (320px at 200% text), the value drops below the label, left aligned.
@@ -5713,8 +5715,8 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 
 | Element | Measurement and style |
 |---|---|
-| Section label | 40px below the token list, as between every section. `caps`, `muted`, hairline below. An `h2`, also focusable from code (`tabindex="-1"`, no outline) |
-| Line 1 | 16px below the hairline. `body` weight 500, `foreground` |
+| Section heading | A hairline 40px below the token list and the heading 24px below that, as for every section. `section`, `foreground`. An `h2`, also focusable from code (`tabindex="-1"`, no outline) |
+| Line 1 | 16px below the heading. `body` weight 500, `foreground` |
 | Line 2 | 4px below. `meta`. Off: the word alone, `muted`, no icon. On: a 16px padlock icon, 8px gap, the words in `foreground` |
 | Done line, when one shows | 12px below line 2. See the done lines below |
 | Paragraph | 12px below line 2, or below the done line. `body-sm`, `muted` |
@@ -5944,7 +5946,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 
 | Element | Measurement and style | Text |
 |---|---|---|
-| Heading, the `h1` | `heading` | Check your authenticator app |
+| Heading, the `h1` | `heading`. A word too long for the line breaks as in the [sheets' headings](#10-phone-desktop-dark-theme-320px-and-200-text) (USE-314) | Check your authenticator app |
 | Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to see what was shared. Nothing is saved until you choose Save. |
 | Paragraph | 16px below the heading, or below the share line. `body-sm`, `foreground` | Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email. |
 | Address line | 8px below. The address in `body-sm` `muted`, 12px, then the text button, underlined, as "Change" is on the code step | {address}, then "Use a different account" |
@@ -7181,7 +7183,7 @@ Header, paragraph, "Delete item". Nothing else.
 
 | Part | Spec |
 |---|---|
-| Title | The `h1`: "This item can't be shown". `heading` (Newsreader 22px, weight 500), `foreground`, 24px below the top bar, wrapping as needed |
+| Title | The `h1`: "This item can't be shown". `heading` (Newsreader 24px, weight 500), `foreground`, 24px below the top bar, wrapping as needed |
 | Metadata line | 8px below. `meta`, `muted`: the kind icon, the kind word, " · ", "Saved 12 Nov 2026 at 14:05", as today. No "Not analyzed" |
 | Paragraph | 20px below, where a status block would be. `body-sm`, `muted`. No icon and no label. By kind, below |
 | Delete item | After the 1px `border` hairline with 20px above and below: **Button, outlined danger**, as on every item page |
@@ -7643,7 +7645,7 @@ If the architect's plan lets the server learn that a small copy won't open, the 
 | Element | Measurement | Text |
 | -- | -- | -- |
 | "Delete account" | Unchanged | Delete account |
-| **Footer hairline** | **40px below "Delete account"** (`mt-10`). 1px `border`. On a phone it runs to the screen's edges, like the section labels' hairlines; on desktop it spans the 640px column | |
+| **Footer hairline** | **40px below "Delete account"** (`mt-10`). 1px `border`. On a phone it runs to the screen's edges, like the sections' hairlines; on desktop it spans the 640px column | |
 | **Links line** | **8px below the hairline**, 16px side margins on a phone (`px-4 md:px-0`). The page's 40px plus safe-area bottom padding follows | Privacy policy · Terms of use |
 
 * **No heading.** It's a footer, not a setting, and each link's name says where it goes. No `h2` and no landmark label.
