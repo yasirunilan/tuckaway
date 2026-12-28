@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { ItemDetail } from "@/lib/items/detail";
+import { resetLiveHalt } from "@/lib/items/live";
 import { deletedFor, deletedNoticeFor, goneFor, noteOpened, resetOpened, seenFor } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
 
@@ -141,6 +142,7 @@ function linkChange() {
 beforeEach(() => {
   vi.useFakeTimers();
   resetOpened();
+  resetLiveHalt();
   for (const spy of Object.values(router)) spy.mockClear();
   window.history.replaceState(null, "", "/");
   vi.spyOn(HTMLDialogElement.prototype, "close").mockImplementation(function (this: HTMLDialogElement) {
@@ -857,6 +859,64 @@ describe.each([
       await vi.advanceTimersByTimeAsync(10);
     });
     expect(screen.getByRole("heading", { name: "Page not found" })).toBeTruthy();
+  });
+
+  it('"Check now" answered ready while the page is hidden: shown again, the page shows the finished item and its status region is empty', async () => {
+    const network = heldFetch();
+    answer = createElement(ItemScreen, { owner: OWNER, initial: detail({ status: "pending" }) });
+    const view = open(true);
+    await user().click(screen.getByRole("button", { name: "Check now" }));
+    await go(view, "hidden", "/");
+    await network.answer(reply({ owner: OWNER, item: detail({ summary: "A made-up summary." }) }));
+    await wait(1_000);
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+    await go(view, "visible", ITEM);
+    await wait(1_000);
+    expect(screen.getByText("A made-up summary.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(pageStatus()).toBe("");
+  });
+
+  it("the page's own check answered ready while the page is hidden: shown again, the page shows the finished item and its status region is empty", async () => {
+    const network = heldFetch();
+    answer = createElement(ItemScreen, { owner: OWNER, initial: detail({ status: "pending" }) });
+    const view = open(true);
+    await wait(10_000);
+    const row = { status: "ready", title: "A made-up note", titleFrom: "title", site: null, notAnalyzed: false, unreadable: false, heading: "A made-up note" };
+    await network.answer(reply({ owner: OWNER, now: new Date().toISOString(), items: [{ id: ID, status: "ready", savedAt: INITIAL.createdAt, row }] }));
+    // The ask found it finished, and the page's read of it is on its way.
+    expect(network.stub.mock.calls.map(([url]) => String(url).split("?")[0])).toEqual(["/api/items/status", `/api${ITEM}`]);
+    await go(view, "hidden", "/");
+    await network.answer(reply({ owner: OWNER, item: detail({ summary: "A made-up summary." }) }));
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+    await go(view, "visible", ITEM);
+    await wait(1_000);
+    expect(screen.getByText("A made-up summary.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(pageStatus()).toBe("");
+  });
+
+  it.each([
+    ["Check now", detail({ status: "pending" }), { owner: OWNER, item: detail({ status: "pending" }) }, "Still reading"],
+    ["Try again to read this note", detail({ status: "failed", readFailure: "unreachable" }), { owner: OWNER, result: "queued" }, "Reading this note…"],
+  ])('what "%s" said before the page was left goes: the item finished while the page is hidden, and shown again, the page shows it and its status region is empty', async (name, initial, first, words) => {
+    const network = heldFetch();
+    answer = createElement(ItemScreen, { owner: OWNER, initial });
+    const view = open(true);
+    await user().click(screen.getByRole("button", { name }));
+    await network.answer(reply(first));
+    await wait(1_000);
+    expect(pageStatus()).toBe(words);
+    await user().click(screen.getByRole("button", { name: "Check now" }));
+    await go(view, "hidden", "/");
+    await network.answer(reply({ owner: OWNER, item: detail({ summary: "A made-up summary." }) }));
+    await wait(1_000);
+    expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+    await go(view, "visible", ITEM);
+    await wait(1_000);
+    expect(screen.getByText("A made-up summary.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check now" })).toBeNull();
+    expect(pageStatus()).toBe("");
   });
 
   // The positive case for the note above: an item page drawn for another account is not told.

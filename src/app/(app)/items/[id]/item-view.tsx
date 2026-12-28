@@ -260,9 +260,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
   const [focusTo, setFocusTo] = useState<{ target: FocusTarget } | null>(null);
   const moveFocus = (target: FocusTarget) => setFocusTo({ target });
   // Read out by screen readers when it changes. Fixed words only: nothing
-  // saved is ever placed in a status message.
+  // saved is ever placed in a status message. An answer that lands while the
+  // page is hidden says nothing, then or once it is shown again (USE-201).
   const [announcement, setAnnouncement] = useState("");
-  const say = (text: string) => setAnnouncement((before) => said(before, text));
+  const say = (text: string) => {
+    if (shown()) setAnnouncement((before) => said(before, text));
+  };
+  // What was said before the page was left may no longer be so once it is shown again: hiding the page empties the region.
+  useLayoutEffect(() => () => setAnnouncement(""), []);
 
   // The list, if the person came from it, shows this item as it is now.
   useEffect(() => noteRow(owner, item), [owner, item]);
@@ -332,11 +337,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
   // tap on its row shows it again as it was, with a new answer on its way
   // (USE-201; S3): once in, the answer wins over what the page showed at the
   // tap, in place, as A5's "A different title" says, but not over a reply
-  // taken since (above). Nothing is said and focus stays. Forward brings the
-  // same answer, which changes nothing.
+  // taken since (above). Its ceilings take the place of what the page's asks
+  // brought (USE-172's PR (b)), so a pause that began or ended meanwhile shows
+  // at once. Nothing is said and focus stays. Forward brings the same answer,
+  // which changes nothing.
   const [answer, setAnswer] = useState(initial);
   if (answer !== initial) {
     setAnswer(initial);
+    setBudget(pageBudget);
     setItem((before) => (replies.current === repliesWhenShown.current ? kept(initial) : before));
   }
 
@@ -393,8 +401,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         owner={owner}
         onSaved={(saved, words) => {
           takeItem(saved);
-          // Saved while the page is hidden: shown, and nothing is said later.
-          if (shown()) say(words);
+          say(words);
         }}
         onItem={takeItem}
         onAccountChanged={() => {

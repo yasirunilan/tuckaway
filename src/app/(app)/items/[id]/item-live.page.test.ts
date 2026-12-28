@@ -614,4 +614,64 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(texts).toEqual([]);
     expect(checkNow()).not.toBeNull();
   });
+
+  // USE-201: a tap on its row shows the page the router keeps as it was, and
+  // the server's new answer for the page comes in a moment later.
+  describe("a kept page given the server's new answer (USE-201)", () => {
+    const PAUSED: BudgetStatus = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
+    const LIFTED: BudgetStatus = { spentUsd: 0, ceilingUsd: 0.3, paused: null, resumesAt: null };
+
+    it.each([
+      ["began", LIFTED, PAUSED],
+      ["ended", PAUSED, LIFTED],
+    ])("whose pause %s while it was hidden: shows it as the answer comes in, from that answer alone, and says nothing", async (_what, before, now) => {
+      const network = server();
+      const item = detail();
+      const { view } = draw(item, "visible", before);
+      const texts = heard();
+      const paused = () => checkNow()!.closest("section")!.querySelector("[data-fade-in]") !== null;
+      expect(paused()).toBe(before === PAUSED);
+      view.rerender(page(item, "hidden", before));
+      await wait(2_000);
+      view.rerender(page(item, "visible", before));
+      await wait(0);
+      expect(paused()).toBe(before === PAUSED);
+      view.rerender(page(detail(), "visible", now));
+      expect(paused()).toBe(now === PAUSED);
+      await wait(0);
+      expect(paused()).toBe(now === PAUSED);
+      expect(checkNow()!.closest("section")!.textContent!.includes(PENDING_PARAGRAPH)).toBe(now === LIFTED);
+      expect(network.asked).toEqual([]);
+      expect(texts).toEqual([]);
+    });
+
+    it("read before the page's own ask found the item finished, and in after it: the finished item stays, and the next tap's answer is taken", async () => {
+      const network = server();
+      const item = detail();
+      const { view } = draw(item);
+      view.rerender(page(item, "hidden"));
+      await wait(60_000);
+      network.world.finished = "ready";
+      view.rerender(page(item, "visible"));
+      await wait(0);
+      expect(network.asked.map((one) => one.path)).toEqual(["/api/items/status", `/api/items/${ID}`]);
+      expect(screen.getByText("A made-up summary.")).toBeTruthy();
+      view.rerender(page(detail(), "visible"));
+      expect(checkNow()).toBeNull();
+      await wait(0);
+      expect(checkNow()).toBeNull();
+      expect(screen.getByText("A made-up summary.")).toBeTruthy();
+      expect(seenFor(OWNER).get(ID)?.status).toBe("ready");
+
+      const again = detail();
+      view.rerender(page(again, "visible"));
+      view.rerender(page(again, "hidden"));
+      await wait(1_000);
+      view.rerender(page(again, "visible"));
+      expect(screen.getByText("A made-up summary.")).toBeTruthy();
+      view.rerender(page({ ...READY, title: "A made-up title from another device" }, "visible"));
+      await wait(0);
+      expect(title().textContent).toBe("Note: A made-up title from another device");
+    });
+  });
 });
