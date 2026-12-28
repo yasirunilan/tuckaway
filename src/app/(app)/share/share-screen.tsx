@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
+import { CheckIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ListItem } from "@/lib/items/summary";
@@ -280,7 +280,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
     case "saved":
       return (
         <>
-          <Status key={phase.name} icon={<CheckCircleIcon size={20} />}>Saved</Status>
+          <Status key={phase.name} icon={<CheckIcon size={24} />} circled>Saved</Status>
           {title("Saved to Tuckaway")}
           <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
             {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
@@ -384,11 +384,23 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
   }
 }
 
-// Keyed by the phase where it is drawn, so each new line is put in afresh and fades in (look A, moment 14).
-function Status({ icon, danger = false, children }: { icon: ReactNode; danger?: boolean; children: string }) {
+/**
+ * The status line (docs/DESIGN.md, A5, "Share page"). Its icon sits in a 40px
+ * box, which up to 200% text is taller than the words, so the line has one
+ * height in every state and the heading under it never moves. On a phone the
+ * line may use the page's right margin: at 320px and 200% text "Not saved yet"
+ * needs 9px of it to stay on one line. `circled` fills the box with the soft
+ * green circle behind the "Saved" check.
+ *
+ * Keyed by the phase where it is drawn, so each new line is put in afresh and
+ * fades in, its circle with it (look A, moment 14).
+ */
+function Status({ icon, danger = false, circled = false, children }: { icon: ReactNode; danger?: boolean; circled?: boolean; children: string }) {
   return (
-    <p data-fade-in className={`mt-12 flex items-start gap-2 text-label font-medium ${danger ? "text-danger" : "text-foreground"}`}>
-      <span className="flex h-[1.4em] items-center">{icon}</span>
+    <p data-fade-in className={`mt-12 -mr-6 flex items-center gap-[12px] text-label font-medium md:mr-0 ${danger ? "text-danger" : "text-foreground"}`}>
+      <span aria-hidden="true" className={`flex size-[40px] shrink-0 items-center justify-center ${circled ? "rounded-full bg-accent-tint text-accent" : ""}`}>
+        {icon}
+      </span>
       <span>{children}</span>
     </p>
   );

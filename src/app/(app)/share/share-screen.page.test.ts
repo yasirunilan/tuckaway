@@ -1,8 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Activity, createElement, type ActivityProps } from "react";
+import { Activity, createElement, type ActivityProps, type ComponentType } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
+import { CheckIcon, ClockIcon, ErrorIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
@@ -383,5 +385,85 @@ describe("the share page's words, true whether or not the person shared anything
     await until(() => heading(ending) !== null);
     expect(block()).not.toBeNull();
     expect(document.body.textContent).not.toMatch(/you shared/i);
+  });
+});
+
+// USE-325 (docs/DESIGN.md, A5, "Share page"): one status line for every state,
+// its icon in a box of its own. What the line and the circle measure on a
+// phone is checked in tests/built/share-saved-check.test.ts.
+describe("the share page's status line", () => {
+  const line = () => screen.getByRole("heading", { level: 1 }).previousElementSibling!;
+  const box = () => line().children[0];
+  const icons = () => [...box().querySelectorAll("svg")];
+  /** The classes of the line but its colour, and of its box but the circle: they give both their size and place, which no state may change. */
+  const layout = () => [line(), box()].map((element) => [...element.classList].filter((name) => !/^text-(foreground|danger)$/.test(name) && !CIRCLE.includes(name)));
+  let first: string[][];
+  const CIRCLE = ["rounded-full", "bg-accent-tint", "text-accent"];
+  /** What an icon draws, without its size and classes. */
+  const drawing = (icon: ComponentType) => {
+    const box = document.createElement("div");
+    box.innerHTML = renderToStaticMarkup(createElement(icon));
+    return box.firstElementChild!.innerHTML;
+  };
+
+  /** `iconColor`: the icon's own colour, or null for its line's. */
+  function expectLine(words: string, color: "text-foreground" | "text-danger", circled: boolean, drawn: ComponentType[], iconColor: "text-pending" | null = null) {
+    expect(icons().map((icon) => icon.innerHTML)).toEqual(drawn.map(drawing));
+    for (const icon of icons()) expect([...icon.classList].filter((name) => name.startsWith("text-"))).toEqual(iconColor ? [iconColor] : []);
+    expect(layout()).toEqual(first);
+    expect([...line().classList].filter((name) => /^text-(foreground|danger)$/.test(name))).toEqual([color]);
+    expect(line().hasAttribute("data-fade-in")).toBe(true);
+    expect(line().children).toHaveLength(2);
+    expect(line().children[1].textContent).toBe(words);
+    expect(CIRCLE.filter((name) => box().classList.contains(name))).toEqual(circled ? CIRCLE : []);
+    // Decoration: neither the box nor its icon is read.
+    expect(box().getAttribute("aria-hidden")).toBe("true");
+    expect(box().textContent).toBe("");
+    for (const icon of icons()) expect(icon.getAttribute("width")).toBe(circled ? "24" : "20");
+  }
+
+  it("keeps its size and place from asking to saved, and puts a check in the green circle only once saved", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    first = layout();
+    expect(first[1]).toContain("size-[40px]");
+    expectLine("Not saved yet", "text-foreground", false, [ShareIcon]);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    // The spinner, and the clock that stands in for it with reduced motion.
+    expectLine("Saving…", "text-foreground", false, [SpinnerIcon, ClockIcon]);
+    const savingLine = line();
+
+    await act(async () => saving.answers[0]({ outcome: "server" }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "This wasn't saved" }) !== null);
+    expectLine("Not saved", "text-danger", false, [ErrorIcon]);
+    // Put in afresh, which is what makes it fade in (look A, moment 14).
+    expect(line()).not.toBe(savingLine);
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await until(() => saving.answers.length === 2);
+    await act(async () => saving.answers[1]({ outcome: "saved", skipAi: false }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Saved to Tuckaway" }) !== null);
+    expectLine("Saved", "text-foreground", true, [CheckIcon]);
+    expect(document.querySelector("p[role=status]")?.textContent).toBe("Saved.");
+  });
+
+  it.each<[string, ShareSaveResult, string, "text-foreground" | "text-danger", ComponentType, "text-pending" | null]>([
+    ["signed out: the padlock", { outcome: "signed_out" }, "This wasn't saved", "text-foreground", PadlockIcon, null],
+    ["a full library: the info icon", { outcome: "item_limit", limit: 500 }, "Your library is full", "text-foreground", InfoIcon, null],
+    ["no room for an image: the info icon", { outcome: "storage_full", limitBytes: null }, "No space for this image", "text-foreground", InfoIcon, null],
+    ["today's limit: the pause icon", { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-11T00:00:00.000Z" }, "Today's saving limit is reached", "text-foreground", PauseCircleIcon, "text-pending"],
+    ["saving slowed for the day: the pause icon", { outcome: "slow_down", slowDown: { retryAfter: 43_200, resetsAt: "2026-12-11T00:00:00.000Z", forTheDay: true, at: NOW } }, "This wasn't saved", "text-foreground", PauseCircleIcon, "text-pending"],
+    ["a save refused for good: the error icon", { outcome: "rejected" }, "This can't be saved", "text-danger", ErrorIcon, null],
+  ])("is the same line after %s", async (_, result, ending, color, icon, iconColor) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    first = layout();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    await act(async () => saving.answers[0](result));
+    await until(() => screen.queryByRole("heading", { level: 1, name: ending }) !== null);
+    expectLine("Not saved", color, false, [icon], iconColor);
   });
 });
