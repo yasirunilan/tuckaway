@@ -5,10 +5,12 @@ import {
   deletedFor,
   deletedNoticeFor,
   dropHandOff,
+  goneFor,
   handOffFor,
   isItemPath,
   itemPath,
   noteDeleted,
+  noteGone,
   noteLeftBy,
   noteOpened,
   noteSeen,
@@ -606,5 +608,50 @@ describe("items deleted in this visit (USE-45)", () => {
     resetOpened();
     expect(deletedFor(ALICE).size).toBe(0);
     expect(deletedNoticeFor(ALICE)).toBeNull();
+  });
+});
+
+describe("items the item page found gone (USE-201)", () => {
+  const ID3 = "00000000-0000-4000-8000-000000000003";
+
+  it("are kept per account, and never handed to another", () => {
+    noteGone(ALICE, ID);
+    expect([...goneFor(ALICE)]).toEqual([ID]);
+    expect(goneFor(BOB).size).toBe(0);
+    noteGone(ALICE, ID2);
+    expect([...goneFor(ALICE)].sort()).toEqual([ID2, ID].sort());
+    // Another account's drops everything noted for the first.
+    noteGone(BOB, ID3);
+    expect(goneFor(ALICE).size).toBe(0);
+    expect([...goneFor(BOB)]).toEqual([ID3]);
+  });
+
+  it("note nothing for an id that is not a UUID", () => {
+    noteGone(ALICE, "not-a-uuid");
+    expect(goneFor(ALICE).size).toBe(0);
+  });
+
+  it("tell the watchers once for each item, so a page drawn with it shows Page not found", () => {
+    const told = vi.fn();
+    const stop = watchSeen(told);
+    noteGone(ALICE, ID);
+    noteGone(ALICE, ID);
+    expect(told).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it("are not deletes: home neither drops the row nor says Item deleted.", () => {
+    noteGone(ALICE, ID);
+    expect(deletedFor(ALICE).size).toBe(0);
+    expect(deletedNoticeFor(ALICE)).toBeNull();
+    // And a delete is not a find.
+    noteDeleted(ALICE, ID2, "announce");
+    expect(goneFor(ALICE).has(ID2)).toBe(false);
+  });
+
+  it("are forgotten with everything else", () => {
+    noteGone(ALICE, ID);
+    resetOpened();
+    expect(goneFor(ALICE).size).toBe(0);
   });
 });

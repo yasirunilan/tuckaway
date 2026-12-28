@@ -28,6 +28,8 @@ Designed overnight on 19 December 2026, while the owner was asleep; the owner ma
 
 Designed and built on 20 December 2026: an item whose reading failed looks saved, with no `danger` and no error icon; its page says why in fixed words and shows "Try again" only when another try could work; the import page counts such images as "Not read" (USE-207), see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207).
 
+Designed on 21 December 2026: a swipe on a row on home or in search results reveals a red "Delete", which opens the item page's confirmation; keyboard, screen reader and switch users reach the same Delete right after each row's link, and a desktop shows it under the pointer (USE-214), see [Delete from a row (USE-214)](#delete-from-a-row-use-214).
+
 Designed on 22 December 2026 and built in USE-162's pull request 1, with the words the owner approved word for word on 26 December 2026: when the sign-in service can't refresh a session, because its refresh allowance is used up or it can't be reached, people stay signed in and are told that Tuckaway is busy (USE-162). A page opened meanwhile shows a busy page at its own address, with "Try again" and "Sign out", and a press on an open page gets a busy line in its own place. A save waits, or stays on screen. The other places' busy words come with USE-226. See [Tuckaway is busy (USE-162)](#tuckaway-is-busy-use-162).
 
 Designed on 22 December 2026, with the words awaiting the owner's approval on USE-221: "Lost your authenticator app?" no longer sends anyone to the README. It tells the person to email this Tuckaway's contact address from their account's own address, and what happens next, as the README's "Requests about an account" says (USE-118). See [5. A lost phone](#5-a-lost-phone).
@@ -667,6 +669,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * When the tab can't work out these words exactly as the page will, the first frame draws today's 70% title bar in the title's place. It never guesses. Two cases: a host it can't read from the row, and a title longer than the row's 300 characters, which the row cut and the tab doesn't hold whole.
 * **The loading shape under the title.** The metadata bar, `sunken`, 40% wide and 10px tall, centred in a box one `meta` line tall, 8px below the title, where the metadata line will be. 32px below it a bar 100% wide, and 10px below that one 60% wide, both 14px tall. Moment 9's band crosses the bars only, never the title, and the title never fades.
 * **Every other way in** (a reload, an address typed or opened from elsewhere, the share page's row, the browser's Forward) draws today's loading state, with the title bar.
+* **A page this tab keeps** has no first frame. A tap on its row shows the kept page itself (S3), as Forward does, and the rest of this spec is for a page drawn afresh.
 * **A tap before the empty frame has arrived,** such as the first of a visit, opens at today's moment, when the server's first part arrives. That part then draws the title over the loading shape, as the first frame does, not the title bar. Every tap once the frame is in the tab has the first frame at the tap, more than 5 minutes into a visit too.
 * **TalkBack and focus.** The tab's title stays "Saved item · Tuckaway". The new page is announced once, never twice: by its heading, which for an item is its kind word and its title, or by the tab's title. During a page change (moment 1) it is usually the heading. The hidden "Loading this item…" stays, and focus doesn't move to the title. The first frame's title takes no focus (it has no `tabindex`). `aria-busy` is on the bars only, never on the title.
 * **When the server answers:**
@@ -746,7 +749,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
-| 13 | Swiping a row to delete (USE-214, held in #188) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312. The share page's circle comes with USE-325 |
 | 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 
@@ -755,7 +758,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 **Smoothness that isn't animation.**
 * **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly, so Back doesn't play the forward change in reverse. A step back through history is drawn at once, which is what lets Chrome put home back where it was, and the old page isn't held on screen. Playing Back in reverse would need its own plan, built on the Navigation API; none is planned. USE-310.
 * **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
-* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. An answer that comes while the page is still fading in (moment 1) fills in the rest as the fade ends, never part-way through it, and the title shows throughout. So the rest of the page shows when its answer is in or when the fade ends, whichever is later. A tap or key that ends the fade early ends the wait with it. With reduced motion there is no fade to wait for. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
+* **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. An answer that comes while the page is still fading in (moment 1) fills in the rest as the fade ends, never part-way through it, and the title shows throughout. So the rest of the page shows when its answer is in or when the fade ends, whichever is later. A tap or key that ends the fade early ends the wait with it. With reduced motion there is no fade to wait for. A row whose item page this tab still keeps, such as one left by Back, opens that kept page itself at the tap, as Forward does: whole, with no first frame, and with its sheet if one was kept. Its answer then updates it in place, by the same rule, and the answer always wins, with one exception (USE-201). An answer asked before one of the page's own replies came in, such as the reply to a save, doesn't replace that reply. An answer asked after that reply wins as before. The earlier answer still wins when it says the item is gone, that the item isn't this account's, or that the session has ended. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
 * **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. In dark, no frame of a page change is lighter than both of its pages, beyond 2 levels of rounding. USE-310.
 * **S5. Chrome's tap box stays off everywhere.** The app's base styles (Tailwind's) already turn it off for the whole page, with `-webkit-tap-highlight-color: transparent` on `html`, so no control shows it, today or after USE-309. Rows and buttons show moments 2 and 3 instead. Every other control keeps what it shows today: a field shows its focus ring when tapped, and a link inside a sentence shows nothing extra on a press. A press of their own for those links may come in a later issue. USE-309.
 
@@ -1072,8 +1075,9 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is. It leaves as it was at its last moment open: since USE-172 Save closes it at the tap, so it leaves reading "Save", with what was in it, and only a sheet that came back to copy first leaves reading "Saving…", after its own Save (USE-172 section 6).
   - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
+  - **A swiped row** (USE-214) settles open or closed in 150ms, `ease-out`: the one length and curve outside the tokens, until USE-318 gives it the 180ms `ease-arrive` of moment 13.
   - The pending spinner turns once a second.
-  - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, and the spinner is replaced by a still clock icon.
+  - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, a swiped row settles at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
 
 ### Components
@@ -1090,14 +1094,14 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Press** (look A, moments 2 and 3, built in USE-309). A tap shows at once, so even a quick one is seen. Nothing waits for it: the tap opens, saves or starts its action as it always has, and focus goes where it always went.
 * **A row that is a link,** an item row or home's import row, fills with `sunken` as soon as it is pressed. The fill fades out over 100ms `ease-leave` after release. Nothing on the row moves.
-* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release. A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 makes it reach 8px past its label and icon on each side, without moving them.
+* **Every button, and every link drawn as one,** takes its pressed fill and shrinks to 98% over 100ms `ease-arrive`, and comes back on release, except a row's Delete, which shows its press at once and doesn't shrink, as a row doesn't ([Delete from a row (USE-214)](#delete-from-a-row-use-214)). A primary button, the Save button among them, turns `accent-hover`. A danger button takes its hover colour. An outlined, outlined danger, text or icon button, such as a sheet's close button, gets the `sunken` fill. A text button's fill has the 6px radius and is the size of the button, so it sits close to its label and icon. USE-320 makes it reach 8px past its label and icon on each side, without moving them.
 * **"Continue with Google"** keeps Google's own pressed overlay ([Continue with Google (USE-119)](#continue-with-google-use-119)) and only shrinks.
 * **Hover, with a mouse,** on a row or a button keeps the colours it had. Its fill fades in and out over the same 100ms and curve as the press: `ease-leave` on a row, `ease-arrive` on a button. As the pointer crosses a list, the fill passes from row to row without a jump. "Continue with Google" is the one exception: its overlay is Google's own and shows at once, as before. A press still shows as moments 2 and 3 say. A phone has no hover. (Designer's decision, after USE-309.)
 * **With reduced motion,** a press changes colour only. Nothing shrinks.
 * **A disabled or busy button** shows no press, as before.
 * **Contrast** on every pressed fill is in A2's table: `on-accent` on `accent-hover` is 9.45 to 1 light and 10.06 dark, and every text colour on `sunken` is at least 5.08.
 
-**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges.
+**Save button.** The floating primary action on home. 56px tall, 20px side padding, plus icon and "Save", fixed 16px from the bottom and right edges, above the safe area. These sizes are set in rem, so they grow with the text size: at 200% text the button is 112px tall and 32px from the edges. It is not shown while a row is open (USE-214), so it never covers a row's Delete.
 
 * **It never covers the control that has keyboard focus** (USE-184; WCAG 2.2, 2.4.11). While it shows, the page's scroller has `scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom))`. That is the button's 3.5rem, its 1rem from the bottom edge and the safe area, plus 1rem to spare. A control that takes focus, by Tab or by a script that doesn't ask for no scrolling, is then scrolled clear of the button. Its focus ring ends at least 12px above the button at the default text size, and 28px above it at 200%. Nothing on screen changes until focus moves, except as the next point says.
 * **A line that appears above the pressed button doesn't push it under the button either** (USE-258). When home's "Show more" fails, "Couldn't load more." appears above it. When it is turned away for a minute, the minute's line does (see [Limits](#limits-use-100-use-101-use-102-use-116-use-189)). Either way the button reads "Try again", still with focus (USE-239). The first line pushes it down by the line's height and 12px. After a press of "Try again", a line that needs more room than the one before pushes it down by the difference (see "Try again" after a failure, under home). If "Try again" would then end lower than the room above the button allows, the page moves just enough to bring it back into that room: its ring ends 12px above the button at the default text size and 28px at 200%, as for a control that takes focus, give or take the pixel Chrome scrolls by. This happens only when focus is still on "Try again", or on nothing, and some of "Try again" was on screen when the answer came. It happens in the same task as the line is drawn, before anything is painted, and with no animation, so "Try again" is never seen under the button. Otherwise the page doesn't move: not when "Try again" stays in the room, not when focus moved elsewhere while the answer was awaited (as in USE-254), and not when the person scrolled it out of view. Focus stays where it is, and the line is announced by its alert region, as it is today. From 768px, where the button isn't shown, nothing changes.
@@ -1116,7 +1120,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 6px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
-Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. A row that is still saving, or that isn't saved, is not a link (USE-172; until then, the row of an image still uploading). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
+Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. A row that is still saving, or that isn't saved, is not a link (USE-172; until then, the row of an image still uploading). Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
@@ -1154,6 +1158,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 **Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 52px tall, full width, 6px radius, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
+
+**Row Delete.** Specified under [Delete from a row (USE-214)](#delete-from-a-row-use-214). On a touch screen, a `danger` panel with a `background` trash icon and "Delete" that a swipe brings in over a row's end; with a mouse, a 44px trash icon button at the row's end. It is the one `danger` fill outside a confirmation: it shows only when the owner reveals it, and it opens a confirmation.
 
 **Checkbox.** Specified under [Create an account (USE-106)](#create-an-account-use-106), section 3.
 
@@ -1913,7 +1919,7 @@ The Save button opens a sheet. Focus goes to the text field.
 
 Home is built to this section. These are the places where the build differs from it or settles something it left open. Each needs the designer's review.
 
-- **Rows are links** to the item page since USE-21. A failed row has no button of its own.
+- **Rows are links** to the item page since USE-21. A failed row has no button of its own; the one other control on a row is the Delete every saved row has (USE-214).
 - **Pending and failed rows also show the time**, after the status: "Reading this page… · Just now". The row of an image that is still uploading shows no time. Since USE-172 a pending row reads as a failed one does, with the status last: "fieldnotes.example · Saved just now · Reading this page…".
 - **Thumbnails.** An image row shows the saved image itself, scaled down by the browser, over the placeholder. A link row always shows the placeholder, because link thumbnails are not built. An image that fails to load leaves the placeholder showing, and never the browser's broken-image icon, even before the page's script runs (USE-148; see [Thumbnail placeholder](#components)).
 - **What counts as a link.** The field holds a link when its text is one address that starts with `http://` or `https://` and nothing else. An address typed without that start, such as `example.com`, is saved as a note, and the helper text says so and how to make it a link. That helper shows only for text that looks like a host: no spaces, labels separated by dots, the last label two or more letters, then perhaps a port and a path. `hello.`, `e.g.`, `3.14` and `a.b` get the plain note helper.
@@ -2456,6 +2462,10 @@ Stitch: Settings - Sign out everywhere, working, dark. The danger button reads "
 - **"Nothing changed: you're still signed in on every device."** is in every failure, as "It is still active." is in a failed revoke. Someone whose phone was just stolen must not believe it worked.
 - **A refusal never looks like Done.** The architect's plan sends `signed_out` straight to sign-in; this design keeps the sheet open instead, because a sign-in page right after pressing would read as success while every other device is still signed in. This needs the architect's and developer's agreement.
 - **An answer that was lost after the server acted.** If the request reached the sign-in service and only the reply was lost, the other sessions are gone though the sheet says "Nothing changed". After a no-usable-answer failure the page asks the session check once; if it says signed out, the page loads sign-in **without** the done line (the app cannot confirm it). The next device to be used then shows that it worked.
+- **Leaving while "Signing out…" shows** (USE-201). Settings is left as with any sheet open, and the request carries on. Its answer lands as if the owner had never left, but only on Settings, and only once it is shown:
+  - **Opened again while it is out:** as soon as Settings is shown again, by Forward or from the top bar's "Settings", the sheet opens by itself and shows "Signing out…". It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Sign out everywhere" while the page change runs.
+  - **Done** acts on the whole tab, wherever the owner is, as now: this device's session has ended too, so the tab loads sign-in with the done line. So does a lost answer after which the session check says signed out, as above, but without the done line.
+  - **A failure,** Tuckaway being busy included (B24): with the sheet open, as the table says. With it closed, the sheet opens by itself as it stays after that failure, as soon as Settings is shown: at once, or when Settings is shown again. The failure's words are read out once, and focus goes where opening puts it, "Cancel". If another sheet is open on Settings then, it opens when that one closes. It moves as [2d. Save, Cancel and leaving](#2d-save-cancel-and-leaving) says for a sheet that opens by itself, with focus on "Sign out everywhere" while the page change runs. Nothing shows on other pages, and a Settings page the app drew afresh shows nothing of it.
 
 ### After signing out everywhere
 
@@ -2497,7 +2507,7 @@ USE-105 puts two more lines in the same place: "Your account is deleted." and "Y
 
 ### Focus and announcements
 
-- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description.
+- **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph and the lines that show, in order. The token link is not in the description. Opened again while "Signing out…" shows, focus goes to "Signing out…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without acting.** Focus returns to "Sign out everywhere". After the token link, focus goes to the "Capture tokens" heading.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button. If the message pushes it out of view, the sheet scrolls so it is in view.
 - **Done line and ended line on sign-in.** In a polite status region, filled after the page loads so each is announced once. Focus goes where the sign-in page already puts it.
@@ -2769,7 +2779,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Metadata, not analyzed | Not analyzed |
 | Token line | Added with Phone shortcut |
 | Pending, status | Reading this page… / Reading this image… / Reading this note… |
-| Pending, paragraph | The summary and tags will show here when it's done. That can take a few minutes. |
+| Pending, paragraph | The summary and tags will show here when it's done. You can close this screen. (USE-172) |
 | Pending, text button | Check now |
 | Pending, text button while asking | Checking… |
 | Failed, status | Page couldn't be read / Image couldn't be read / Note couldn't be read (USE-207) |
@@ -2879,7 +2889,7 @@ All six were accepted by the owner on 6 December 2026 as built.
 - A host outside ASCII is shown as `xn--…`. That is safe against look-alikes and unfriendly to real names in other scripts.
 - "Written automatically. It may be wrong." under every summary.
 - The picture is enlarged inside the app. Opening it in a new tab would be simpler and would put the picture's address in the address bar, where it could be opened as a page.
-- A pending item is refreshed by "Check now" or by coming back to the tab, not by itself.
+- A pending item is refreshed by "Check now" or by coming back to the tab, not by itself. Since USE-172's PR (b) it also changes by itself while its page is on screen, and both of these stay (section 5 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)).
 - The token line shows for revoked tokens too.
 
 ### Built in USE-21
@@ -3029,12 +3039,12 @@ The words are "match" and "matches" throughout, never "results" or "hits".
 - **The wordmark** on home, while a query is showing, does the same as "Clear search". On an item page it opens home with the search cleared, at the top; "Back" keeps the search.
 - **"Try again"** sends the same query and puts focus in the box, so focus is never left on a button that is about to go.
 - **"/"** on desktop puts focus in the box when focus is not in a field and no dialog is open. It is not advertised on screen.
-- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Each row is one stop: its link.
+- Tab order: wordmark, Save (desktop), top bar action, search box, clear button, then the content below, then Save (phone). Each row is two stops: its link, then its Delete (USE-214).
 - Saving while a query is showing does not change the results and does not clear the box. The new item is at the top of "Recent" when the search is cleared.
 
 ### Screen readers
 
-A visually hidden polite status region, separate from the visible label, is written to once each time a search settles. It never contains the query. Nothing is announced while typing or while a request is in flight.
+A visually hidden polite status region, separate from the visible label, is written to once each time a search settles. It never contains the query. Nothing is announced while typing or while a request is in flight. A delete from the results (USE-214), from a row or on the item page, empties it, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words, which stay true.
 
 | When | Announcement |
 |---|---|
@@ -3055,7 +3065,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
 - Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
-- Nothing animates.
+- Nothing animates, except a swiped row settling open or closed (USE-214).
 
 ### Desktop
 
@@ -4179,9 +4189,9 @@ Built to this section. These are the places where the build settles something th
 
 ## Delete an item (USE-45)
 
-The owner deletes one saved item from its item page, after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
+The owner deletes one saved item from its item page, or from its row on home or in search results (USE-214, see [Delete from a row (USE-214)](#delete-from-a-row-use-214)), after one confirmation. The item, its stored file, the owner's note, and everything made from it (summary, tags, read text, search data, any waiting job) go. There is no undo and no trash; both are out of scope in USE-45. The architect's plan for the mechanics is in USE-45; this section covers what the screens show and say, and names the places where it depends on that plan.
 
-Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Delete failed; Item - Delete confirm, pending, dark; Home - After delete; Home - Row delete button (variant, not taken). All phone width. The other states are in the tables below, in words.
+Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Delete failed; Item - Delete confirm, pending, dark; Home - After delete; Home - Row delete button (variant, not taken). All phone width. The other states are in the tables below, in words. Deleting from a row (USE-214) has no Stitch render; the screenshots of its mock are on USE-214.
 
 ### Where Delete lives
 
@@ -4189,7 +4199,7 @@ Stitch: Item - Link, ready, Delete at the end; Item - Delete confirm; Item - Del
 |---|---|---|
 | A. End of the item page | One "Delete item" button, the last thing on the page, after a hairline. Stitch: Item - Link, ready, Delete at the end | **Taken** (designer's recommendation). The owner sees what they are deleting before they delete it. Failed and pending items are reached here anyway. It sits far from "Open link", "Try again" and "Check now", so a thumb going for those cannot land on it |
 | B. A button on every home and search row | A 44px trash icon on the right of each row. Stitch: Home - Row delete button (variant, not taken) | Not taken. A row is one link (USE-32); a second target in it breaks that, puts a destructive control next to the thing people tap most, adds a red icon to every row of a calm list, and at 320px or 200% text takes width from the title. It also takes the thumbnail's place |
-| C. Swipe a row | Swipe left to reveal Delete | Not taken. Hidden, easy to trigger while scrolling one-handed, and it needs a second way in for keyboards and screen readers anyway |
+| C. Swipe a row | Swipe a row toward its start (left) to reveal a red Delete over its end | **Taken in USE-214** by the owner's decision of 21 December 2026, after this section first turned it down as hidden, easy to trigger while scrolling one-handed, and needing a second way in for keyboards and screen readers. [Delete from a row (USE-214)](#delete-from-a-row-use-214) answers each: the swipe only reveals and the confirmation comes before any delete, a swipe starts only on a clearly sideways movement, and the same Delete follows each row's link for keyboards, screen readers and switches |
 | D. A "more" menu in the item page's top bar | A menu beside "Back" holding Delete | Not taken. A menu with one entry hides its only action, and the top bar's right side is "Back" on every page but home |
 
 Deleting several items at once is out of scope. If it comes, a selection mode on home is the place for it, not a control on every row.
@@ -4222,7 +4232,7 @@ Contents, top to bottom:
 | Element | Measurement and style |
 |---|---|
 | Header row | Heading on the left, close button on the right |
-| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else the host; "Note"; "Image"). A text node only, with its own reading direction |
+| Item title | 12px below. `title` (Newsreader 17px, weight 500), `foreground`, at most two lines then an ellipsis. The same title as the page's `h1`, with the same fallbacks (for a link, the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, else the host; "Note"; "Image"). Opened from a row (USE-214), the row's own title instead, as the row shows it. A text node only, with its own reading direction |
 | Paragraph | 8px below. `body-sm`, `muted`. By kind, below |
 | Pending line | Only while the item is pending. 8px below. 16px clock icon (never spinning), `meta`, `muted` |
 | Provider line | Only for an item not marked "don't analyze". 8px below. 16px info icon, `meta`, `muted`. See [Decisions](#decisions-use-45) |
@@ -4262,9 +4272,12 @@ Contents, top to bottom:
 - **"It is still saved."** is in every failure, as "It is still active." is in a failed revoke: someone deleting something they regret saving must not believe it went.
 - **The page never shows a half-deleted item.** The owner sees Deleted or a failure that says it is still saved. The architect's plan removes the file first and the item second; a storage failure, or a file still present when the item is deleted (`file_present`), is a 500 and leaves the item in place, so "It is still saved." is true. It shows the server-error text.
 - **Not found must never stand for another account.** The delete request carries the account the page was drawn for (`X-Tuckaway-Account`, as the architect's plan has it), and an account change is answered as "out of date" before anything is looked up. Otherwise a tab now signed in as someone else would get "not found" for the first account's item and show "Deleted" while the item is still there.
+- **Leaving while "Deleting…" shows** (the browser's Back, USE-187). The page is left as with any sheet open, and the delete carries on. It never moves the owner off the page they went to (USE-201):
+  - **Deleted** with the page shown: as the table says. With the page hidden, home leaves the row out and shows the "Item deleted." line, read out once from its polite status region and never focused. Focus moves only if it was in that row: to the row now in its place, else the row above, else the empty state's heading or the "No matches" line, as rule 3 of [Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188) says for a row that is gone. In search results the count line drops by one and nothing else is said. If home is hidden too, this happens when home is shown again, as after any delete in this visit. The item page, shown again, says "Page not found".
 
 ### After deleting
 
+- **From a row** (USE-214), the page is not left: see [After deleting from a row](#after-deleting-from-a-row). The deleted line and the search count are as below.
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
 - **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above the guide's "Save your first item" (USE-107), with the empty state's 24px side margins.
 - **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
@@ -4280,7 +4293,7 @@ Contents, top to bottom:
 | Failed, including "This can't be read, and trying again won't help." | Delete works the same. It is the way out for an item that can never be read |
 | Saved with "don't analyze" | Delete works the same; the provider line is not shown, because nothing was sent |
 | An image whose file is missing, or whose picture could not be shown | Delete works the same, with the same words. "The image file … deleted" is true either way |
-| A row still saving (USE-172; before it, an image still uploading) | Its row is not a link and it has no item page yet, so it cannot be deleted until it is saved. A row that isn't saved has "Discard" instead |
+| A row still saving (USE-172; before it, an image still uploading) | Its row is not a link, has no Delete and has no item page yet, so it cannot be deleted until it is saved. A row that isn't saved has "Discard" instead |
 | An imported image while its import is running on this device | Delete works the same from its item page. On the import page "Saved" still counts it, because it was saved. "Choose the same images" later skips it as already saved, since the device's record says so; the owner who wants it back saves it on its own. The Reading counts and "All 388 are read" count the import's items that still exist, since the server's check counts live items (architect's plan) |
 | Home's import row | Not an item, so it has no delete. Deleting a whole import is deleting many items at once, out of scope |
 | Offline | No offline state is designed yet. Pressing "Delete" offline gives the "check your connection" failure |
@@ -4300,11 +4313,12 @@ None of these says the item was deleted: the same answer is given for an id used
 ### Focus and announcements
 
 - **Opening.** Focus goes to "Cancel". The dialog is named by its heading and described by its paragraph, then the pending line and the provider line when shown. The item's title is not in the description.
-- **Closing without deleting.** Focus returns to "Delete item".
+- **Closing without deleting.** Focus returns to "Delete item", or to the row's Delete when the sheet was opened from a row (USE-214).
 - **Deleting.** Focus stays on the danger button, which reads "Deleting…" and is `aria-disabled`.
 - **Failure or signed out.** The message is announced from the alert region. Focus stays on the danger button, which reads "Delete" again. If the message pushes the button out of view (large text), the sheet scrolls so the button is in view.
 - **Deleted, back to home or search in this visit.** Focus goes to the row that took the deleted row's place; if it was the last row, to the row above; if none is left, to the empty state's heading or the "No matches" line (tabindex -1, no visible outline). "Item deleted." is announced once from a polite status region.
 - **Deleted, page opened directly.** Home loads fresh and focus goes to the deleted line (tabindex -1, no visible outline), which is read. It is not also announced, so it is heard once.
+- **Deleted from a row** (USE-214). The page stays. Focus and "Item deleted." are as for "Deleted, back to home or search in this visit" above.
 - **Never in an announcement or an attribute:** the item's title, its address, its note or anything else saved.
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -4318,7 +4332,7 @@ None of these says the item was deleted: the same answer is given for an id used
 
 ### Do not approximate
 
-- Delete is on the item page only, last on the page. No delete on a row, by swipe or in a menu.
+- On the item page, "Delete item" is last on the page. On home and in search results, a row's Delete shows only when it is revealed: by a swipe, by keyboard focus, or on desktop by the pointer over the row (USE-214). Never in a menu, and never shown on every row at once.
 - One confirmation, focus starting on "Cancel". No undo, no toast, nothing that fades.
 - The paragraph says "This can't be undone." Every failure says "It is still saved."
 - The item's title in the sheet is a text node, not in the dialog's description, an attribute or an announcement.
@@ -4331,7 +4345,7 @@ None of these says the item was deleted: the same answer is given for an id used
 - **The provider line** ("If it was sent to an AI provider to be read, that provider's copy isn't deleted.") is the designer's recommendation and stays, decided by the owner on 6 December 2026. It is true (threat 27) and belongs to "private by default, and visibly so", but it adds a line to every confirmation, and the right words depend on what the chosen provider keeps.
 - **Backups.** The owner decided on 6 December 2026 that the confirmation mentions backups once they exist. Built in USE-47 (threats 26 and 144): while the deployment keeps backups, that is while `BACKUP_B2_BUCKET` and `BACKUP_AGE_RECIPIENT` are both set (`backupsKept()`, `src/lib/backups-kept.ts`, read by the item page on the server), each of the three paragraphs adds "Copies in backups are deleted within 35 days." before "This can't be undone." (`DELETE_BACKUPS_SENTENCE`, `src/app/(app)/items/[id]/delete-item.tsx`). A deployment with no backups says nothing about them, which is then true. **The words are approved.** They are the architect's plan's (USE-47, section 10). The designer's text for USE-47 (comment 266042b8) keeps them as they are, and the owner approved that text word for word on 20 December 2026 (question 159, comment 7abee168), with the privacy policy's version (B), which says the backups are running and replaces (A) on the day the first backup succeeds. (A), which says they are being set up, was approved on 18 December 2026 and published that day (USE-176, tuckaway-site#7).
 - **Deleted imported images and "Choose the same images".** They are skipped as already saved. The alternative, importing them again, would bring back what the owner just deleted. Designer's recommendation: skip; decided by the owner on 6 December 2026.
-- **Row delete (variant B)** is not taken. The owner may want it with a later selection mode.
+- **Row delete (variant B)** is not taken. The owner may want it with a later selection mode. **Swipe (variant C)** was taken by the owner on 21 December 2026, with a way in without swiping (USE-214).
 
 ### Built in USE-45
 
@@ -4346,6 +4360,196 @@ Built as specified above, with these notes for review:
 - **Forward to a deleted item** shows "Page not found": the item page the router kept is replaced by it when shown again.
 - **Checked in a browser** in QA and in design review (PR 44, head e2b5228): every status, every kind of sheet, every answer, and home after a delete from home, from search and opened directly, at 375px, 320px, 200% text and 1280px, in light and dark, by keyboard.
 - **Decided by the owner on 6 December 2026** as above: the provider line (built as recommended) and "Choose the same images" skipping deleted imported images (unchanged behaviour: the device's record says they were saved).
+
+## Delete from a row (USE-214)
+
+Designed on 21 December 2026 against main at `acbd7e5`, for the owner's decision of 21 December 2026: swiping a row on home or in search results reveals a red "Delete", which opens the item page's one confirmation; people who can't swipe get another way in; there is no undo and no trash, and the item page keeps "Delete item". No Stitch render: the screenshots on USE-214 are of a mock built from the row's own classes and the app's tokens. Copy in quotes and tables is exact. [Delete an item (USE-45)](#delete-an-item-use-45) still holds for the confirmation, its answers and its busy state; this section says what differs when the confirmation is opened from a row.
+
+### Decisions (USE-214)
+
+- **Every row that is a link to its item has one Delete,** right after the row's link in the reading and focus order: on home, under "Added in this visit", in search results, and for an item that can't be shown. The row is still one link that opens the item (USE-32). The Delete is a button beside the link, never inside it.
+- **It shows only when revealed.** On a touch screen, by a swipe toward the row's start, or by keyboard focus. With a mouse or trackpad, while the pointer is over the row, or by keyboard focus. It is never shown on every row at once: variant B in [Where Delete lives](#where-delete-lives) stays not taken.
+- **On a touch screen the Delete comes in over the row's end.** The row's content and its link stay where they are, so the start of the title and the metadata, which say which item it is, stay readable. The thumbnail is covered.
+- **Nothing is deleted from the row.** The row's Delete opens the confirmation, which starts on "Cancel". There is no full swipe that deletes, no undo, no toast and no trash.
+
+The way in without swiping:
+
+| Variant | What it is | Verdict |
+|---|---|---|
+| A. A Delete after each row's link | The row's own Delete, hidden until revealed. Reached by Tab, by TalkBack's next item and by Switch Access's scan, and shown on desktop while the pointer is over the row | **Taken** (designer's recommendation). One control for every way in, in the place the swipe shows it, read right after the item it deletes. It costs one more Tab stop and one more TalkBack step per row |
+| B. A long-press menu | Press and hold a row for a menu holding Delete | Not taken. In Chrome and the installed app a long press on a link opens Chrome's own link menu, and replacing it would take that menu from every row. TalkBack's double tap and hold is not reliably passed to a page as a long press. A keyboard has no long press, and on desktop it would mean replacing the right-click menu and its "Open in new tab". Nothing shows that it is there |
+| C. A "more" button on every row | A second visible target on every row, opening a menu | Not taken. It is a control on every row all the time, which USE-45's variant B and USE-214 rule out |
+| D. The Delete key on a focused row | A key that opens the confirmation | Not taken. Sighted keyboard users can't see it exists, and it does nothing for TalkBack or switches |
+
+How the Delete is revealed on a touch screen:
+
+| Variant | Verdict |
+|---|---|
+| A. The Delete comes in over the row's end | **Taken.** The title's start stays readable and the link does not move |
+| B. The row slides toward its start and uncovers a Delete beneath it | Not taken. The start of the title, which says which item it is, slides off the screen |
+| C. A Delete at the row's start, revealed by a swipe toward the end | Not taken. The end is where the right thumb rests, and a swipe toward the start is the usual way to reveal a row's action. Android's Back is at both edges either way |
+
+### The swipe (touch screens)
+
+Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`) counts as a touch screen, as the owner's Android phone is. The swipe answers a touch or a pen, never a mouse.
+
+| Moment | What happens |
+|---|---|
+| A touch starts within 24px of the screen's left or right edge | Never a row swipe. On a phone with gesture navigation it is Android's Back |
+| A touch starts within 150ms after the page last scrolled | It only stops the list. It never becomes a swipe |
+| The first 10px of movement | Decide the touch, once: a swipe when the movement so far is toward the row's start (left) and at least twice as far sideways as up or down. Anything else is a scroll or nothing, and the row does not move again during that touch |
+| Swiping | The Delete comes in from the row's end edge, its leading edge under the finger, over the row's end. It stops at its full width: no further travel and no full-swipe action. The row's pressed fill goes |
+| Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
+| Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |
+| A flick | Let go while moving at 0.5px per millisecond or faster, over the last 100ms: toward the start opens the row and toward the end closes it, however much shows |
+| Settling | 150ms, ease-out, until USE-318 makes it 180ms `ease-arrive` (look A's moment 13). With reduced motion, at once |
+| A second finger, or the system takes the touch | The swipe ends and the row closes |
+| A touch that became a swipe | Never opens the item, even if it ends where it started |
+| A tap (under 10px of movement) | Opens the item, as today |
+| A long press | Whatever it does on any link today. Not a way in |
+
+An open row is swiped closed the same way, toward its end.
+
+### An open row
+
+- **One at a time.** A swipe on another row closes the open one at once.
+- **What closes it,** with the 150ms slide (at once with reduced motion):
+  - a swipe toward the row's end, by the half-way and flick rules above;
+  - a tap anywhere except its Delete. A tap on a row, the open one included, only closes it. A tap on another control (the search box, "Show more", "Settings", the wordmark) closes it and also does what that control does;
+  - the page scrolling;
+  - a search settling, home reading its list again, leaving home, or the page being hidden.
+- **Redraws keep it open,** such as the times updating twice a minute.
+- **Delete** opens the confirmation. The row stays open behind the scrim, so the owner sees which row the sheet is about, and closes when the sheet closes.
+- **The floating Save button is not shown while any part of a row's Delete shows:** while a row is being swiped or is open, and on a touch screen while a Delete has keyboard focus. So it never covers the Delete. It comes back when the row closes. Both happen at once.
+- **Android's Back** does what it does today. When home is shown again, no row is open.
+
+### The Delete on a touch screen
+
+| Part | Spec |
+|---|---|
+| Place | The row's end edge (right), the full height of the row above its hairline. Square corners, no shadow |
+| Width | Its label plus 16px (1rem) on each side, and at least 88px. The label never wraps. Measured: 88px at the default text size, 150px at 200% |
+| Content | 20px trash icon above "Delete", 4px apart, centred both ways |
+| Type | `label` (14px), weight 500 |
+| Colours | Fill `danger`. Icon and label `background`: 6.85 to 1 in light (`#FAF7F2` on `#A3271F`), 9.11 to 1 in dark (`#1A1714` on `#F2A69E`) |
+| Pressed | The fill is 88% `danger` mixed with 12% `foreground`, as **Button, danger** has it: the label is then 7.75 and 9.67 to 1. It shows at once and goes at release. The Delete doesn't shrink as a button does (look A's moment 3): it is the row's own end, and a row doesn't move when pressed (moment 2) |
+| Keyboard focus | A 2px `background` outline, 4px inside its edges: 6.85 and 9.11 to 1 against the fill. The usual `accent` ring can't be seen on red (1.0 to 1) |
+| Closed | It stays at its place at the row's end, under the row's content, so a screen reader or a switch finds it there. It comes in over the content as the row opens |
+| Target | At least 88 by 64px |
+
+### The Delete with a mouse or trackpad
+
+For a device whose main pointer is fine and can hover (`(hover: hover) and (pointer: fine)`), as in a desktop browser.
+
+| Part | Spec |
+|---|---|
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 56px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved |
+| Size | 44 by 44px, 6px radius, in px: it does not grow with the text size |
+| Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
+| Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 44px a 98% shrink is under a pixel, and the dialog opens at the click |
+| Keyboard focus | The usual 2px `accent` outline with a 2px offset |
+| No swipe | A drag with a mouse drags the link, as today |
+
+### Keyboard, screen readers and switches
+
+- **Order.** Each row is its link, then its Delete. Tab goes from a row's link to its Delete, then to the next row's link.
+- **Keyboard on a touch screen.** While the Delete has keyboard focus the row is open, at once and without the slide, and the Delete shows its focus ring. When focus leaves it, the row closes. Enter or Space opens the confirmation.
+- **Keyboard with a mouse device.** The icon shows, with its ring, while it has focus.
+- **Name.** "Delete" followed by the row's title, made of text inside the button: one visually hidden piece of text holds "Delete" and the title, as "Remove baking" is built on the edit sheet, and the "Delete" shown on a touch screen is hidden from screen readers, so the word is read once. For example "Delete Train times from the station board". For an item that can't be shown, "Delete This item can't be shown". Never an `aria-label`, a `title` or a description holding the title. The icon is hidden from screen readers.
+- **TalkBack.** Sideways swipes are TalkBack's own gestures, so the row's swipe does nothing. Moving to the next item after a row's link and metadata reaches its Delete, read as "Delete Train times from the station board, button", and a double tap opens the confirmation. If Chrome gives the Delete the page's focus as TalkBack reaches it, the row opens as it does for a keyboard; if not, TalkBack's own outline marks the row's end. Either way the name says which item it deletes.
+- **Switch Access.** The Delete is scanned after its row, at the row's end. Selecting it opens the confirmation, which shows the item's title. Switch Access's own swipe also opens the row.
+- **Nothing is announced** when a row opens or closes.
+- **Without swiping or assistive technology,** "Delete item" at the end of the item page is unchanged, one tap on the row away.
+
+### The confirmation from a row
+
+- **The item page's confirmation, unchanged:** the same heading, the paragraph by kind (with "Copies in backups are deleted within 35 days." while backups are kept), the pending line while the row is pending, the provider line unless the item was saved with "don't analyze", the buttons, the answers and the busy rules. Focus starts on "Cancel". From 768px it is the 480px dialog.
+- **Its title line is the row's own title,** as the row shows it, so it matches what was swiped. For a link or a note saved without a title, that is the address or the note's first words, where the item page's sheet shows the host or "Note". For an item that can't be shown, it is "This item can't be shown", as [This item can't be read (USE-136)](#this-item-cant-be-read-use-136) has it.
+- **Its lines are fixed when it opens,** from what the row knew then.
+- **Back** closes it as Escape does, where Chrome passes Back to an open sheet. Nothing is deleted either way.
+
+### Focus and announcements (USE-214)
+
+| Moment | Focus | Announced |
+|---|---|---|
+| The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
+| Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
+| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
+| A failure, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region |
+| Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
+| The row goes while its Delete has focus and no sheet is open: a delete that an item page left running finishes, or home reads its list again | As for any row that is gone (USE-188, rule 3): the link of the row now in its place, else the row above, else the empty state's heading or the "No matches" heading | After a delete, "Item deleted." once. Otherwise nothing |
+| The row left the screen while the sheet was open (a search settled behind it) | Home's heading "Saved items", as for any control that had focus and is gone (USE-188): hidden from view, focused by script only, with no outline, and the page doesn't move | After a delete, "Item deleted." |
+
+Never in an announcement or an attribute: the item's title, its address, its note or anything else saved.
+
+### After deleting from a row
+
+- The sheet closes, sliding out as every sheet does (USE-332), and the row is gone at once: no navigation, no reload, no scroll, and no animation of the row. The rows below move up into its place. The list keeps its loaded pages, its query and its scroll position, and nothing is fetched again.
+- **Home:** "Item deleted." shows 12px below the search box and goes by the rules in [After deleting](#after-deleting). With the last item gone, the guide's empty state shows with the line above it.
+- **Search results:** the count drops by one ("3 matches" becomes "2 matches") without searching again; with no match left, "No matches" shows. The same line shows under the search box.
+- **History** is not changed. Back goes where it went before.
+- The import row is not refreshed and other tabs are not told, as after any delete.
+
+### Rows with no Delete
+
+| Row | Why |
+|---|---|
+| A row still saving, or not saved (USE-172) | Not a link and not saved yet. A row still saving gains the Delete once it is saved. A row that isn't saved has "Discard" instead |
+| Home's import row, which folds the pending imported images into one row | Not an item. Deleting a whole import is deleting many items at once, which is out of scope |
+| The skeleton while home loads, notices, the guide's rows, "Show more" and section labels | Not items |
+
+Every other row has it: ready, pending, failed, not analyzed, an image whose picture is on hold, an item that can't be shown, a row saved in this visit, and the row home keeps on the Back from an item (USE-161).
+
+### Lists that load or move
+
+| Situation | What happens |
+|---|---|
+| Home is loading | No rows to swipe |
+| A row is being swiped or is open when home reads its list again or a search settles | The swipe ends and the row closes, at once. Nothing is deleted |
+| "Searching…" with the last results still on screen | Those rows can be swiped and deleted: each is a real item. If the results change behind an open confirmation, it stays open, and focus then goes as the table above says |
+| "Show more" is loading | The rows above can be swiped. New rows arrive below and move nothing |
+| The list is still moving after a flick | A touch only stops it (the 150ms rule) |
+
+### Right to left
+
+- The app's pages are left to right (`lang="en"`). The rules are written in start and end: the Delete sits at the row's end (right) and the swipe goes toward its start (left). A right-to-left page would mirror both.
+- A title in a right-to-left script, such as Arabic or Hebrew, changes nothing: the swipe and the Delete follow the page, never the title, and the title keeps its own direction in its `<bdi>`. Its first words sit at the right end of its text, so on a narrow screen the open Delete can cover them; the confirmation shows the title.
+- The 24px edge rule holds at both edges.
+
+### Reduced motion
+
+- The Delete still follows the finger while it moves: that is the owner's own movement, like scrolling.
+- When the finger lifts, the row opens or closes at once, without the 150ms slide.
+- In every mode, keyboard focus opens and closes a row at once, and the desktop icon, the floating Save button and a deleted row show and go at once. The sheet and its scrim fade in and out over 100ms with no slide, as every sheet does (USE-332).
+
+### Phone, desktop, 320px, 200% text and dark theme
+
+- **412px:** the open Delete is 88px wide and 324px of the row stays uncovered: the start of the title and the metadata.
+- **320px:** the same 88px, with 232px uncovered. Nothing scrolls sideways.
+- **320px with 200% text:** the Delete grows with its label to 150px and the label stays whole; the icon stays 20px; 170px of the row stays uncovered. The row is as tall as its text, and the Delete as tall as the row. Nothing scrolls sideways. The confirmation is as in USE-45.
+- **Desktop:** the 640px column, with the 44px icon in its kept space. No swipe.
+- **Dark theme:** tokens only. The Delete is `#F2A69E` with a `#1A1714` icon and label, and a `#1A1714` focus ring inside it.
+- **Not by colour alone:** the Delete has the word and the trash icon; the desktop icon is a trash shape with its name.
+
+### Do not approximate (USE-214)
+
+- A swipe only reveals. The row's Delete only opens the confirmation, which starts on "Cancel". No full-swipe delete, no undo, no toast, nothing that fades.
+- The touch rules: the 24px edges, the 150ms after a scroll, the first 10px at least twice as sideways as up or down and toward the start, no row movement in a touch that became a scroll, half way or a flick when the finger lifts, never left half open, one row open at a time.
+- While a row is open, a tap on any row only closes it.
+- The Delete comes in over the row's end. The row's content and its link do not move.
+- The floating Save button is hidden while a row is open.
+- The Delete's icon and label are `background` on `danger`, with a `background` focus ring inside it.
+- Its name is "Delete" and the row's title, as text inside the button. No `aria-label`, `title` or description with saved text, and nothing saved in an announcement.
+- A row still saving or not saved (USE-172), the import row, the skeleton and notices have no Delete.
+- On desktop the Delete shows only for the row under the pointer or with keyboard focus, in a space kept on every row.
+- After a delete from a row the page stays: no navigation, no reload, no scroll.
+
+### For the developer (USE-214)
+
+- `DeleteItem` (`src/app/(app)/items/[id]/delete-item.tsx`) draws "Delete item" and its sheet together. A row needs the sheet alone, opened by the row's Delete, with focus going back to it when the sheet closes without deleting. The words stay in that file.
+- From a row, the sheet needs the id, the kind, the status, whether the item was saved with "don't analyze", whether it can be shown, and the row's title. Rows carry `notAnalyzed` only for ready items today, while the server reads `skip_ai` for every row. Whether backups are kept comes from the server with home and search, as it does with the item page.
+- After a delete from a row, the rules for rows deleted in this visit apply as they are (`useSeen`, `deletedNoticeFor`), and "Item deleted." is the existing `DeletedLine`.
+- No server or stored-data change is expected. If one turns out to be needed, stop and ask the architect.
 
 ## Delete your account (USE-105)
 
@@ -6064,7 +6268,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 
 #### Words that change with the owner's title and tags
 
-The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. That can take a few minutes.") stays: the AI's tags join the owner's when it is done.
+The failed paragraph and the not-analyzed paragraph say what is missing. Once the item has tags, or a title the owner gave it, part of that stops being true. The pending paragraph ("The summary and tags will show here when it's done. You can close this screen.") stays: the AI's tags join the owner's when it is done.
 
 The failed paragraph, in the status block. Since USE-207 this table is its sentence 2, after a sentence 1 chosen by kind and the item's value, and before "Trying again won't help." for a final value; see [A link whose page can't be read (USE-207)](#a-link-whose-page-cant-be-read-use-207). With no value, the paragraph is as below.
 
@@ -6203,7 +6407,13 @@ Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pres
 - **Nothing changed:** the title has not changed and no tag was added or removed. The sheet closes as "Cancel" closes it. Nothing is sent and nothing is said.
 - **"Cancel", the close button, Escape and a tap on the scrim** close the sheet and drop every change, without asking. Focus returns to "Edit title and tags". The next opening starts from the item as the page shows it.
 - **While "Saving…" shows** nothing closes the sheet and nothing in it changes (section 3).
-- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet goes with it. The save carries on: once it is stored, the item page and home's row show it; if it is not, the item stays as it was, and the sheet that would have said why is gone. The page shown next can be used at once (USE-187).
+- **The browser's Back while "Saving…" shows** leaves the page, as Back does with any sheet open, and the sheet closes with it. The save carries on, and the page shown next can be used at once (USE-187). Its answer lands as if the owner had never left, but only on the item page, and only once that page is shown (USE-201):
+  - **Opened again while the save is out:** as soon as the page is shown again, by Forward or from its row, the sheet opens by itself, as "How a sheet opens by itself" says below. It shows "Saving…" with the values that were sent, read-only as while saving, and the answer lands in it.
+  - **Saved:** with the sheet open, as section 3 says. With the sheet closed and the page shown, the page shows the item as stored and says "Title saved.", "Tags saved." or "Title and tags saved." once; focus doesn't move. With the page hidden, the page and home's row show the item as stored, and nothing is said later.
+  - **A failure,** Tuckaway being busy included (B29 in [Tuckaway is busy in the other places (USE-226)](#tuckaway-is-busy-in-the-other-places-use-226)): with the sheet open, as section 3 says. With it closed, the sheet opens by itself as it stays after that failure, as soon as the page is shown: at once, or when the page is shown again. It holds the values that were sent and the failure's words, which are read out once, and focus goes where opening puts it, the heading. If another sheet is open on the page then, it opens when that one closes.
+  - **How a sheet opens by itself** (USE-332). Never while the page changes: on a page shown again, it opens as the page change ends (moment 1), and on a page already shown, at once. It then opens as any sheet does (moment 4): it slides up while the scrim fades in, and on desktop the dialog fades in while rising 8px. With reduced motion, it and the scrim fade in over 100ms. While the page change runs, focus is on "Edit title and tags", as after the sheet closes, and it goes into the sheet as the opening starts. The failure's words go in once the sheet is open, so they are read after its name, and they fade in as moment 14 says. After another sheet, it opens once that one has finished closing (moment 5).
+  - **Not found** (deleted elsewhere meanwhile) replaces the page with "Page not found", as section 3 says; a hidden page shows it when it is shown again. **Account changed** acts on the whole tab, as now.
+  - **A page the app drew afresh,** because it let the kept one go, shows the item as stored and nothing else.
 
 ### 3. Saving and the answers
 
@@ -6262,7 +6472,7 @@ Examples: "Found in your tags", "Found in your note and your tags". A match in t
 
 ### 6. Focus and announcements
 
-- **Opening.** Focus goes to the heading, so the keyboard does not cover the tags on a phone. The dialog is named by its heading. Tab order inside: close button, title field, each tag's cross in order, add field, "Add", "Save", "Cancel".
+- **Opening.** Focus goes to the heading, so the keyboard does not cover the tags on a phone. The dialog is named by its heading. Tab order inside: close button, title field, each tag's cross in order, add field, "Add", "Save", "Cancel". Opened again while "Saving…" shows, focus goes to "Saving…" instead, so the sheet says that it is busy (USE-201).
 - **Closing without saving.** Focus returns to "Edit title and tags".
 - **Saved.** Focus returns to "Edit title and tags", and the page's status region says "Title saved.", "Tags saved." or "Title and tags saved." once, after the sheet has closed.
 - **In the sheet**, a visually hidden polite status region of its own, inside the dialog so it is heard while the dialog is modal, says: "Tag added." for one tag; "{n} tags added." for several at once; "Tag removed."; "Already a tag."
@@ -6912,7 +7122,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 - **The words are "This item can't be shown".** In Tuckaway "read" is what the app does to a page, a picture or a note: "Reading this page…", "Page couldn't be read" ("Couldn't read this page" before USE-207). A failed item that can never be read already says "This can't be read, and trying again won't help. What you saved is still here.", which is the opposite of this state. "Can't" is the house word for a standing fact ("can't be exported", "can't be opened from here"); "Couldn't" is for an attempt that another try may fix.
 - **One look for every kind and status.** A pending, failed, not-analyzed, edited or token-added item in this state looks like any other. Status words, "Not analyzed", the token line and the edited line would each make the state vary, so none of them shows.
 - **The app's words, in the app's type.** On a row the words take the title's place in sans and `muted`, never in the serif of saved titles, so they can't pass for a title someone saved. On the item page they are the `h1`, serif like every heading.
-- **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, which is the only place to delete it.
+- **Still a row, still a page.** The item keeps its place on home and can appear in search results. Its row opens its page, where "Delete item" is, and it has the Delete every saved row has (USE-214).
 - **Calm, not an error.** No `danger`, no error icon, no try button and no "Couldn't". The page has one action, "Delete item", and does not urge it: an item in this state may show again later (the architect's plan on USE-136, question 1).
 - **No picture either.** An image item in this state shows no picture or thumbnail, though its export still holds the file. Part 7 (USE-140) uses this same state for a picture that won't open.
 - **A picture that won't open (USE-140).** An image item turns into this state on its page when the image route answers that its picture's file won't open: the page draws the state as for a reply that turns the item (focus to the heading), and keeps it for the rest of the visit, whatever the item's later replies say. Until the page is opened, home and search can't know, and its row shows the kind's icon in place of the thumbnail, as for any picture that fails to load. No new screen; the export lists the picture as missing.
@@ -6929,7 +7139,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 |---|---|
 | A. The words in the title's place, then the kind and the time | **Taken.** The same words lead the row and the page |
 | B. The kind word as the title, and the words as a status in the metadata line | Not taken. A link titled "Link" reads as a saved title, and the status line holds states that change, such as "Page couldn't be read" (USE-207; "Couldn't read this page" before) |
-| C. Left out of home and search | Not taken. It would look deleted, and its page is the only place to delete it |
+| C. Left out of home and search | Not taken. It would look deleted, and with no row the owner could not find it to delete it |
 
 ### 1. The row, on home and in search results
 
@@ -6990,9 +7200,9 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 
 - **Names.** The row's link: "Link: This item can't be shown" (or "Image: ", "Note: "), with the kind word visually hidden and the words visible, both text nodes; then the metadata, as on every row. The page's `h1` reads the same. Fixed words only.
 - **Focus.** On the page: wordmark, "Back", "Delete item". Back on home or in search, focus is on the row that was opened. Delete's focus rules are unchanged. A reply that turns the item into this state moves focus to the `h1` (section 2).
-- **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The one action is "Delete item".
+- **A fixed state, not an error.** No `danger`, no error icon, no try button, and "can't", not "couldn't". The page's one action is "Delete item". The row has the Delete every saved row has (USE-214), whose red shows only when the owner reveals it.
 - **Contrast**, light then dark: the row's words, `muted` on `background`, 5.6 and 6.9 to 1, and on the `sunken` hover fill 5.1 and 5.5; the `h1`, `foreground`, 16.0 and 14.8; the paragraph, the metadata and the export line, `muted`, 5.6 and 6.9; "Delete item", `danger`, 6.9 and 9.1.
-- **Targets.** The row is at least 64px tall and all of it is the link. "Delete item" is 48px tall.
+- **Targets.** The row is at least 64px tall and all of it is the link, apart from its Delete (USE-214). "Delete item" is 48px tall.
 - **Not by colour alone.** The state is said in words.
 
 ### 5. Phone, desktop, 320px, 200% text and dark theme
@@ -7008,7 +7218,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 - The same words on the row, the `h1` and the confirmation's title line, and nothing saved anywhere near them.
 - Only the kind and the date show. No title, site, picture, status words, "Not analyzed", token line, edited line, reason line, link, note, summary, tags or read text.
 - "Delete item" is the only control on the page, and no control is drawn disabled.
-- No `danger`, no error icon and no "Couldn't" on the row or the page.
+- No `danger`, no error icon and no "Couldn't" on the row or the page, apart from the row's Delete when the owner reveals it (USE-214).
 - The row stays in home's list and in search results, and opens its page.
 - Never a cause, in any word, name or announcement.
 - The export line counts these items apart from images left out, and says how `items.json` marks them.
@@ -7889,7 +8099,7 @@ A value a kind has no sentence 1 for, which the database never writes for it, ta
    * An older `timeout` gets none, with "Try again".
 4. **Waiting for an automatic try: no change.** While an item is pending, the system can't tell a first read from an automatic retry. The row keeps "Reading this page…" and the page keeps "The summary and tags will show here when it's done. That can take a few minutes."
    * **How long the tries really take.** A new save gets 5 tries. The waits add up to about 40 minutes: about 30 seconds, then 2, 8 and 32 minutes. Each try also waits for the next run of the 15-minute backstop, unless another save starts one. So a site that doesn't answer keeps its link reading for about 40 minutes to 2 hours, and for 1.5 to 2 hours when nothing else is saved (README health check 8). A press of "Try again" or "Analyze this" gets 3 tries.
-   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer."
+   * **The designer's call:** keep "That can take a few minutes" here. It is true for nearly every save, and USE-172 owns the reading state. Suggested to USE-172 for links: "That usually takes a few minutes, but can take up to 2 hours if the site doesn't answer." USE-172 took neither: since its PR (b) the second sentence is "You can close this screen." (the owner, 26 December 2026; section 4 of [Saving feels instant (USE-172)](#saving-feels-instant-use-172)).
 
 **The share result screen** doesn't change. Its "Saved" state shows the row as the save's reply gives it, "Reading this page…" or ready with "Not analyzed", and reading starts only after the save, so it never shows a page that couldn't be read.
 
@@ -7939,7 +8149,7 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 ### 8. Accessibility
 
 * **Contrast**, light then dark: the row's metadata, `muted`, 5.6 and 6.9 (5.1 and 5.5 on the `sunken` hover fill); the status line, `foreground`, 16.0 and 14.8; the paragraph, `muted`, 5.6 and 6.9; the limit line's `pending` icon, 6.7 and 9.3.
-* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link.
+* **Targets.** No new controls. "Try again" stays 48px tall. The row stays at least 64px tall, and all of it is the link, apart from its Delete (USE-214).
 * **Not by colour alone.** The state is said in words with the info icon, and no longer uses colour at all.
 * **Focus.** As in section 5. Every control keeps the visible 2px `accent` ring.
 
@@ -7965,7 +8175,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 ### Decisions (USE-207)
 
-* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes"; "Not read" on the import page.
+* **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes" (USE-172's PR (b) changed it); "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
 * **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
@@ -7974,7 +8184,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 What a save looks like from the tap to the finished item: **saving**, **still being read**, **not saved** and **couldn't be read**, on home, on the item page and on the share page, for the add sheet, the share sheet and a capture token alike. "Couldn't be read" is USE-207's, as built. The words of every new or changed string wait for the owner's approval, word for word, on USE-172.
 
-The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PR (a) is built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a)). Parts marked "PR (b), not built yet" or "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
+The architect's plan (arch110, comment 9aeccb59 on USE-172) shows every kind's row before the server answers, as an image's row already does, and builds this design in three pull requests. Section 10 says which brings what. **PRs (a) and (b) are built** (see [Built in USE-172's PR (a)](#built-in-use-172s-pr-a) and [Built in USE-172's PR (b)](#built-in-use-172s-pr-b)). Parts marked "PR (c), not built yet" are designed but not built: until they are, the app does what the rest of this file says for them.
 
 Stitch, project 8161054487235058509:
 
@@ -7985,8 +8195,8 @@ Stitch, project 8161054487235058509:
 | Home - Not saved, the row stays (recommended) | ad7af6bd… | An image not saved (no answer, with "Try again"), a note refused (no "Try again"), a link over the daily limit |
 | Home - Not saved, the sheet comes back (variant, not taken) | 9e4ad6f4… | Today's behaviour for a failed image, for comparison |
 | Home - Not saved after a reload, and a hold that ended | 78969eca… | A link not saved, shown again after a reload, with no reason line; the line for a note whose hold ended. PR (c), not built yet |
-| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now". PR (b), not built yet |
-| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock. PR (b), not built yet |
+| Item - Link, being read | 30b905b3… | The status block with the new paragraph and "Check now" |
+| Item - Link, being read, AI credit run out | 989db29b… | The credit notice in place of the paragraph, with the still clock |
 | Share - Saved, link, being read | e48a642e… | Its row in R1 |
 | Share - Saved, link, being read | 0890938e… | Its row in R2 (not taken) |
 
@@ -7995,7 +8205,7 @@ Stitch, project 8161054487235058509:
 | State | Home's list (and search results) | Item page | Share page | Add sheet | Capture token |
 |---|---|---|---|---|---|
 | Saving | Row: site or kind, then "Saving…" (section 2) | None: the item has no page yet | "Saving" state, as built | Closed at the tap for every kind, as for an image today. A sheet that came back to copy first stays open while it saves (section 6) | Nothing to show: the reply comes when it is saved |
-| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5). PR (b), not built yet: until then as built | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
+| Saved, still being read | Row: site or kind, "Saved {time}", then "Reading this page…" (section 3) | Status block with the new paragraph, or a pause notice; it changes by itself when done (sections 4 and 5) | "Saved" state, its row as on home | Closed; "Saved." is announced, as built | `201 {"id", "status": "saved"}`, as built; never waits for reading |
 | Not saved | Row: "Not saved", the reason, "Try again" where it could work, "Discard" (section 6). Kept through a reload, and a line under the search box when its hold ends: PR (c), not built yet | None | The "Not saved" states, as built; USE-208's kept states once that is built (section 7) | Closed: the row says it. It opens again with what was added, and today's words, when the next step would lose it: when a press finds that another account has signed in on this browser, and until PR (c) when a save is refused because the person was signed out (section 6, "Copy first") | The fixed `error` and `message`, as built (section 8) |
 | Couldn't be read | USE-207's row, as built | USE-207's block, as built | Never shown: the page shows the row as the save's reply gives it | None | None |
 
@@ -8034,13 +8244,11 @@ R1 in detail:
 
 ### 4. The item page while it is read
 
-**PR (b), not built yet.** Until then the item page's pending block is as built: today's paragraph, "The summary and tags will show here when it's done. That can take a few minutes.", and only the whole app's pause notice (USE-100).
-
 The status block stays where it is, and so does its status line. Under the status line, 8px below it, the first of these that applies:
 
 * **The image allowance notice** (USE-166), as built.
-* **The notice of a pause that holds this item back**, in place of the paragraph. Today only the whole app's pause shows here (USE-100). USE-172 adds the others (table below).
-* **The paragraph**, `body-sm` `muted`: **The summary and tags will show here when it's done. You don't need to keep this page open.** It names no time, so it stays true for a wait of 2 hours or more. Today's second sentence, "That can take a few minutes.", goes.
+* **The notice of a pause that holds this item back**, in place of the paragraph. The whole app's pause shows here since USE-100, and the others since USE-172's PR (b) (table below).
+* **The paragraph**, `body-sm` `muted`: **The summary and tags will show here when it's done. You can close this screen.** The owner approved these words on 26 December 2026. It names no time, so it stays true for a wait of 2 hours or more. "You can close this screen." is the import page's sentence, and says "screen" at every width, as it does there. Today's second sentence, "That can take a few minutes.", goes.
 
 **The pause notices.** The words are those `noticeText(…, { place: "item" })` already gives, so none is new:
 
@@ -8056,24 +8264,28 @@ The status block stays where it is, and so does its status line. Under the statu
 * The import pauses hold only imported images, which home lists only once read. The page doesn't know an item was imported, so it keeps the paragraph for them.
 * The item-specific sentences for `credit` and `off` designed under USE-100 (Limits, section 5) stay unbuilt: the shared ones are true here too.
 
-**"Check now" stays**, 4px below, as built, and so does the check when the tab comes back to the front. The page now also changes by itself (section 5), so the button matters less, but not for long waits: with the plan's option B, a change after the first 10 minutes can take up to a minute to show, and "Check now" still shows it at once. Removing it would move many focus rules that point at it (USE-33, USE-50, USE-61, USE-116, USE-207); if the owner wants it gone, that is a small issue of its own.
+**"Check now" stays**, 4px below, as built, and so does the check when the tab comes back to the front. The page now also changes by itself (section 5), so the button matters less, but not for long waits: at home's pace, a change more than about 10 minutes after the save, or after a "Try again" or "Analyze this" pressed on the page, can take up to 15 minutes to show, and "Check now" still shows it at once. Removing it would move many focus rules that point at it (USE-33, USE-50, USE-61, USE-116, USE-207); if the owner wants it gone, that is a small issue of its own.
 
 ### 5. Changing by itself while open
 
-**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The rest is PR (b), not built yet.** Until then the item page and search results change only as built: when the page loads, when its tab comes back to the front, and with the item page's "Check now".
+**Home's part is built in USE-336,** to [Home fills in a waiting row by itself (USE-336)](#home-fills-in-a-waiting-row-by-itself-use-336), which holds for home wherever it and this section differ. **The item page's part is built in PR (b).**
 
-Line 2: while home or the item page is open, a waiting item changes to its finished form within 10 seconds of being read, without a reload. How the page learns it is the plan's (section 10).
+Line 2: while the item page is open and on screen, a waiting item changes to its finished form by itself, without a reload. Line 2 also says how soon. How the page learns it is the plan's (section 10).
 
-**Home and search results.** The row changes in place: the title (the address becomes the page's title, `muted` becomes `foreground`), the metadata (section 3's line becomes the ready line, "Not analyzed" or USE-207's failed line), and the picture when there is one.
+**Home.** The row changes in place: the title (the address becomes the page's title, `muted` becomes `foreground`), the metadata (section 3's line becomes the ready line, "Not analyzed" or USE-207's failed line), and the picture when there is one.
 
 * No animation, no highlight, nothing announced, and focus stays where it is. A row with focus keeps it: it is the same element.
 * A row that grows above the part on screen doesn't move what is on screen (the browser's scroll anchoring; nothing to turn off).
 * Only rows that are loaded and waiting are asked about. Nothing changes while the tab is hidden; on coming back it checks at once, as home does today (USE-154).
-* While reading is paused or turned off, pages ask once a minute instead of every 8 seconds (the plan). Then, and for a minute after reading resumes, an item can take up to 70 seconds to change instead of 10, and a pause notice can stay up to a minute after its pause ended. Line 2 says so since the product owner amended it on 22 December 2026 (answer f234cbd3). No notice names a time that the wait could go past.
-* With the plan's option B (its owner question 3, recommended by the plan and by po111, 3a8ca793), pages ask every 8 seconds for the first 10 minutes of a wait and once a minute after that, so an item that waits longer can take up to a minute to change. po111 words line 2 once the owner answers. Nothing on screen names a time, so no words here change either way.
 * When the account's asks for the day run out (their own limit, section 10), pages stop changing by themselves until the next day, and nothing on screen says so. "Check now", and opening or reloading the item, still show its state.
 
+**Search results don't change by themselves** (the issue's Out of scope; the product owner, 26 December 2026). Nothing asks about them. A result that home or the item page has learned is finished shows its finished row, through home's overlay (USE-336, section 1), and a search that runs again shows every result as it now is.
+
 **The item page.** The page turns into the ready, not-analyzed or failed page, as a press of "Check now" does today, with the same announcement, politely: "Ready", "Not analyzed", or the failed words ("Page couldn't be read", or image, note), also for a failed item with no "Try again", since nothing moves focus to it. Focus stays where it is. If it was on "Check now", which goes, it moves as after a press: to the title when ready, to "Try again" when failed with it, to the status line when failed without it. The words or the move, never both, as USE-207 section 5 says.
+
+* **It asks at home's pace** (USE-336, decision 237), under the same `status` limit, and never within 10 seconds of home's last ask in the same tab (arch207's refresh 2bc35931, section 1). It asks every 10 seconds while the item is under about 10 minutes old, and for about 10 minutes after a "Try again" or "Analyze this" pressed on the page; every 14 minutes after that; and while reading is paused or turned off, at most 5 times an hour, with one ask once the pause's known time passes. So a change, or a pause that ends early, can take up to 15 minutes to show. A pause with a known time ends on the page at that time, as on home: the notice is taken away with no announcement, the paragraph comes back and so does the spinner, without waiting for an ask.
+* **No word on the item page names a shorter wait.** Its only times are a pause's end, "at the latest", which the page keeps to as above, and the answers to a press ("Try again in 24 hours", "Try again in a few minutes", and the busy lines of USE-162 and USE-226), which time the next press, not the page's change.
+* Nothing is asked while the page is hidden, by its tab or by a page change. When it is shown again, an item that finished meanwhile shows within 12 seconds (line 2), and at once when its tab comes back, as built.
 
 **The share page doesn't change by itself.** It shows the row as the save's reply gives it, as built.
 
@@ -8186,7 +8398,7 @@ Nothing on screen. The reply is as built: `201` with `"status": "saved"` as soon
 
 ### 9. Couldn't be read
 
-USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b), not built yet; until then the block as built), with no new item. Nothing new.
+USE-207 as built, on the row and the item page. "Try again" goes back to section 3's row and section 4's block (from PR (b)), with no new item. Nothing new.
 
 ### 10. The architect's plan
 
@@ -8195,7 +8407,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 | PR | What it brings to the screen |
 |---|---|
 | (a), built | Every kind's row at the tap ("Saving…"); "Saved" only once the server has the item; the row once saved, with section 3's words, which are what says "Saved" on home (line 1); N2 with "Try again" on the same id and "Discard"; the share page's row; "Added in this visit"; the sheet that comes back first when a press finds another account, or the person signed out (section 6, "Copy first"). Warm-up requests, and a text save that finishes after the app closes, change nothing on screen |
-| (b), not built yet | Live refresh on the item page and in search results (section 5; home's is built in USE-336); the item page's paragraph and pause notices (section 4) |
+| (b), built | Live refresh on the item page (section 5; home's is built in USE-336, and search results don't change by themselves); the item page's paragraph and pause notices (section 4) |
 | (c), not built yet | After USE-208 merges: rows kept through a reload and signing in again, "Sign in again" and the signed-out reason on a row, and the line when a hold ends or another account's sign-in ended a row (section 6) |
 
 1. **The row comes first for every kind** (PR a).
@@ -8204,7 +8416,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
    * **Another account signing in on this browser** ends the first account's rows at once, as the plan has it and po111 confirmed (f234cbd3). A press that finds it shows them first in the sheet (section 6, "Copy first"). The first account is told if it signs in here again within 7 days, with section 6's line for that case. That needs a record bound to it, holding nothing that was added, that the other account never sees. The plan's records do (arch111's plan v9 for USE-208). Signing out, a session ended from elsewhere and deleting the account remove only that account's records, so the other account's sign-out here leaves the first account's record until its 7 days are up (po111, des110's option 2 on USE-208).
    * **A session ended from elsewhere** removes the rows as soon as this browser finds out, and a session that only ran out leaves them (po111, 278f63f6). The plan carries it (arch110, 9aeccb59, as changed after 00:30 UTC on 22 December 2026): every mark lives 10 minutes, as the privacy page promises; the browser is emptied at once wherever the page's script reads the reply that ended the session, and the share worker empties at once on its own request. Its one stated case is a reply that is read but whose page never runs its script within 10 minutes: the rows then stay until their hold ends, never reach another account, and come back if the same account signs in again.
 3. **The share page's 10 minutes** are unchanged (po111): 10 minutes, then USE-208's limit for the shares it keeps. A record of a share whose 10 minutes end while its page isn't shown, so home can show W22 and W23 (section 7), was asked of the plan on 22 December 2026.
-4. **Asking whether items are done** (PR b) uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Pages ask every 8 seconds, only while visible and only about waiting items on screen; once a minute while reading is paused or turned off; and, with the plan's option B, once a minute after the first 10 minutes of a wait (section 5).
+4. **Asking whether items are done** uses a request kind of its own, `status`, with its own limits (the plan's owner question 3), so it never uses the item page's. Home's asks are built in USE-336 (decision 237). PR (b) has the item page ask at the same pace, under the same limits and floor (arch207's refresh 2bc35931), only while it is on screen and its item waits (section 5).
 5. **The item page learns of a pause while it waits** (PR b): the status reply carries the reading pauses.
 6. **A repeated id** is already answered as saved, for every kind and both steps of a picture.
 
@@ -8219,7 +8431,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * Every state is words with an icon; colour never carries it alone. "Saved" is always in words.
 * Text contrast as the colour table: `pending` 6.7, `danger` 6.9, `muted` 5.6 to 1 in light.
 * Every button is at least 44px tall, with the visible focus style.
-* Live changes (PR (b), not built yet) don't move focus or scroll, and announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
+* Live changes (on the item page from PR (b)) don't move scroll, and don't move focus unless it was on "Check now", which goes. They announce only on the item page (section 5). Home's are built in USE-336 and follow its sections 2 and 3: focus stays, one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule. The one exception is a hold that ends while home is shown (PR (c), not built yet): line 1 is said once, and focus moves only if it was in the row that went (section 6).
 * Announcements hold fixed words only.
 
 ### 13. Do not approximate
@@ -8228,7 +8440,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 * No time, and no "usually", anywhere in the waiting state: row, item page or share page.
 * A row that isn't saved never looks saved: `muted` title, no time, "Not saved" in words, not a link.
 * "Try again" only where another try could work, and always with the same id. Nothing on home sends by itself.
-* Every pause that holds an item back is named on its page (from PR (b), not built yet).
+* Every pause that holds an item back is named on its page (from PR (b)).
 * Changes made by themselves never move focus or the page, except to keep focus when its row goes (section 6), and on a phone to keep the focused control clear of the Save button and on screen, by USE-297's rule (USE-336 section 2).
 * What was added never just disappears. When a press would drop it for a reason the person didn't choose, the sheet shows it first, where it can be copied, and no "Reload" for another account, on any page, goes before that (section 6). From PR (c), a hold that ends, or another account's sign-in, leaves a line on home, and the line holds nothing that was added. The exceptions are po111's: "Sign out" and a session ended from elsewhere, without a word, and a reload the page makes by itself (section 6, "Copy first").
 * A row that isn't saved shows only to the account that added it, in the browser it was added in.
@@ -8240,10 +8452,18 @@ Sections 1 to 3, section 6 but for what PR (c) brings, and section 7's row, with
 * **A sheet that came back, closed while it saves** (its close button, Escape, or leaving home): saved, its row shows at the top as saved and the kept draft goes; refused, it comes back next with the refusal's words, before any draft already waiting, as a failed save that waited did before.
 * **The warm-ups** (decision 209) change nothing on screen. The sheet warms the save when it opens, and the upload when a picture is chosen or the sheet opens with one; the share page's worker warms them at a share.
 
+### Built in USE-172's PR (b)
+
+Sections 4 and 5 for the item page, with the words word for word: the paragraph, the three pause notices, and the page changing by itself at home's pace (arch207's refresh 2bc35931). Where the build settles something those sections leave open:
+
+* **The page's clock is the server's.** The page reckons the server's time from when the server read the page and from each answer, so a device clock that is off ends a pause neither early nor late. A pause with a known time ends at that time, also between the clock's 30-second steps.
+* **Coming back to the tab** reads the item at once, as built, and a change it finds is said once, as a change the page finds by itself (section 5).
+* **Shown again by Back or Forward,** the page asks at once, and no sooner than 10 seconds after the last answer in the tab.
+
 ### Decisions (USE-172)
 
 * **The designer's, which the owner may change:** R1 for the row; N2 for a save that fails on home; keeping "Check now"; the paragraph's words; every pause's notice on the item page with the words it already has; "Added in this visit"; the sheet as the way to copy first, one item at a time, with the step that drops them only in the last, and saving from it in place.
-* **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change. Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
+* **The product owner's** (7eb03c9a, 278f63f6, f234cbd3, 3a8ca793 and 398a5391, 22 December 2026): a row that isn't saved is kept in this browser for its account, through a reload and a session that only ran out. It goes without a word and with no warning first at "Sign out" and "Sign out everywhere", when the session was ended from elsewhere, and when the account is deleted here, at once when another account signs in, and with a line when its hold ends; nothing else removes it, and signing in again as the same person isn't a sign-out (the closed list po111 ruled for USE-208, 0bbad04f). Each of those removes only what is kept for its own account: another account's records stay until their 7 days are up (po111, des110's option 2 on USE-208). Until (c) it lives in the page's memory only, and a signed-out failure keeps today's sheet. Wherever a step the person takes would lose what was added, they are told first and can copy it; when the page finds another account by itself, it loads again as built, and what wasn't saved isn't shown. While reading is paused or turned off, an item may take up to 70 seconds to change; since USE-336 and PR (b), at home's pace, up to 15 minutes (section 5). Kept shares follow the same rule for sign-outs. The share page keeps its 10 minutes until USE-208; a capture token's replies don't change; home never sends again by itself.
 * **For the owner, word for word, before merge:** the final list in the design comment on USE-172 (940a1767), updated on 22 December 2026 to match the plan, with the pull request that first shows each line.
 * **For the architect:** section 10.
 
@@ -8588,11 +8808,11 @@ The architect's plan (04b915ca) took the states the designer sent on 21 and 22 D
 
 **Nothing new to draw.** The row turns into states home already draws: Ready, Ready not analyzed, Failed (USE-207) and "can't be shown" (USE-136), from Item status under Components. The Stitch screens that show them are Home - Saving and being read, R1 (USE-172) and USE-207's. This spec covers lines 2 and 3: what the row does as it changes, what stays still, and what a screen reader hears. How home learns of the change, and how often it asks, is the architect's plan (lines 4 to 6).
 
-It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page, and search results apart from the overlay in section 1, change by themselves only from USE-172's PR (b).
+It builds on USE-172's design for live refresh: section 5, "Changing by itself while open", of [Saving feels instant (USE-172)](#saving-feels-instant-use-172) above. For home, this section replaces that section's home part wherever the two differ: home says what finished (section 3 below; that part had "nothing announced", and line 3 asks for an announcement), a row's picture stays as it was, on a phone the page can move by USE-297's rule (section 2), and home asks at the pace in section 5 below. The item page changes by itself only from USE-172's PR (b). Search results never do: they change only through the overlay in section 1, or when the search runs again (USE-172's Out of scope).
 
 ### 1. The row changes in place, and nothing else does
 
-* **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, because they stay in USE-172. A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
+* **Which rows.** Home's waiting rows: those on the first page, on every page "Show more" brought, and those saved in this visit. Search results aren't asked about, and don't change by themselves (USE-172's Out of scope). A result that is also one of home's waiting rows shows the finished row too, through the same overlay the item page feeds today (the plan). While a search shows, the list behind it changes, so clearing the search shows the finished rows.
 * **"Added in this visit" too.** When the list couldn't load, the rows added in this visit show above "Couldn't load your items", under the label "Added in this visit" (USE-172 section 6). Those that are saved and waiting change by themselves in the same way (the plan). Every rule here holds for them: the row changes in place, section 2's focus rule holds, and section 3's line counts them. A row still saving, or one that says "Not saved", isn't asked about: it changes only as USE-172 says, when its save is answered, or at "Try again" or "Discard". When a row there grows, the error block below it moves down at once, and it keeps its space below "Try again" (USE-297).
 * **What changes.** The row takes its finished state exactly as home draws it on a load, except for its picture:
   * the title: a link's address becomes the page's title, and `muted` becomes `foreground` (a failed row's title stays, in `foreground`);
@@ -8868,7 +9088,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
-- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. After each row comes its Delete (USE-214). The countdown button announces only when it becomes available. Errors are announced when they appear.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
@@ -8908,6 +9128,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - A pause that holds back one kind of work stops only that kind's spinner, and its notice shows only while that kind waits.
 - A message about what was typed says exactly what is wrong, with the number of characters or the one character at fault. It never lists allowed characters or ranges, and never shows or reads out a hidden character.
 - A control that removes one of several saved things, such as a tag, is named by its action and the thing, as text: "Remove baking". Never an `aria-label` holding saved text.
+- A swipe only reveals a control; it never acts. The control it reveals is also reached by keyboard, screen reader and switch, right after the thing it acts on, and is named by its action and the thing, as text: "Delete Train times from the station board" (USE-214).
 - Saved text is a form value only in a field the owner opened to edit it. Never a placeholder.
 - In a form with more than one part, Enter in a field that is not the last moves to the next field; it never saves the form.
 - Something the app found rather than the owner, such as the address a link led to, says when and how it was found and never claims to be checked. A button that leaves the app for it names the host it opens, in words on the button, whenever two such buttons share a page.
@@ -8922,9 +9143,9 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
   - The logo mark and the gear are decoration: TalkBack skips them, the home link is read as "Tuckaway, home", and the button as "Settings" (USE-315). The share page's circle and check are decoration too, and "Saved." is announced as today (USE-325). A site tile is decoration too, and its letter is at least 4.5 to 1 (USE-323).
   - The item page's first frame (USE-313) is announced once, by its heading or by the tab's title (A5's "TalkBack and focus"); the title is outside the busy part, the title takes no focus, and when the server's answer changes the title's words, nothing is announced. TalkBack's cursor on that title is treated as on today's loading state.
 - An invitation to do something outside the app says, before each of its links, what that step takes and who will see what (USE-174). Its steps come in order, each with its own link. Only the last step's link and "No thanks" end it, for good on every device, and after the last link every step stays on screen until home is next loaded.
-- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b), not built yet).
+- A wait whose end isn't known names no time and no "usually". It says what happens when the wait ends, and that nothing has to stay open (USE-172; on the item page from its PR (b)).
 - A save that fails after its row showed keeps the row where it was. It says "Not saved" and why in words, keeps what was added until it is saved or discarded, and never sends again by itself (USE-172). Until its PR (c), not built yet, a reload loses it; from (c) it is kept in that browser for that account until it is saved, discarded or signed out, or its hold ends, and when the hold ends, a line says so.
-- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172, PR (b), not built yet). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
+- A row that changes by itself as its item is read leaves focus where it is. In search results it says nothing and leaves scroll where it is (USE-172 and USE-336). On home one line is said per answer that finishes rows, and on a phone the page moves only by USE-297's rule (USE-336).
 - A busy sign-in service never looks like being signed out: no sign-in page, no "Sign in again", no padlock, no `danger`, and no request for a new code. Busy is said in words: by the busy page's heading, or by a line with the clock icon in the place where something didn't happen. What was on screen or typed stays, and "Sign out" still works (USE-162).
 
 ## Stitch drift

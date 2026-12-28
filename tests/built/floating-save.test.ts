@@ -6,6 +6,7 @@ import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // The floating Save button never covers the control that has keyboard focus
@@ -102,6 +103,8 @@ async function tabAt(theme: Theme, width = 320, who = user): Promise<ChromeTab> 
   await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
   await tab.setCookies(app.base, who.jar);
+  // As if saved just now, so that no row's time words, and so its height, change while the cases read this tab (USE-352).
+  await savedJustNow(who);
   return tab;
 }
 
@@ -130,6 +133,8 @@ const PARTS = `
   const button = () => [...document.querySelectorAll("main > button")].find((b) => b.textContent.trim() === "Save" && b.checkVisibility());
   const links = () => [...document.querySelectorAll("main li a")].filter((a) => a.checkVisibility());
   const rowOf = (link) => link.closest("li").getBoundingClientRect();
+  // Each row's Delete comes after its link (USE-214): the control Tab leaves for the next row.
+  const deleteOf = (link) => link.closest("li").querySelector("[data-row-delete]");
   const showMore = () => [...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Show more");
   const scrollTo = (top) => window.scrollTo({ top, behavior: "instant" });
 `;
@@ -147,8 +152,9 @@ type How = typeof BY_TAB | typeof BY_SCRIPT | typeof BY_SCRIPT_UNSCROLLED;
 /**
  * The second row the button covers at the top of the page, with the page
  * scrolled so that the row ends 8px under the button's top edge: wholly on
- * screen, yet covered. Focus goes, without scrolling, to the row above it,
- * then comes to that row `how` it is asked to. Then whether the page moved,
+ * screen, yet covered. Focus goes, without scrolling, to the row above it
+ * (its Delete, the last control in it), then comes to that row `how` it is
+ * asked to. Then whether the page moved,
  * how far the row's bottom is above the button's top, and how far the row's
  * title was above the room kept for the button before focus came: when it is,
  * the browser would leave the page as it is for the title alone.
@@ -159,7 +165,7 @@ async function focusCoveredRow(tab: ChromeTab, how: How): Promise<Clearance> {
     const top = button().getBoundingClientRect().top;
     const at = links().findIndex((a) => rowOf(a).bottom > top) + 1;
     scrollTo(scrollY + rowOf(links()[at]).bottom - (top + 8));
-    links()[at - 1].focus({ preventScroll: true });
+    deleteOf(links()[at - 1]).focus({ preventScroll: true });
     window.before = scrollY;
     const room = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
     window.titleClear = Math.round(innerHeight - room - links()[at].closest("p").getBoundingClientRect().bottom);
@@ -270,15 +276,15 @@ describe("on a 320px phone, with rows much taller than their titles", () => {
 
 /**
  * "Show more" placed wholly on screen but 8px under the button's top edge.
- * Focus goes, without scrolling, to the last row, and Tab moves it on to
- * "Show more", as a keyboard does. Then whether the page moved, and how far
+ * Focus goes, without scrolling, to the last row's Delete, the last control
+ * in it, and Tab moves it on to "Show more", as a keyboard does. Then whether the page moved, and how far
  * the ring around "Show more", drawn outside it, ends above the button.
  */
 async function tabOntoCoveredShowMore(tab: ChromeTab): Promise<{ focused: boolean; scrolled: boolean; clear: number }> {
   await tab.run(`(() => { ${PARTS}
     scrollTo(0);
     scrollTo(scrollY + showMore().getBoundingClientRect().bottom - (button().getBoundingClientRect().top + 8));
-    links().at(-1).focus({ preventScroll: true });
+    deleteOf(links().at(-1)).focus({ preventScroll: true });
     window.before = scrollY;
     return true;
   })()`);

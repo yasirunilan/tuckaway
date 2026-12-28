@@ -19,7 +19,8 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export const KIND_WORD: Record<ItemKind, string> = { link: "Link", image: "Image", note: "Note" };
 export const READ_TEXT_LABEL = { link: "Text from the page", image: "Text in the image" } as const;
 
-export const PENDING_PARAGRAPH = "The summary and tags will show here when it's done. That can take a few minutes.";
+// The owner's words of 26 December 2026 (USE-172's PR (b)): no time, since a wait can last hours.
+export const PENDING_PARAGRAPH = "The summary and tags will show here when it's done. You can close this screen.";
 /**
  * Under the heading of an item whose saved content can't be read (USE-136,
  * docs/DESIGN.md "This item can't be read (USE-136)"): what can't be shown,

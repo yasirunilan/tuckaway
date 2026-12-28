@@ -6,6 +6,7 @@ import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // A line drawn above "Try again" never leaves it under the floating Save
@@ -92,6 +93,8 @@ async function home(percent: number, height = 640): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height, deviceScaleFactor: 1, mobile: true });
   await tab.setCookies(app.base, user.jar);
+  // As if saved just now, so that no row's time words, and so its height, change during the case (USE-352).
+  await savedJustNow(user);
   await tab.open(`${app.base}/`, { until: `document.querySelectorAll("main li a").length >= ${PAGE_SIZE}` });
   await tab.run(`(() => {
     window.held = [];
@@ -150,14 +153,14 @@ async function centreOfMore(tab: ChromeTab): Promise<{ x: number; y: number }> {
 
 /**
  * "Show more" placed 8px under the Save button's top, focus put on the last
- * row without scrolling, then Tab, which scrolls it clear by the room alone
- * (USE-184), then Enter.
+ * row's Delete, the last control in it (USE-214), without scrolling, then
+ * Tab, which scrolls it clear by the room alone (USE-184), then Enter.
  */
 async function pressAfterTab(tab: ChromeTab) {
   await tab.run(`(() => { ${PARTS}
     scrollTo(0);
     scrollTo(scrollY + more().getBoundingClientRect().bottom - (save().getBoundingClientRect().top + 8));
-    links().at(-1).focus({ preventScroll: true });
+    links().at(-1).closest("li").querySelector("[data-row-delete]").focus({ preventScroll: true });
     return true;
   })()`);
   await pressKey(tab, "Tab");

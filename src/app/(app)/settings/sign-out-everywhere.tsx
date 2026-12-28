@@ -25,6 +25,7 @@ import { markSignedOut } from "@/lib/import/writer";
 import { explainFailure } from "@/lib/tokens/call";
 
 import { BusyLine } from "../busy-line";
+import { WORDS_AFTER_MS, whenSheetMayOpen } from "../page-shown";
 import { useLeavingSheet } from "../sheet-leaving";
 
 import { ErrorLine } from "./messages";
@@ -75,6 +76,16 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
   const [problem, setProblem] = useState<Problem | null>(initial?.problem ?? null);
   // Set at once, before React draws "Signing out…", so a second press in between sends nothing.
   const working = useRef(false);
+  // A failure that landed while the dialog was closed, Settings hidden or not
+  // yet open again (USE-201). Let go on the owner's next press in the sheet,
+  // never by an effect: Strict Mode runs the hide's clean-up again as the
+  // page is shown.
+  const unseen = useRef(false);
+  // The sheet was kept through the hide, and opens by itself once Settings is shown and it may.
+  const reopen = useRef(false);
+  // Opened by itself with a failure, the sheet puts the failure's words in a moment after it is open, so they are read after its name.
+  const [quiet, setQuiet] = useState(false);
+  const wordsLater = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Where focus goes when the sheet closes: back to the button, or to the token section.
   const after = useRef<"opener" | "tokens">("opener");
   const dialog = useRef<HTMLDialogElement>(null);
@@ -99,9 +110,25 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
-      element.showModal();
-      cancel.current?.focus();
-    } else if (!open && element.open) {
+      if (!reopen.current) {
+        element.showModal();
+        cancel.current?.focus();
+        return;
+      }
+      // Shown again with its request out or its failure unseen, it opens by
+      // itself once no page change runs and no other sheet is open. Until
+      // then focus is on its button, as after it closes (docs/DESIGN.md,
+      // "Sign out everywhere (USE-48)").
+      opener.current?.focus({ preventScroll: true });
+      return whenSheetMayOpen(element, () => {
+        reopen.current = false;
+        element.showModal();
+        // Busy, on "Signing out…", which says so; after a failure, on "Cancel".
+        (working.current ? danger : cancel).current?.focus();
+        wordsLater.current = setTimeout(() => setQuiet(false), WORDS_AFTER_MS);
+      });
+    }
+    if (!open && element.open) {
       element.close();
       if (after.current === "tokens") onSeeTokens();
       else opener.current?.focus();
@@ -109,17 +136,27 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
     }
   }, [open, onSeeTokens]);
 
-  // Leaving the page (it is kept, hidden, by the router) closes the sheet.
-  // The dialog's close event comes after the page is hidden, before React
-  // draws it again, so its handler still sees the sheet open.
+  // Leaving the page (it is kept, hidden, by the router) closes the dialog,
+  // and the sheet with it, unless its request is out or its failure unseen:
+  // then the sheet stays as it was, and the answer lands in it as if the
+  // owner had never left (USE-201). The dialog's close event comes after the
+  // page is hidden, before React draws it again, so its handler still sees
+  // the sheet open.
   const hidden = useRef(false);
   useLayoutEffect(() => {
     hidden.current = false;
     const element = dialog.current;
     return () => {
       hidden.current = true;
-      setOpen(false);
-      setProblem(null);
+      clearTimeout(wordsLater.current);
+      if (working.current || unseen.current) {
+        reopen.current = true;
+        // Its words go in again a moment after it opens.
+        if (unseen.current) setQuiet(true);
+      } else {
+        setOpen(false);
+        setProblem(null);
+      }
       element?.close();
     };
   }, []);
@@ -127,6 +164,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
   function close(to: "opener" | "tokens" = "opener") {
     // Nothing closes the sheet while "Signing out…" shows.
     if (working.current || busy) return;
+    unseen.current = false;
     after.current = to;
     setProblem(null);
     setOpen(false);
@@ -134,6 +172,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
 
   async function confirm() {
     if (working.current || busy) return;
+    unseen.current = false;
     working.current = true;
     setBusy(true);
     setProblem(null);
@@ -150,10 +189,16 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
     working.current = false;
     setBusy(false);
     if (outcome === "account_changed") {
+      reopen.current = false;
       onAccountChanged();
       return;
     }
-    // Focus stays on the danger button, which reads "Sign out everywhere" again and is the retry.
+    // Focus stays on the danger button, which reads "Sign out everywhere"
+    // again and is the retry. With the dialog closed, the failure waits for
+    // the sheet to open by itself (USE-201).
+    const seen = dialog.current?.open === true;
+    unseen.current = !seen;
+    setQuiet(!seen);
     setProblem(outcome);
   }
 
@@ -162,7 +207,17 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
       <p className={PARAGRAPH_CLASS}>{pageParagraph(authenticator)}</p>
       <div className="mt-3 px-4 md:px-0">
         {/* Outlined, not red: a safety control that loses nothing saved. Red is kept for the sheet. */}
-        <Button ref={opener} variant="outlined" onClick={() => setOpen(true)} className="w-auto!">
+        <Button
+          ref={opener}
+          variant="outlined"
+          onClick={() => {
+            // Kept, it is on its way open by itself.
+            if (open) return;
+            setQuiet(false);
+            setOpen(true);
+          }}
+          className="w-auto!"
+        >
           Sign out everywhere
         </Button>
       </div>
@@ -193,6 +248,8 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
           // arriving once the sheet has been opened again, is about that close:
           // the sheet stays open (USE-332).
           if (event.currentTarget.open) return;
+          // The hide's close, come once Settings is shown again: the sheet opens by itself when it may (USE-201).
+          if (reopen.current) return;
           // The browser closed it while it may not be closed: it comes back.
           if (open && working.current) event.currentTarget.showModal();
           else if (open) close();
@@ -254,7 +311,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {shown.problem === "signed_out" ? (
+                {quiet ? null : shown.problem === "signed_out" ? (
                   <>
                     <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
                     {/* A plain link, so the sign-in page loads as a new document. */}
