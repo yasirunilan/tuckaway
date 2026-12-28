@@ -79,6 +79,18 @@ describe("TextField", () => {
     expect(html).not.toContain("text-pending");
   });
 
+  // USE-362: with TalkBack the move to the field drops the alert, so the
+  // field itself names the message that says why it was refused.
+  it("names its error's message, and names none for a notice, a refusal, info, a helper or nothing", () => {
+    const html = draw({ error: "That code is wrong or has expired.", helper: "A helper" });
+    expect(html).toMatch(/<input [^>]*aria-errormessage="code-note"/);
+    expect(html).toMatch(/<input [^>]*aria-describedby="code-note"/);
+    expect(html).toMatch(/<div id="code-note" role="alert"[^>]*>.*That code is wrong or has expired\..*<\/div>/);
+    for (const props of [{ notice: BUSY }, { refusal: "This account can't sign in." }, { info: "No room." }, { helper: "A helper" }, { error: "" }, {}]) {
+      expect(draw(props), JSON.stringify(props)).not.toContain("aria-errormessage");
+    }
+  });
+
   // A field in error keeps its red border when focused, so focus shows as an
   // outline around it. Page tests load no stylesheet, so whether the outline
   // can be seen is checked by hand; these classes are what draws it (USE-35).

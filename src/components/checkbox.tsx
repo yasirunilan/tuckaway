@@ -31,6 +31,8 @@ export function Checkbox({ id, label, error, className, ...props }: CheckboxProp
             type="checkbox"
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
+            // So TalkBack says why with "Invalid entry", as in TextField (USE-362).
+            aria-errormessage={error ? errorId : undefined}
             className={`peer size-[24px] shrink-0 cursor-pointer appearance-none rounded-control border-2 bg-surface outline-accent hover:bg-sunken checked:bg-accent hover:checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 ${border}`}
             {...props}
           />

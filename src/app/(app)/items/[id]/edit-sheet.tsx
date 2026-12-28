@@ -341,6 +341,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 readOnly={busy}
                 aria-invalid={titleMessage ? true : undefined}
                 aria-describedby={titleMessage ? ids.titleNote : undefined}
+                // So TalkBack says why with "Invalid entry", as in TextField (USE-362).
+                aria-errormessage={titleMessage ? ids.titleNote : undefined}
                 onChange={(event) => {
                   const text = event.target.value;
                   edit((now) => typeTitle(now, text));
@@ -405,6 +407,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   readOnly={busy}
                   aria-invalid={tagMessage ? true : undefined}
                   aria-describedby={ids.addNote}
+                  aria-errormessage={tagMessage ? ids.addNote : undefined}
                   onChange={(event) => {
                     const text = event.target.value;
                     edit((now) => typeAdd(now, text, composing.current));

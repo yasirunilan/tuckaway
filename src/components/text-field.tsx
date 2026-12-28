@@ -85,6 +85,12 @@ export function TextField({ id, label, helper, error, notice, refusal, info, inp
         id={id}
         aria-describedby={message || helper ? noteId : undefined}
         aria-invalid={error ? true : undefined}
+        // Every field that can be refused names its error this way too. An
+        // error sends focus to its field, and TalkBack then drops what it had
+        // waiting to say, the alert below included. Chrome adds the message
+        // named here to the field's own "Invalid entry", which is what
+        // TalkBack says on landing (USE-362).
+        aria-errormessage={error ? noteId : undefined}
         // The height is in rem so the field grows with the person's text size.
         className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
         {...props}

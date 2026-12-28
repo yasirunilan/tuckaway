@@ -34,7 +34,11 @@ beforeEach(() => {
   auth.verifyCode.mockReset();
 });
 
-/** The field is focused, marked invalid, and described by the alert that holds `error`. */
+/**
+ * The field is focused, marked invalid, and described by the alert that holds
+ * `error`. It names that alert as its error message too: with TalkBack the
+ * focus move drops the alert, and the field's own words say why (USE-362).
+ */
 function expectFieldInError(field: HTMLElement, error: string) {
   expect(document.activeElement).toBe(field);
   expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -42,6 +46,7 @@ function expectFieldInError(field: HTMLElement, error: string) {
   expect(note).not.toBeNull();
   expect(note?.getAttribute("role")).toBe("alert");
   expect(note?.textContent).toBe(error);
+  expect(document.getElementById(field.getAttribute("aria-errormessage") ?? "")).toBe(note);
 }
 
 describe("the sign-in form, a field in error", () => {

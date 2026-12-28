@@ -17,6 +17,7 @@ describe("Checkbox", () => {
     expect(html).not.toMatch(/ checked=|defaultChecked/);
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("aria-describedby");
+    expect(html).not.toContain("aria-errormessage");
     expect(html).toContain("appearance-none");
     expect(html).toContain("size-[24px]");
     expect(html).toContain("border-2");
@@ -32,10 +33,12 @@ describe("Checkbox", () => {
     expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*class="shrink-0 stroke-2"/);
   });
 
-  it("in error: a danger border on or off, marked invalid, described by the error under the row", () => {
+  it("in error: a danger border on or off, marked invalid, described by the error under the row, which it names as its error too", () => {
     const html = draw({ error: "To create an account, select this box." });
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('aria-describedby="agree-error"');
+    // Said by TalkBack as focus lands on the box (USE-362).
+    expect(html).toContain('aria-errormessage="agree-error"');
     expect(html).toContain("border-danger checked:border-danger");
     expect(html).toContain('<div id="agree-error" role="alert" class="empty:hidden"><p data-fade-in="true" class="mt-2 flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("To create an account, select this box.");

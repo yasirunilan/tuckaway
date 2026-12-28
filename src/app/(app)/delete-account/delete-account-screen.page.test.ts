@@ -271,6 +271,8 @@ describe("the code view", () => {
     expect(describedBy).toHaveLength(2);
     expect(describedBy[0]).toBe("delete-code-note");
     expect(document.getElementById(describedBy[1])?.textContent).toMatch(/^We sent a 10-digit code/);
+    // The error alone is what the field says on landing with TalkBack (USE-362).
+    expect(field.getAttribute("aria-errormessage")).toBe("delete-code-note");
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
   });
 

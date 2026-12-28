@@ -189,6 +189,29 @@ describe("the sheet", () => {
     expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
   });
 
+  // USE-362: with TalkBack the move to a refused field drops the alert, so
+  // each field names the message that says why.
+  it("a refused field names its own message, and a field that isn't refused names none", () => {
+    const refused = (change: (sheet: EditSheet) => EditSheet) => {
+      const html = opened(detail(), (sheet) => {
+        const step = startSave(change(sheet));
+        return step.step === "stay" ? step.sheet : sheet;
+      });
+      return Object.fromEntries(
+        (["textarea", "input"] as const).map((name) => {
+          const id = tagsOf(html).find((tag) => tag.name === name)!.attributes.get("aria-errormessage");
+          return [name, id === undefined ? null : visibleText(html.slice(html.indexOf(`<div id="${id}" role="alert"`)).split("</div>")[0]).trim()];
+        }),
+      );
+    };
+    const title = "Enter a title.";
+    const tag = "Tags can't use “Ł”. Write the tag in English, or put this word in the title instead.";
+    expect(refused((sheet) => typeTitle(sheet, ""))).toEqual({ textarea: title, input: null });
+    expect(refused((sheet) => typeAdd(sheet, "Łódź", true))).toEqual({ textarea: null, input: tag });
+    expect(refused((sheet) => typeAdd(typeTitle(sheet, ""), "Łódź", true))).toEqual({ textarea: title, input: tag });
+    expect(opened(detail())).not.toContain("aria-errormessage");
+  });
+
   // USE-75: the title and add fields are the Text field, whose text is 17px from
   // the edge in every state, in px, so it does not move sideways on focus at 200% text.
   describe("the fields' side inset", () => {
