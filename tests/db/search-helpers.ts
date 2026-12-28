@@ -181,6 +181,9 @@ export type Hit = {
   user_note_sealed: string | null;
   owner_title_sealed: string | null;
   title_sealed: string | null;
+  /** Why a link couldn't be read, and the title its sharing app sent, sealed (USE-209). */
+  read_failure: string | null;
+  shared_title_sealed: string | null;
 };
 
 /** What the app passes when no embedding model is set. */
