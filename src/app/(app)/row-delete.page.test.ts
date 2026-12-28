@@ -659,7 +659,7 @@ describe("the swipe, on a touch screen", () => {
     expect(isOpen(A)).toBe(false);
     // At once: A's Delete does not slide out.
     expect(panelOf(A).className).not.toContain("transition-[translate]");
-    expect(panelOf(B).className).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out");
+    expect(panelOf(B).className).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-(--motion-base) touch:motion-safe:ease-arrive");
   });
 
   it("only closes the open row on a tap on any row, the open one included, and opens nothing", () => {
@@ -743,16 +743,16 @@ describe("the swipe, on a touch screen", () => {
 });
 
 describe("motion", () => {
-  it("settles a swiped row in 150ms, at once with reduced motion, and keyboard focus moves it at once", async () => {
+  it("settles a swiped row in 180ms with the arriving curve, at once with reduced motion, and keyboard focus moves it at once", async () => {
     home([A]);
     swipe(rowOf(A), 80);
     const settling = panelOf(A).className;
     // Only while motion is welcome: what Chrome draws with reduced motion is
     // checked on the built app (tests/built/row-delete.test.ts).
-    expect(settling).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out");
+    expect(settling).toContain("touch:motion-safe:transition-[translate] touch:motion-safe:duration-(--motion-base) touch:motion-safe:ease-arrive");
     expect(settling).toContain("touch:group-focus-visible/del:translate-x-0 touch:group-focus-visible/del:transition-none");
     // Once settled, nothing slides: keyboard focus opens and closes it at once.
-    await wait(250);
+    await wait(300);
     expect(panelOf(A).className).not.toContain("transition-[translate]");
   });
 
@@ -763,7 +763,7 @@ describe("motion", () => {
     expect(followed(A)).toBe("");
     expect(panelOf(A).className).toContain("touch:translate-x-full");
     expect(panelOf(A).className).toContain("touch:motion-safe:transition-[translate]");
-    await wait(250);
+    await wait(300);
     expect(panelOf(A).className).not.toContain("transition-[translate]");
   });
 });

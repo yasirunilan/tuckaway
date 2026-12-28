@@ -16,8 +16,8 @@ export const SIDEWAYS = 2;
 /** Lifting while moving at least this fast, measured over the last `FLICK_MS`, is a flick. */
 export const FLICK_PX_PER_MS = 0.5;
 export const FLICK_MS = 100;
-/** How long a row takes to settle open or closed, when motion is not reduced. */
-export const SETTLE_MS = 150;
+/** How long a row takes to settle open or closed, when motion is not reduced: the stylesheet's `motion-base` (USE-318). */
+export const SETTLE_MS = 180;
 
 export type Direction = "ltr" | "rtl";
 export type Point = { x: number; y: number; t: number };

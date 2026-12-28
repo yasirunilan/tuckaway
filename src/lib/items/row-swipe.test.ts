@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { AFTER_SCROLL_MS, DECIDE_PX, EDGE_PX, endTouch, FLICK_MS, FLICK_PX_PER_MS, isTap, moveTouch, revealOf, SETTLE_MS, SIDEWAYS, startTouch, type Direction, type Point, type RowTouch } from "./row-swipe";
@@ -18,7 +21,14 @@ function touch(from: Point, points: Point[], { open = false, direction = "ltr" a
 
 describe("the numbers", () => {
   it("are the design's", () => {
-    expect([EDGE_PX, AFTER_SCROLL_MS, DECIDE_PX, SIDEWAYS, FLICK_PX_PER_MS, FLICK_MS, SETTLE_MS]).toEqual([24, 150, 10, 2, 0.5, 100, 150]);
+    expect([EDGE_PX, AFTER_SCROLL_MS, DECIDE_PX, SIDEWAYS, FLICK_PX_PER_MS, FLICK_MS, SETTLE_MS]).toEqual([24, 150, 10, 2, 0.5, 100, 180]);
+  });
+
+  it("settle a row for as long as the stylesheet moves it", () => {
+    // The row's classes take their length from the token, and the row stops
+    // sliding by this number: a token changed alone fails here.
+    const css = readFileSync(path.join(process.cwd(), "src", "app", "globals.css"), "utf8");
+    expect([...css.matchAll(/--motion-base:\s*([^;]+);/g)].map((found) => found[1])).toEqual([`${SETTLE_MS}ms`]);
   });
 });
 

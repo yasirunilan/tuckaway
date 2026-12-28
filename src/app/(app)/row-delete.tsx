@@ -628,7 +628,7 @@ function LiveRow({
             open ? "touch:translate-x-0" : "touch:translate-x-full touch:rtl:-translate-x-full",
             // Only while motion is welcome. A `motion-reduce:transition-none`
             // beside them lost to them, as it came first in the built CSS.
-            sliding ? "touch:motion-safe:transition-[translate] touch:motion-safe:duration-150 touch:motion-safe:ease-out" : "",
+            sliding ? "touch:motion-safe:transition-[translate] touch:motion-safe:duration-(--motion-base) touch:motion-safe:ease-arrive" : "",
             // Keyboard focus opens the row at once, with a ring inside the
             // red: the usual ring can't be seen on it.
             "touch:group-focus-visible/del:translate-x-0 touch:group-focus-visible/del:transition-none touch:group-focus-visible/del:outline-2 touch:group-focus-visible/del:-outline-offset-4 touch:group-focus-visible/del:outline-background",

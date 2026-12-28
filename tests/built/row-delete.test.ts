@@ -15,6 +15,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   mouse or trackpad"), and its icon in `danger` while it is pressed;
 // - on a touch screen, a swiped row's slide, and none with "reduce motion",
 //   and an open Delete's own darker red while it is pressed, at once;
+// - the Delete's edge stays under the finger while it moves, and when the
+//   finger lifts goes from there to where it settles, over 180ms with the
+//   arriving curve, or at once with "reduce motion" (USE-318, look A's
+//   moment 13);
 // - pressed, nothing in a Delete changes size or place: it is the row's own
 //   end, and doesn't shrink as a button does (look A's moments 2 and 3).
 //
@@ -84,6 +88,39 @@ async function pressDelete(on: ChromeTab): Promise<{ rest: DeleteDrawn; held: De
   await on.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
   return { rest, held };
 }
+
+/** The first row's Delete from now on: how far its red reaches over the row, and each slide that moves it, measured at its two ends. */
+const MEASURE_SLIDES = `(() => {
+  const row = document.querySelector("[data-swipe-row]");
+  const panel = row.querySelector("[data-row-delete] > span");
+  const reach = () => Math.round((row.getBoundingClientRect().right - panel.getBoundingClientRect().left) * 100) / 100;
+  const slides = [];
+  panel.addEventListener("transitionrun", () => {
+    for (const slide of panel.getAnimations()) {
+      const { duration, delay, easing } = slide.effect.getTiming();
+      const at = (ms) => { slide.currentTime = ms; return reach(); };
+      slide.pause();
+      const [from, to] = [at(0), at(duration)];
+      if (from !== to) slides.push({ moves: slide.transitionProperty, duration, delay, easing, from, to });
+      slide.currentTime = 0;
+      slide.play();
+    }
+  });
+  window.__settle = { row, panel, reach, slides };
+  const box = row.getBoundingClientRect();
+  return { x: Math.round(box.left + box.width * 0.6), y: Math.round(box.top + box.height / 2), full: Math.round(row.querySelector("[data-row-delete]").getBoundingClientRect().width * 100) / 100 };
+})()`;
+
+/** The slides since the last read, how far the Delete reaches now, and whether the row is open and anything asks to delete. */
+const SETTLED = `(() => {
+  const { row, reach, slides } = window.__settle;
+  return { slides: slides.splice(0), reach: reach(), open: row.hasAttribute("data-row-open"), asks: document.querySelector("dialog[open]") !== null };
+})()`;
+
+type Settled = { slides: { moves: string; duration: number; delay: number; easing: string; from: number; to: number }[]; reach: number; open: boolean; asks: boolean };
+
+/** Moment 13's settle, from one reach to another. */
+const slide = (from: number, to: number) => ({ moves: "translate", duration: 180, delay: 0, easing: "cubic-bezier(0.2, 0, 0, 1)", from, to });
 
 let app: BuiltApp;
 let user: SessionUser;
@@ -167,6 +204,69 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
     await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
     expect(await phone.run("window.__row.slides")).toEqual(slides);
+  });
+
+  it.each([
+    ["over 180ms with the arriving curve", false],
+    ["at once with reduce motion", true],
+  ])("stays under the finger, then settles onto Delete or back closed %s", async (_, reducedMotion) => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await phone.run(MOUSE), "a touch screen is the only pointer").toBe(false);
+    const { x, y, full } = (await phone.run(MEASURE_SLIDES)) as { x: number; y: number; full: number };
+    expect(full, "wider than every reach below that is not the whole Delete").toBeGreaterThan(80);
+
+    /**
+     * One touch, `by` px toward the row's start at each step (less than 0,
+     * toward its end), checking the Delete's reach under the finger at each.
+     * It lies still before it lifts, so that it is never a flick, and returns
+     * once the Delete rests at `to`.
+     */
+    const swipe = async (steps: { by: number; reach: number }[], to: number): Promise<Settled> => {
+      await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const { by, reach } of steps) {
+        await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - by, y }] });
+        await phone.waitFor(`Math.abs(window.__settle.reach() - ${reach}) < 0.5`, `the Delete to reach ${reach}px with the finger ${by}px along`);
+      }
+      await new Promise((done) => setTimeout(done, 200));
+      expect(await phone.run("window.__settle.slides.length"), "slides while the finger is down").toBe(0);
+      await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await phone.waitFor(`Math.abs(window.__settle.reach() - ${to}) < 0.5 && window.__settle.panel.getAnimations().length === 0`, `the Delete to settle at ${to}px`);
+      return (await phone.run(SETTLED)) as Settled;
+    };
+    const slides = (from: number, to: number) => (reducedMotion ? [] : [slide(from, to)]);
+
+    // Less than half of it showing: back closed.
+    expect(await swipe([{ by: 20, reach: 20 }, { by: 38, reach: 38 }, { by: 30, reach: 30 }], 0)).toEqual({ slides: slides(30, 0), reach: 0, open: false, asks: false });
+    // More than half: onto Delete, which asks nothing by itself.
+    expect(await swipe([{ by: 30, reach: 30 }, { by: 70, reach: 70 }, { by: 60, reach: 60 }], full)).toEqual({ slides: slides(60, full), reach: full, open: true, asks: false });
+    // The open row, swiped back toward its end.
+    expect(await swipe([{ by: -20, reach: full - 20 }, { by: -60, reach: full - 60 }], 0)).toEqual({ slides: slides(full - 60, 0), reach: 0, open: false, asks: false });
+    // Past the Delete's whole width it stops there, and has nowhere to settle to.
+    expect(await swipe([{ by: 60, reach: 60 }, { by: 120, reach: full }], full)).toEqual({ slides: [], reach: full, open: true, asks: false });
+  });
+
+  it("asks before it deletes, from a tap on the Delete it settled onto, and gives that Delete the focus back", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+    await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+    await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+    const rows = await phone.run(`document.querySelectorAll("[data-swipe-row]").length`);
+
+    const at = (await phone.run(`(() => {
+      const box = document.querySelector("[data-swipe-row] [data-row-delete]").getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+    })()`)) as { x: number; y: number };
+    await phone.touch([at]);
+    await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
+    await phone.run("(document.activeElement.click(), true)");
+    await phone.waitFor(`document.querySelector("dialog[open]") === null && ${ON_DELETE}`, "the focus back on the row's Delete");
+    expect(await phone.run(`document.querySelectorAll("[data-swipe-row]").length`), "every row is still there").toBe(rows);
   });
 
   it("turns its own darker red at once while the open Delete is pressed, and nothing in it changes size", async () => {
