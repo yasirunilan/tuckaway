@@ -604,15 +604,31 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(network.statusAsks().map((one) => one.at - read)).toEqual([10_000]);
   });
 
-  it("shows nothing for a busy answer to its asks, which nobody pressed for", async () => {
+  it("shows and says nothing for a busy answer to its asks, which nobody pressed for, leaves focus where it was, and asks again after the wait it gives", async () => {
     const network = server();
     draw(detail());
+    const button = checkNow()!;
+    act(() => button.focus());
     const texts = heard();
+    // All the page draws but the item's age, which the time that passes moves on.
+    const drawn = () => document.body.innerHTML.replaceAll(/\d+ minutes? ago/g, "a while ago");
+    const before = drawn();
     network.world.statusReply = () => sessionBusyResponse();
     await wait(10_000);
     expect(network.statusAsks()).toHaveLength(1);
+    await wait(59_999);
+    expect(network.asked).toHaveLength(1);
     expect(texts).toEqual([]);
-    expect(checkNow()).not.toBeNull();
+    expect(drawn()).toBe(before);
+    expect(checkNow()).toBe(button);
+    expect(document.activeElement).toBe(button);
+    // No longer busy: the next ask finds the item finished.
+    network.world.statusReply = null;
+    network.world.finished = "ready";
+    await wait(1);
+    expect(network.statusAsks().map((one) => one.at)).toEqual([LOADED_AT + 10_000, LOADED_AT + 70_000]);
+    expect(texts).toEqual(["Ready"]);
+    expect(checkNow()).toBeNull();
   });
 
   // USE-201: a tap on its row shows the page the router keeps as it was, and

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { PAGE_ACCOUNT_HEADER } from "@/lib/auth/page-account";
+import { readSessionBusy, type SessionBusy } from "@/lib/auth/session-busy";
 import { parseBudgetStatus } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
 import { readSlowDown, type SlowDown } from "@/lib/limits/slow-down";
@@ -77,11 +78,11 @@ export type PaceState = {
   statusAt: number | null;
   /** The server's clock less the device's, from the last status answer. Null before the first. */
   offset: number | null;
-  /** How many asks in a row have failed, a refusal over the limit among them: none gave a usable answer. */
+  /** How many asks in a row have failed, a refusal over the limit and a busy answer among them: none gave a usable answer. */
   failures: number;
   /** In this run of failures, the connection's return has already brought an ask forward. */
   onlineAsked: boolean;
-  /** Not before this, from a refusal's Retry-After. */
+  /** Not before this, from the Retry-After of a refusal or a busy answer. */
   notBefore: number | null;
   /** Reading is paused, by the last word home had, until `resumesAt` (the server's time) if known. */
   pause: { resumesAt: string | null } | null;
@@ -145,7 +146,7 @@ export function fastPace(state: PaceState, rows: readonly PacedRow[]): boolean {
   return !state.pause && rows.length > 0 && young(state, rows);
 }
 
-/** The soonest any ask may go: `fastMs` after the last status answer, and after a refusal's wait. */
+/** The soonest any ask may go: `fastMs` after the last status answer, and after the wait a refusal or a busy answer asked for. */
 export function floor(state: PaceState): number {
   return Math.max(state.statusAt === null ? -Infinity : state.statusAt + LIVE_PACE.fastMs, state.notBefore ?? -Infinity);
 }
@@ -207,6 +208,7 @@ export type RowState = { id: string; status: "pending"; savedAt: string } | { id
  * - `account_changed`: 409, or an answer for another account than the page's;
  * - `not_ready`: 503, the database has no such kind yet;
  * - `{ slowDown }`: 429 over the status limit;
+ * - `{ busy }`: 503 `session_busy`, the proxy's answer while Tuckaway is busy (USE-162);
  * - `failed`: anything else, or no answer.
  */
 export type StatusAnswer =
@@ -216,6 +218,7 @@ export type StatusAnswer =
   | "account_changed"
   | "not_ready"
   | { slowDown: SlowDown }
+  | { busy: SessionBusy }
   | "failed";
 
 const TIMEOUT_MS = 15_000;
@@ -265,6 +268,8 @@ export async function askStatus(fetcher: Fetcher, ids: readonly string[], owner:
       return refusal?.error === "account_changed" ? "account_changed" : "failed";
     }
     if (response.status === 503) {
+      const busy = await readSessionBusy(response);
+      if (busy) return { busy };
       const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
       return refusal?.error === "not_ready" ? "not_ready" : "failed";
     }
@@ -290,6 +295,9 @@ export async function askStatus(fetcher: Fetcher, ids: readonly string[], owner:
     return "failed";
   }
 }
+
+/** How long a refusal or a busy answer asks to be left alone, in ms: its Retry-After. */
+const askedWait = (answer: { slowDown: SlowDown } | { busy: SessionBusy }): number => ("busy" in answer ? answer.busy : answer.slowDown).retryAfter * 1000;
 
 // --- What a screen reader hears ---------------------------------------------
 
@@ -325,10 +333,10 @@ let halted: { owner: string; why: "forbidden" | "not_ready" } | null = null;
 // The document's floor. Home's loop and the item page's both ask the same
 // endpoint, counted against the same 6 a minute, and the router keeps both
 // pages: opening an item and going Back can have both on their way within
-// seconds. So when the last status answer came, a refusal's wait, and an ask
-// still on its way are kept for the document, as `halted` is, and every loop
-// keeps to them. An ask waits for one on its way, and then for 10 s after its
-// answer, whichever loop sent it.
+// seconds. So when the last status answer came, the wait of a refusal or a
+// busy answer, and an ask still on its way are kept for the document, as
+// `halted` is, and every loop keeps to them. An ask waits for one on its way,
+// and then for 10 s after its answer, whichever loop sent it.
 let lastAsk: { owner: string; statusAt: number | null; notBefore: number | null; asking: boolean } | null = null;
 /** Loops that waited for an ask on its way: each plans again once its answer is in. */
 const waitingForAsk = new Set<() => void>();
@@ -340,7 +348,7 @@ export function resetLiveHalt(): void {
   waitingForAsk.clear();
 }
 
-/** `state` with the document's floor for `owner` in it: the last status answer of any loop, and any refusal's wait. */
+/** `state` with the document's floor for `owner` in it: the last status answer of any loop, and any wait a refusal or a busy answer asked for. */
 function withDocumentFloor(owner: string, state: PaceState): PaceState {
   if (lastAsk?.owner !== owner) return state;
   const latest = (mine: number | null, shared: number | null) => (mine === null ? shared : shared === null ? mine : Math.max(mine, shared));
@@ -358,7 +366,7 @@ function askSent(owner: string): void {
   lastAsk = { ...(lastAsk?.owner === owner ? lastAsk : { owner, statusAt: null, notBefore: null }), asking: true };
 }
 
-/** An ask's answer is in, at `at`, with `notBefore` from a refusal or none: every loop that waited for it plans again. */
+/** An ask's answer is in, at `at`, with `notBefore` from a refusal, a busy answer or none: every loop that waited for it plans again. */
 function askAnswered(owner: string, at: number, notBefore: number | null): void {
   lastAsk = { owner, statusAt: at, notBefore, asking: false };
   const waiting = [...waitingForAsk];
@@ -628,11 +636,13 @@ export class WaitingRowsWatch {
       this.state = { ...timed, failures: this.state.failures + 1 };
       return;
     }
-    if ("slowDown" in answer) {
-      // For the minute, or for the day: its wait runs to the next UTC day
-      // then. It says nothing of the rows, so the run of failures goes on:
-      // refusals between failed asks can't keep the back-off short.
-      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + answer.slowDown.retryAfter * 1000 };
+    if ("slowDown" in answer || "busy" in answer) {
+      // Over the limit, for the minute or for the day: its wait runs to the
+      // next UTC day then. Or Tuckaway is busy (USE-347): asking sooner than
+      // it says would add load just when the sign-in service is short of it.
+      // Neither says anything of the rows, so the run of failures goes on:
+      // such answers between failed asks can't keep the back-off short.
+      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + askedWait(answer) };
       return;
     }
 
@@ -861,9 +871,9 @@ export class WaitingItemWatch {
       this.state = { ...timed, failures: this.state.failures + 1 };
       return;
     }
-    if ("slowDown" in answer) {
+    if ("slowDown" in answer || "busy" in answer) {
       // As on home: the run of failures goes on.
-      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + answer.slowDown.retryAfter * 1000 };
+      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + askedWait(answer) };
       return;
     }
 

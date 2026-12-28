@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { SESSION_BUSY, sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { BudgetStatus } from "@/lib/budget/status";
 
 import { askedRows, askStatus, finishedLine, floor, LIVE_PACE, nextAsk, resetLiveHalt, startPace, WaitingItemWatch, WaitingRowsWatch, type ItemLiveHandlers, type LiveHandlers, type PacedRow, type PaceState, type WaitingRow } from "./live";
@@ -320,6 +321,14 @@ describe("askStatus (USE-336)", () => {
   it("reads a refusal over the limit with its wait, for the minute or the day", async () => {
     expect(await askStatus(reply(429, { error: "slow_down", retryAfter: 9 }, { "retry-after": "9" }), [id(1)], OWNER, () => T0)).toMatchObject({ slowDown: { retryAfter: 9, forTheDay: false } });
     expect(await askStatus(reply(429, { error: "slow_down", retryAfter: 7200 }, { "retry-after": "7200" }), [id(1)], OWNER, () => T0)).toMatchObject({ slowDown: { forTheDay: true } });
+  });
+
+  it("reads the proxy's busy answer with its wait, a minute when it gives none, and no other 503 as busy (USE-347)", async () => {
+    expect(await askStatus(async () => sessionBusyResponse(), [id(1)], OWNER)).toEqual({ busy: { retryAfter: 60 } });
+    expect(await askStatus(reply(503, { error: SESSION_BUSY }, { "retry-after": "45" }), [id(1)], OWNER)).toEqual({ busy: { retryAfter: 45 } });
+    expect(await askStatus(reply(503, { error: SESSION_BUSY }), [id(1)], OWNER)).toEqual({ busy: { retryAfter: 60 } });
+    expect(await askStatus(reply(503, { error: "server_error" }, { "retry-after": "60" }), [id(1)], OWNER)).toBe("failed");
+    expect(await askStatus(async () => new Response("<html>", { status: 503, headers: { "retry-after": "60" } }), [id(1)], OWNER)).toBe("failed");
   });
 });
 
@@ -846,6 +855,82 @@ describe("the loop (USE-336)", () => {
     expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, 58_000, 118_000, 958_000, 1_798_000]);
   });
 
+  it.each([
+    ["the proxy's minute", 60],
+    ["another wait", 45],
+  ])("after a busy answer, waits as long as it asks, %s, and after a plain 503 that follows, its back-off step (USE-347)", async (_what, wait) => {
+    let n = 0;
+    const w = world({ answer: (ids, at) => [busy(wait), PLAIN_503][n++] ?? answering()(ids, at) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    const after = 10_000 + wait * 1000;
+    await w.run(T0 + after + 42_000);
+    // Past the first step's 16 s; then the second step's 32 s, for the second failure in the run; then the pace.
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, after, after + 32_000, after + 42_000]);
+    expect(w.heard).toEqual({ finished: [], budgets: [], changed: 0, signedOut: 0, settled: 0 });
+  });
+
+  it("keeps the back-off's steps for a plain 503, whatever wait it names (USE-347)", async () => {
+    const w = world({ answer: () => ({ ...PLAIN_503, headers: { "retry-after": "60" } }) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 118_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 26_000, 58_000, 118_000]);
+  });
+
+  it("while busy, asks no sooner for the tab shown again, home shown again or the connection's return than the answer asked (USE-347)", async () => {
+    let n = 0;
+    const w = world({ answer: (ids, at) => (n++ === 0 ? busy(60) : answering()(ids, at)) });
+    const watch = w.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await w.run(T0 + 25_000);
+    w.setVisible(false);
+    watch.visibilityChanged();
+    w.setVisible(true);
+    watch.visibilityChanged();
+    await w.run(T0 + 35_000);
+    watch.hide();
+    watch.show();
+    await w.run(T0 + 45_000);
+    watch.online();
+    await w.run(T0 + 70_000);
+    expect(w.arrivals.map((one) => one.at - T0)).toEqual([10_000, 70_000]);
+  });
+
+  // Line 4: the last busy answer can come just before the spell ends, and the
+  // next ask is at most 14 minutes after it.
+  it.each([1, 5, 9, 30, 31, 61, 180])("turns a row that finished in a busy spell of %i minutes within 15 minutes of its end, and at once for the tab shown again after it (USE-347)", async (minutes) => {
+    const back = T0 + minutes * 60_000;
+    const answer: Answer = (ids, at) => (at < back ? busy(60) : answering(() => true)(ids, at));
+    const left = world({ answer });
+    const watch = left.make();
+    watch.show();
+    watch.setRows([row(1, T0)]);
+    await left.run(back - 1);
+    expect(left.heard.finished).toEqual([]);
+    await left.run(back + 15 * 60_000);
+    expect(left.heard.finished).toEqual([["01:note:ready"]]);
+    resetLiveHalt();
+
+    const shown = world({ answer });
+    const again = shown.make();
+    again.show();
+    again.setRows([row(1, T0)]);
+    await shown.run(back - 1);
+    shown.setVisible(false);
+    again.visibilityChanged();
+    // Past the last busy answer's minute.
+    await shown.run(back + 60_000);
+    expect(shown.heard.finished).toEqual([]);
+    shown.setVisible(true);
+    again.visibilityChanged();
+    await shown.run(back + 60_000);
+    expect(shown.heard.finished).toEqual([["01:note:ready"]]);
+  });
+
   it("hands home the ceiling an answer carries, and asks at the slow pace while it pauses reading", async () => {
     const w = world({ answer: answering(() => false, { budget: PAUSED }) });
     const watch = w.make();
@@ -916,20 +1001,24 @@ describe("the loop (USE-336)", () => {
 
 /** A refusal over the limit, for `seconds`. */
 const refusal = (seconds: number) => ({ status: 429, body: { error: "slow_down", retryAfter: seconds }, headers: { "retry-after": String(seconds) } });
+/** The proxy's answer while Tuckaway is busy, asking for `seconds` (USE-162). */
+const busy = (seconds: number) => ({ status: 503, body: { error: SESSION_BUSY }, headers: { "retry-after": String(seconds) } });
+const PLAIN_503 = { status: 503, body: { error: "server_error" } };
 
 /**
  * Each answer drawn at random from every kind the page may get: usable (with
  * `usable`'s chance, and `extra` in it), one the page can't read, a server
- * error, no network, or a refusal over the minute's limit.
+ * error, no network, a refusal over the minute's limit, or a busy answer.
  */
 function anyAnswer(random: () => number, usable: number, extra: (at: number) => Record<string, unknown> = () => ({})): Answer {
   return (ids, at) => {
     const pick = random();
     if (pick < usable) return answering(() => false, extra(at))(ids, at);
     const rest = (pick - usable) / (1 - usable);
-    if (rest < 0.25) return { status: 200, body: { items: "not a list", now: new Date(at).toISOString(), owner: OWNER } };
-    if (rest < 0.5) return { status: 500, body: { error: "server_error" } };
-    if (rest < 0.75) return "offline";
+    if (rest < 0.2) return { status: 200, body: { items: "not a list", now: new Date(at).toISOString(), owner: OWNER } };
+    if (rest < 0.4) return { status: 500, body: { error: "server_error" } };
+    if (rest < 0.6) return "offline";
+    if (rest < 0.8) return busy(60);
     return refusal(1 + Math.floor(random() * 60));
   };
 }
@@ -1007,6 +1096,15 @@ describe("the pace's limits, on a made-up clock (USE-336, lines 4 and 5)", () =>
       let n = 0;
       return (() => (n++ % 2 === 0 ? { status: 503, body: {} } : refusal(1))) as Answer;
     }],
+    ["usable and busy answers, one after the other", () => {
+      let n = 0;
+      return ((ids, at) => (n++ % 2 === 0 ? answering()(ids, at) : busy(1))) as Answer;
+    }],
+    ["no answer ever usable, failures and busy answers one after the other", () => {
+      let n = 0;
+      return (() => (n++ % 2 === 0 ? PLAIN_503 : busy(1))) as Answer;
+    }],
+    ["every answer busy", () => (() => busy(60)) as Answer],
   ])("with %s, and the connection back every 5 s, at most 200 asks in a UTC day", async (_what, answers) => {
     const w = world({ answer: answers() });
     const watch = w.make();
@@ -1244,7 +1342,7 @@ describe("the item page's loop (USE-172's PR (b), the architect's refresh 2bc359
     expect(times(ending)).toEqual([810_000, 1_650_000]);
   });
 
-  it("after asks that fail, waits 16, 32 and 60 s, and after a refusal its Retry-After, then keeps the pace", async () => {
+  it("after asks that fail, waits 16, 32 and 60 s, and after a refusal or a busy answer its Retry-After, then keeps the pace", async () => {
     let failures = 3;
     const w = world({ answer: (ids, at) => (failures-- > 0 ? { status: 500, body: { error: "server_error" } } : answering()(ids, at)) });
     w.makeItem(1, T0).show();
@@ -1252,11 +1350,27 @@ describe("the item page's loop (USE-172's PR (b), the architect's refresh 2bc359
     expect(times(w)).toEqual([10_000, 26_000, 58_000, 118_000, 128_000]);
 
     resetLiveHalt();
-    let refused = true;
-    const slowed = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(45)) : answering()(ids, at)) });
-    slowed.makeItem(1, T0).show();
-    await slowed.run(T0 + 65_000);
-    expect(times(slowed)).toEqual([10_000, 55_000, 65_000]);
+    for (const turnedAway of [refusal(45), busy(45)]) {
+      let first = true;
+      const slowed = world({ answer: (ids, at) => (first ? ((first = false), turnedAway) : answering()(ids, at)) });
+      slowed.makeItem(1, T0).show();
+      await slowed.run(T0 + 65_000);
+      expect(times(slowed)).toEqual([10_000, 55_000, 65_000]);
+      resetLiveHalt();
+    }
+  });
+
+  it.each([
+    ["the proxy's minute", 60],
+    ["another wait", 45],
+  ])("after a busy answer, waits as long as it asks, %s, and after a plain 503 that follows, its back-off step, as home's does (USE-347)", async (_what, wait) => {
+    let n = 0;
+    const w = world({ answer: (ids, at) => [busy(wait), PLAIN_503][n++] ?? answering()(ids, at) });
+    w.makeItem(1, T0).show();
+    const after = 10_000 + wait * 1000;
+    await w.run(T0 + after + 42_000);
+    expect(times(w)).toEqual([10_000, after, after + 32_000, after + 42_000]);
+    expect(w.heard).toEqual({ finished: [], budgets: [], changed: 0, signedOut: 0, settled: 0 });
   });
 
   it("starts the pace again from the page's own read that brought the item, \"Check now\" or the tab shown again, and waits for a read on its way", async () => {
@@ -1476,9 +1590,12 @@ describe("one floor for the document: home's loop and the item page's (USE-172's
     expect(times(w)).toEqual([13_000, 29_000]);
   });
 
-  it("a refusal one loop gets holds the other until its Retry-After", async () => {
-    let refused = true;
-    const w = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(60)) : answering()(ids, at)) });
+  it.each([
+    ["a refusal", refusal(60)],
+    ["a busy answer", busy(60)],
+  ])("%s one loop gets holds the other until its Retry-After", async (_what, turnedAway) => {
+    let first = true;
+    const w = world({ answer: (ids, at) => (first ? ((first = false), turnedAway) : answering()(ids, at)) });
     const home = w.make();
     home.show();
     home.setRows([row(1, T0)]);
@@ -1493,9 +1610,12 @@ describe("one floor for the document: home's loop and the item page's (USE-172's
   });
 
   // QA's case on #294 (qa113): the same hold, the other way round.
-  it("a refusal the item page's loop gets holds home's until its Retry-After", async () => {
-    let refused = true;
-    const w = world({ answer: (ids, at) => (refused ? ((refused = false), refusal(60)) : answering()(ids, at)) });
+  it.each([
+    ["a refusal", refusal(60)],
+    ["a busy answer", busy(60)],
+  ])("%s the item page's loop gets holds home's until its Retry-After", async (_what, turnedAway) => {
+    let first = true;
+    const w = world({ answer: (ids, at) => (first ? ((first = false), turnedAway) : answering()(ids, at)) });
     const page = w.makeItem(2, T0);
     page.show();
     await w.run(T0 + 15_000);
