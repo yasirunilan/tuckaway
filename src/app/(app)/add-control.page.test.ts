@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps } from "react";
 import { renderToString } from "react-dom/server";
@@ -10,6 +10,7 @@ import { warmSave } from "@/lib/save/warm";
 
 import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { AddControl, TopBarSave } from "./add-control";
+import { LANDING_MS } from "./answer-region";
 import { SaveProvider } from "./save-provider";
 
 // The warm-ups (USE-172) are their own requests: recorded here, never sent.
@@ -153,7 +154,8 @@ describe("the add sheet", () => {
       reply(Response.json({ skipAi: false }, { status: 201 }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.getByRole("status").textContent).toBe("Saved.");
+    // Said once the wait after the close is up (USE-358).
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Saved."), { timeout: LANDING_MS + 2000 });
     expect(document.activeElement).toBe(page[which]);
     expect(saved).toHaveBeenCalledTimes(1);
   });

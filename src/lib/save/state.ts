@@ -136,6 +136,23 @@ export function sheetSkipAiNote(choice: boolean | null, setting: boolean | null)
   return choice === false ? "This item will be analyzed. Your setting stays on." : "On because of your setting for new items.";
 }
 
+/** One line for the add sheet's live region, about one item. */
+export type News = {
+  id: string;
+  words: string;
+  /**
+   * Which answer this is, if it is one: an answer may wait to be said
+   * (src/app/(app)/answer-region.ts). Null for what a press says, such as
+   * "Saving…", and for the "Saved." that closes a sheet that came back:
+   * those are said at once.
+   */
+  answer: "saved" | "failed" | null;
+};
+
+// Enough for every line that can come before the region is next drawn. A
+// failure is kept however many come after it: it may still wait to be said.
+const NEWS_KEPT = 20;
+
 export type SaveState = {
   /** Whose rows and drafts these are. Null until the first list arrives. */
   owner: string | null;
@@ -161,8 +178,15 @@ export type SaveState = {
   added: ListItem[];
   /** The save of each row in `added` the server has not stored, by item id, and of saves sent from a page out of date. */
   attempts: ReadonlyMap<string, Attempt>;
-  /** Read out by screen readers when it changes. */
+  /** The newest line for screen readers. Empty when there is nothing to say any more. */
   announcement: string;
+  /**
+   * The newest lines, `announcement` last, so that none is lost when two come
+   * at once. The answer "Saved." is only here while no add sheet has opened
+   * since: as that one closes, it would sound like the answer for what was
+   * just typed (USE-359).
+   */
+  news: readonly News[];
   /**
    * The server has said the session now belongs to another account than this
    * page was drawn for. The page shows no items from then on, and nothing
@@ -186,6 +210,7 @@ export const INITIAL_SAVE_STATE: SaveState = {
   added: [],
   attempts: NO_ATTEMPTS,
   announcement: "",
+  news: [],
   stale: false,
 };
 
@@ -222,9 +247,28 @@ export type SaveAction =
  * because nothing changed. A trailing no-break space makes the second one a
  * change that cannot be seen or heard.
  */
-function announce(now: string, text: string): string {
+export function announce(now: string, text: string): string {
   return now === text ? `${text}\u00a0` : text;
 }
+
+/** `words` are said of item `id`, after what was said before. */
+function say(now: SaveState, id: string, words: string, answer: News["answer"] = null): Pick<SaveState, "announcement" | "news"> {
+  const announcement = announce(now.announcement, words);
+  const news: News[] = [...now.news, { id, words: announcement, answer }];
+  return { announcement, news: news.filter((line, at) => at >= news.length - NEWS_KEPT || line.answer === "failed") };
+}
+
+/**
+ * "Saved." for item `id`: an answer, or, when it closes the sheet that
+ * waited for it (`closes`), said at once. Not said at all while a sheet is
+ * open for something else.
+ */
+function savedNews(now: SaveState, id: string, closes = false): Partial<Pick<SaveState, "announcement" | "news">> {
+  return now.open ? {} : say(now, id, "Saved.", closes ? null : "saved");
+}
+
+/** The lines that outlast the add sheet opening: every one but an earlier "Saved.". */
+const outlastSheet = (news: readonly News[]) => news.filter(({ answer }) => answer !== "saved");
 
 function without(attempts: ReadonlyMap<string, Attempt>, ids: readonly string[]): ReadonlyMap<string, Attempt> {
   if (!ids.some((id) => attempts.has(id))) return attempts;
@@ -236,7 +280,7 @@ function without(attempts: ReadonlyMap<string, Attempt>, ids: readonly string[])
 function reopenWaiting(now: SaveState): SaveState | null {
   const [next, ...rest] = now.waiting;
   if (!next) return null;
-  return { ...now, open: true, key: now.key + 1, draft: next.draft, error: next.error, back: true, waiting: rest };
+  return { ...now, open: true, key: now.key + 1, draft: next.draft, error: next.error, back: true, waiting: rest, news: outlastSheet(now.news) };
 }
 
 /** The sheet shows what waits next, if it is closed. */
@@ -270,7 +314,7 @@ function takeNotSaved(now: SaveState): { rest: SaveState; drafts: SubmittedDraft
 function goStale(now: SaveState): SaveState {
   if (now.stale) return now;
   const { rest, drafts } = takeNotSaved(now);
-  return bringBack({ ...rest, stale: true, added: [], announcement: "" }, drafts, "account_changed");
+  return bringBack({ ...rest, stale: true, added: [], announcement: "", news: [] }, drafts, "account_changed");
 }
 
 /**
@@ -326,7 +370,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
       return { ...now, setting: { owner: action.owner, skipAiByDefault: action.skipAiByDefault, updatedAt: action.updatedAt } };
     case "open":
       // With the draft the sheet was last closed with, or an empty one.
-      return now.open ? now : { ...now, open: true, key: now.key + 1, error: null, back: false };
+      return now.open ? now : { ...now, open: true, key: now.key + 1, error: null, back: false, news: outlastSheet(now.news) };
     case "close": {
       if (!now.open) return reopenWaiting(now) ?? now;
       // Closing does not discard: a draft with anything in it is kept for the
@@ -350,7 +394,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
       // A page out of date draws no row: the save's answer decides what it shows.
       const shown: SaveState = now.stale
         ? { ...now, attempts }
-        : { ...now, attempts, added: [action.item, ...now.added.filter((item) => item.id !== action.item.id)], announcement: announce(now.announcement, "Saving…") };
+        : { ...now, attempts, added: [action.item, ...now.added.filter((item) => item.id !== action.item.id)], ...say(now, action.item.id, "Saving…") };
       // The sheet that sent it closes and keeps nothing; a draft waiting its turn opens.
       if (!shown.open || shown.key !== action.key) return shown;
       const closed: SaveState = { ...shown, open: false, error: null, back: false, draft: EMPTY_DRAFT };
@@ -374,7 +418,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
         const row: ListItem = { ...attempt.sheet.item, status: quiet ? "ready" : "pending", notAnalyzed: quiet };
         const added: SaveState = now.stale
           ? closed
-          : { ...closed, added: [row, ...closed.added.filter((item) => item.id !== action.id)], announcement: announce(closed.announcement, "Saved.") };
+          : { ...closed, added: [row, ...closed.added.filter((item) => item.id !== action.id)], ...savedNews(closed, action.id, shown) };
         return shown ? showWaiting(added) : added;
       }
       if (now.stale) return { ...now, attempts };
@@ -382,7 +426,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
         ...now,
         attempts,
         added: now.added.map((item) => (item.id === action.id ? { ...item, status: quiet ? "ready" : "pending", notAnalyzed: quiet } : item)),
-        announcement: announce(now.announcement, "Saved."),
+        ...savedNews(now, action.id),
       };
     }
     case "fail": {
@@ -397,7 +441,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
         ...now,
         attempts: new Map(now.attempts).set(action.id, { ...attempt, error: action.error }),
         added: now.added.map((item) => (item.id === action.id ? { ...item, status: "not_saved" } : item)),
-        announcement: announce(now.announcement, action.announce),
+        ...say(now, action.id, action.announce, "failed"),
       };
     }
     case "retry": {
@@ -408,7 +452,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
         ...now,
         attempts: new Map(now.attempts).set(action.id, { ...attempt, error: null }),
         added: now.added.map((item) => (item.id === action.id ? { ...item, status: "saving" } : item)),
-        announcement: announce(now.announcement, "Saving…"),
+        ...say(now, action.id, "Saving…"),
       };
     }
     case "discard": {
@@ -418,7 +462,7 @@ export function saveReducer(now: SaveState, action: SaveAction): SaveState {
         ...now,
         attempts: without(now.attempts, [action.id]),
         added: now.added.filter((item) => item.id !== action.id),
-        announcement: announce(now.announcement, "Discarded."),
+        ...say(now, action.id, "Discarded."),
       };
     }
     case "account_changed":
