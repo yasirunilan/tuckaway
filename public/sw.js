@@ -44,9 +44,11 @@ const WARM_EVERY_MS = 60_000;
 //
 // So a screen reader is told by the markup and the style alone (USE-360):
 // `autofocus` starts it at the heading, and the alert, which only a screen
-// reader meets, is hidden for the page's first second. An alert that is there
-// from the start is lost: TalkBack is still landing on the page then, and each
-// landing drops a line of more than 30 characters that waits to be spoken.
+// reader meets, is hidden for the page's first 2 seconds. An alert that is
+// there from the start is lost: TalkBack is still landing on the page then,
+// and each landing drops a line of more than 30 characters that waits to be
+// spoken. The delays in QA's log and in TalkBack's public source make 1,559ms
+// at the worst, worked out and not measured on this page.
 const OFFLINE_STYLE =
   ":root{color-scheme:light dark;--background:#FAF7F2;--foreground:#1F1B16;--muted:#6B6257;--danger:#A3271F;--accent:#2F5D50;--on-accent:#FFFFFF;--border:#E4DDD1}" +
   "@media (prefers-color-scheme:dark){:root{--background:#1A1714;--foreground:#EFE9E0;--muted:#A99F92;--danger:#F2A69E;--accent:#8FC7B4;--on-accent:#12241E;--border:#3A342D}}" +
@@ -61,10 +63,10 @@ const OFFLINE_STYLE =
   ".button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:3.25rem;margin-top:24px;padding:0 16px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:1rem;font-weight:500;text-decoration:none}" +
   ".button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}" +
   "h1:focus{outline:none}" +
-  ".alert{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;animation:alert 0s 1s both}" +
+  ".alert{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;animation:alert 0s 2s both}" +
   "@keyframes alert{from{visibility:hidden}}";
 const OFFLINE_POLICY =
-  "default-src 'none'; style-src 'sha256-Hdwwmb1bl90UyC6QMy7hwO17F0lmR3n5sFfiK4RRoZI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'sha256-mnou8cE4XMG2AZFkmRctGcttwMCxRYkl46XORy811CE='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 function metaKey(id) {
   return INBOX_PREFIX + id + "/meta";

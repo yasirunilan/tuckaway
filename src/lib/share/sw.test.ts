@@ -320,7 +320,7 @@ describe("the share page, passed on", () => {
     expect(styles).toHaveLength(1);
     const hash = createHash("sha256").update(styles[0]).digest("base64");
     // Written out, so a change to the style block is a deliberate change here too.
-    expect(hash).toBe("Hdwwmb1bl90UyC6QMy7hwO17F0lmR3n5sFfiK4RRoZI=");
+    expect(hash).toBe("mnou8cE4XMG2AZFkmRctGcttwMCxRYkl46XORy811CE=");
     // Pinned in full: the one policy written outside src/lib/security/headers.ts.
     expect(reply.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -347,9 +347,12 @@ describe("the share page, passed on", () => {
     // Last in the page, so nothing new stands between the heading and "Try again".
     expect(html).toMatch(new RegExp(`Try again</a><p class="alert" role="alert">${words}</p></main></body></html>$`));
     expect(html.match(/role=|aria-/g)).toEqual(["role="]);
-    // Hidden for the first second, and shown from then on: while TalkBack is still landing on the page, it would be lost.
+    // Hidden for the first 2 seconds, and shown from then on. While TalkBack may still be landing on the page, it would be lost:
+    // up to 691ms late to take the page in, 550ms more to land, and 318ms to go on to the heading.
     const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
-    expect(style).toMatch(/\.alert\{[^}]*animation:alert 0s 1s both\}/);
+    const delay = /\.alert\{[^}]*animation:alert 0s (\d+)s both\}/.exec(style)?.[1];
+    expect(delay).toBe("2");
+    expect(Number(delay) * 1000).toBeGreaterThan(691 + 550 + 318);
     expect(style).toContain("@keyframes alert{from{visibility:hidden}}");
     expect(style.match(/visibility:/g)).toHaveLength(1);
     // Neither changes what is on screen.
