@@ -2,6 +2,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { Activity, createElement, type ActivityProps, type ComponentProps, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SESSION_BUSY } from "@/lib/auth/session-busy";
 import { resetLiveHalt } from "@/lib/items/live";
 import { handOffFor, resetOpened, type SeenRow } from "@/lib/items/opened";
 import { toListItem, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
@@ -437,6 +438,35 @@ describe("the takedown (USE-336, test 12)", () => {
     expect(document.body.textContent).not.toContain("Made-up page 3");
     await wait(3_600_000);
     expect(network.statusAsks()).toHaveLength(1);
+  });
+});
+
+describe("while Tuckaway is busy (USE-347)", () => {
+  it("draws and says nothing for a busy answer, leaves the rows and focus as they are, and asks again after the wait it gives", async () => {
+    const network = server();
+    render(home("visible"));
+    act(() => linkOf(3).focus());
+    const link = linkOf(3);
+    const texts = heard();
+    // All the page draws but the rows' ages, which the time that passes moves on.
+    const drawn = () => document.body.innerHTML.replaceAll(/\d+ minutes ago/g, "a while ago");
+    const before = drawn();
+    network.world.reply = { status: 503, body: { error: SESSION_BUSY, message: "made-up" }, headers: { "retry-after": "60", "x-tuckaway-busy": "1" } };
+    await wait(10_000);
+    expect(network.statusAsks()).toHaveLength(1);
+    await wait(59_999);
+    expect(network.asked).toHaveLength(1);
+    expect(drawn()).toBe(before);
+    expect(document.activeElement).toBe(link);
+    expect(texts).toEqual([]);
+    // No longer busy: the next ask turns the row.
+    network.world.reply = null;
+    network.world.finished[idOf(3)] = READY(3);
+    await wait(1);
+    expect(network.statusAsks().map((one) => one.at)).toEqual([LOADED_AT + 10_000, LOADED_AT + 70_000]);
+    expect(rowOf(3).textContent).toContain("Made-up page 3");
+    expect(linkOf(3)).toBe(link);
+    expect(document.activeElement).toBe(link);
   });
 });
 
