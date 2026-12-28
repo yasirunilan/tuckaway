@@ -89,13 +89,11 @@ describe("the create-account step, Send code", () => {
     expect(await screen.findByText(MUST_AGREE_MESSAGE)).toBeTruthy();
     expect(box().getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(box().getAttribute("aria-describedby") ?? "")?.textContent).toBe(MUST_AGREE_MESSAGE);
-    expect(document.getElementById(box().getAttribute("aria-errormessage") ?? "")?.textContent).toBe(MUST_AGREE_MESSAGE);
     expect(document.activeElement).toBe(box());
     // Ticking it clears the error.
     await user.click(box());
     expect(screen.queryByText(MUST_AGREE_MESSAGE)).toBeNull();
     expect(box().hasAttribute("aria-invalid")).toBe(false);
-    expect(box().hasAttribute("aria-errormessage")).toBe(false);
   });
 
   it("shows both errors when both are wrong, with focus in the field", async () => {

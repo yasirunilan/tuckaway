@@ -254,7 +254,7 @@ describe("the create sheet", () => {
   ] as const)("shows the %s label error under the field, with the label left as typed", (error, label, text) => {
     const html = render(withSheet([], sheet({ label, error })));
     expect(html).toContain('aria-invalid="true"');
-    expect(html).toContain(`<div id="token-label-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">`);
+    expect(html).toContain(`<div id="token-label-note" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">`);
     expect(html).toContain(escaped(text));
     expect(html).toContain(`value="${escaped(label)}"`);
     expect(html).not.toContain("A name for the device");

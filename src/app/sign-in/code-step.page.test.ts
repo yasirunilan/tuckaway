@@ -56,12 +56,11 @@ describe("the code step, an answer that is no verdict on the code", () => {
     expect(note?.getAttribute("role")).toBe("alert");
     expect(note?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(field.hasAttribute("aria-invalid")).toBe(false);
-    expect(field.hasAttribute("aria-errormessage")).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Continue" }));
   });
 
-  // USE-362: once the error has gone, the field no longer says it.
-  it("after a wrong code, a notice leaves the field naming no error", async () => {
+  // USE-362: once the error has gone, nothing says it, and the notice is the only alert.
+  it("after a wrong code, a notice leaves the field with no error, and is said at once", async () => {
     auth.verifyCode.mockResolvedValueOnce({ error: WRONG_CODE_MESSAGE }).mockResolvedValueOnce({ notice: BUSY });
     const user = userEvent.setup();
     render(createElement(CodeStep, { email: "someone@example.com", receivedAt: 1, next: "", message: "Look in your email.", submitLabel: "Sign in", busyLabel: "Signing in…", onChange: () => {} }));
@@ -70,12 +69,12 @@ describe("the code step, an answer that is no verdict on the code", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByText(WRONG_CODE_MESSAGE);
     expect(document.activeElement).toBe(field);
-    expect(document.getElementById(field.getAttribute("aria-errormessage") ?? "")?.textContent).toBe(WRONG_CODE_MESSAGE);
+    expect(screen.getByRole("alert").textContent).toBe("");
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByText(BUSY);
     expect(field.hasAttribute("aria-invalid")).toBe(false);
-    expect(field.hasAttribute("aria-errormessage")).toBe(false);
+    expect(screen.getByRole("alert").textContent).toBe(BUSY);
   });
 });
 

@@ -262,17 +262,14 @@ describe("the code view", () => {
     const user = await toCodeView();
     await user.type(screen.getByLabelText("10-digit code"), "12345");
     await user.click(screen.getByRole("button", { name: "Delete account" }));
-    // Said from the field's own alert region.
-    expect((await screen.findByText("Enter the 10-digit code from the email.")).closest('[role="alert"]')?.id).toBe("delete-code-note");
+    expect((await screen.findByText("Enter the 10-digit code from the email.")).closest("div")?.id).toBe("delete-code-note");
     const field = screen.getByLabelText("10-digit code");
     expect(document.activeElement).toBe(field);
-    // The error is heard first, then the paragraph.
+    // The error first, then the paragraph.
     const describedBy = (field.getAttribute("aria-describedby") ?? "").split(" ");
     expect(describedBy).toHaveLength(2);
     expect(describedBy[0]).toBe("delete-code-note");
     expect(document.getElementById(describedBy[1])?.textContent).toMatch(/^We sent a 10-digit code/);
-    // The error alone is what the field says on landing with TalkBack (USE-362).
-    expect(field.getAttribute("aria-errormessage")).toBe("delete-code-note");
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
   });
 
@@ -350,7 +347,7 @@ describe("the code view", () => {
     const user = await toCodeView(userEvent.setup(), { authenticator: true });
     await user.type(screen.getByLabelText("10-digit code"), CODE);
     await user.click(screen.getByRole("button", { name: "Delete account" }));
-    expect((await screen.findByText("Enter the 6-digit code from your authenticator app.")).closest('[role="alert"]')?.id).toBe("delete-app-code-note");
+    expect((await screen.findByText("Enter the 6-digit code from your authenticator app.")).closest("div")?.id).toBe("delete-app-code-note");
     expect(mocks.deleteAccount).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText("6-digit code from your authenticator app"), "123456");
     await user.click(screen.getByRole("button", { name: "Delete account" }));

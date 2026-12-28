@@ -16,7 +16,7 @@ import { TextArea, TextField } from "./text-field";
 // verdict on what was typed: never red, never marked invalid.
 
 const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; info?: string; inputClassName?: string }) =>
-  renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props }));
+  renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props, error: props.error, answer: null }));
 
 const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
 
@@ -79,15 +79,21 @@ describe("TextField", () => {
     expect(html).not.toContain("text-pending");
   });
 
-  // USE-362: with TalkBack the move to the field drops the alert, so the
-  // field itself names the message that says why it was refused.
-  it("names its error's message, and names none for a notice, a refusal, info, a helper or nothing", () => {
+  // USE-362: with TalkBack the move to the field drops an alert that comes
+  // with it, so the error is the field's description only, and a second
+  // region, empty at first, says it later (late-alert.page.test.ts).
+  const LATER = '<div role="alert" class="sr-only"></div>';
+  it("describes the field by its error, which is no alert itself, and has an empty hidden alert after it", () => {
     const html = draw({ error: "That code is wrong or has expired.", helper: "A helper" });
-    expect(html).toMatch(/<input [^>]*aria-errormessage="code-note"/);
     expect(html).toMatch(/<input [^>]*aria-describedby="code-note"/);
-    expect(html).toMatch(/<div id="code-note" role="alert"[^>]*>.*That code is wrong or has expired\..*<\/div>/);
+    expect(html).toMatch(/<div id="code-note" class="mt-2 empty:hidden">.*That code is wrong or has expired\..*<\/div>/);
+    expect(html.endsWith(`</p></div>${LATER}</div>`)).toBe(true);
+    expect(html).not.toContain("aria-errormessage");
+  });
+
+  it("has no hidden alert for a notice, a refusal, info, a helper or nothing", () => {
     for (const props of [{ notice: BUSY }, { refusal: "This account can't sign in." }, { info: "No room." }, { helper: "A helper" }, { error: "" }, {}]) {
-      expect(draw(props), JSON.stringify(props)).not.toContain("aria-errormessage");
+      expect(draw(props), JSON.stringify(props)).not.toContain("sr-only");
     }
   });
 

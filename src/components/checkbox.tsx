@@ -1,13 +1,13 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { CheckIcon, ErrorIcon } from "./icons";
+import { LateAlert } from "./late-alert";
+import type { FieldError } from "./text-field";
 
 type CheckboxProps = Omit<ComponentProps<"input">, "id" | "type" | "children"> & {
   id: string;
   label: ReactNode;
-  /** Draws the box's border in `danger`, marks it invalid, and becomes its description. */
-  error?: string;
-};
+} & FieldError;
 
 /**
  * The checkbox of docs/DESIGN.md (USE-106, "Create an account", section 3):
@@ -17,9 +17,10 @@ type CheckboxProps = Omit<ComponentProps<"input">, "id" | "type" | "children"> &
  * first line of the text, which wraps under itself. It is never ticked for
  * the person: nothing here sets `checked` or `defaultChecked`. The 12px gap
  * is in px too, so the text starts where the links line below it does
- * (`pl-[36px]` on the create-account step) at every text size.
+ * (`pl-[36px]` on the create-account step) at every text size. `error` draws
+ * the box's border in `danger`, marks it invalid, and becomes its description.
  */
-export function Checkbox({ id, label, error, className, ...props }: CheckboxProps) {
+export function Checkbox({ id, label, error, answer, className, ...props }: CheckboxProps) {
   const errorId = `${id}-error`;
   const border = error ? "border-danger checked:border-danger" : "border-border-strong checked:border-accent";
   return (
@@ -31,8 +32,6 @@ export function Checkbox({ id, label, error, className, ...props }: CheckboxProp
             type="checkbox"
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
-            // So TalkBack says why with "Invalid entry", as in TextField (USE-362).
-            aria-errormessage={error ? errorId : undefined}
             className={`peer size-[24px] shrink-0 cursor-pointer appearance-none rounded-control border-2 bg-surface outline-accent hover:bg-sunken checked:bg-accent hover:checked:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 ${border}`}
             {...props}
           />
@@ -43,8 +42,7 @@ export function Checkbox({ id, label, error, className, ...props }: CheckboxProp
         </span>
         <span className="text-body-sm text-foreground">{label}</span>
       </label>
-      {/* Always present, so a screen reader announces the error when it appears. */}
-      <div id={errorId} role={error ? "alert" : undefined} className="empty:hidden">
+      <div id={errorId} className="empty:hidden">
         {error ? (
           <p data-fade-in className="mt-2 flex items-start gap-2 text-label text-danger">
             <ErrorIcon className="mt-0.5" />
@@ -52,6 +50,8 @@ export function Checkbox({ id, label, error, className, ...props }: CheckboxProp
           </p>
         ) : null}
       </div>
+      {/* Says the error 2 seconds after it shows, as in TextField (USE-362). */}
+      {error ? <LateAlert words={error} answer={answer} /> : null}
     </div>
   );
 }

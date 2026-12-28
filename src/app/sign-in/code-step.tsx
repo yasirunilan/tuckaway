@@ -112,6 +112,7 @@ export function CodeStep({
           type="text"
           label="10-digit code"
           error={codeError}
+          answer={verify}
           notice={codeNotice}
           refusal={codeRefusal}
           info={codeInfo}

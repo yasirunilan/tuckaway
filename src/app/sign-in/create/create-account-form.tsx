@@ -242,6 +242,7 @@ export function CreateAccountForm({
             placeholder="name@example.com"
             helper="We'll email you a 10-digit code. There is no password."
             error={emailError}
+            answer={state}
             notice={answer?.kind === "notice" ? answer.text : undefined}
             info={answer?.kind === "info" ? answer.text : undefined}
             refusal={answer?.kind === "refusal" ? answer.text : undefined}
@@ -266,6 +267,7 @@ export function CreateAccountForm({
           value={AGREE_VALUE}
           label={AGREE_LABEL}
           error={agreeError}
+          answer={state}
           checked={agreed}
           onChange={(event) => {
             setAgreed(event.target.checked);

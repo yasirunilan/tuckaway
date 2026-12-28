@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
+import { LateAlert } from "@/components/late-alert";
 import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import {
@@ -341,8 +342,6 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 readOnly={busy}
                 aria-invalid={titleMessage ? true : undefined}
                 aria-describedby={titleMessage ? ids.titleNote : undefined}
-                // So TalkBack says why with "Invalid entry", as in TextField (USE-362).
-                aria-errormessage={titleMessage ? ids.titleNote : undefined}
                 onChange={(event) => {
                   const text = event.target.value;
                   edit((now) => typeTitle(now, text));
@@ -355,10 +354,11 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 }}
                 className={`mt-2 field-sizing-content max-h-[calc(5lh+1.5rem)] min-h-[3.25rem] resize-none py-3 ${FIELD} ${titleMessage ? FIELD_ERROR : FIELD_BORDER} focus:py-[11px]`}
               />
-              {/* Always present, so a screen reader announces a message when it appears. */}
-              <div id={ids.titleNote} role={titleMessage ? "alert" : undefined} className="mt-2 empty:hidden">
+              <div id={ids.titleNote} className="mt-2 empty:hidden">
                 {titleMessage ? <ErrorLine>{titleMessage}</ErrorLine> : null}
               </div>
+              {/* Says the message 2 seconds after it shows, as in TextField (USE-362). Each check makes a new message. */}
+              {titleMessage ? <LateAlert words={titleMessage} answer={view.titleMessage} /> : null}
             </div>
 
             <fieldset className="mt-6">
@@ -407,7 +407,6 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   readOnly={busy}
                   aria-invalid={tagMessage ? true : undefined}
                   aria-describedby={ids.addNote}
-                  aria-errormessage={tagMessage ? ids.addNote : undefined}
                   onChange={(event) => {
                     const text = event.target.value;
                     edit((now) => typeAdd(now, text, composing.current));
@@ -438,7 +437,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 </Button>
               </div>
               {/* A message replaces the helper, as the Text field's error does. */}
-              <div id={ids.addNote} role={tagMessage ? "alert" : undefined} className="mt-2">
+              <div id={ids.addNote} className="mt-2">
                 {tagMessage ? (
                   <ErrorLine>
                     {tagMessage.before}
@@ -449,6 +448,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   <p className="text-meta text-muted">{view.repeat ? "Already a tag." : HELPER}</p>
                 )}
               </div>
+              {tagMessage ? <LateAlert words={[tagMessage.before, tagMessage.character, tagMessage.after].join("")} answer={view.tagMessage} /> : null}
             </fieldset>
 
             <p className="mt-4 flex items-start gap-2 text-meta text-muted">
