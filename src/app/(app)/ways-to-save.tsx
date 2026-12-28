@@ -61,13 +61,18 @@ export function WaysToSave({ facts, place }: { facts: AiNoteFacts; place: GuideP
   );
 }
 
-/** The done line's pattern: a 16px icon by line 1, line 2 under line 1's text. No box and no colour. */
+/**
+ * The done line's pattern, a 16px icon by line 1 and line 2 under line 1's
+ * text, on a soft green block that sets it apart from the ways (USE-316). The
+ * block's padding and gap are in px, so at 200% text on a 320px phone the
+ * words have the room.
+ */
 function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading }) {
   const note = aiNote(facts);
   const Icon = note.icon === "eye-off" ? EyeOffIcon : InfoIcon;
   return (
-    <div className="mt-5 flex items-start gap-2">
-      <Icon className="mt-0.5" />
+    <div className="mt-5 flex items-start gap-[8px] rounded-[10px] bg-accent-tint p-[16px]">
+      <Icon className="mt-0.5 text-accent" />
       <div className="min-w-0">
         <Level className="text-label font-medium text-foreground">{AI_NOTE_HEADING}</Level>
         <p className="mt-1 text-body-sm text-muted">
@@ -93,16 +98,16 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
 }
 
 /**
- * One way to save: a 20px icon, then its heading, its sentence and at most
+ * One way to save: a 22px icon, then its heading, its sentence and at most
  * one action. Where the text beside the icon would be narrower than 200px
  * (320px at 200% text), the text wraps below the icon and takes the row's
  * full width: 80px plus 7.5rem is both.
  */
-function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentType<{ size?: 20; className?: string }>; level: Heading; heading: string; children: ReactNode }) {
+function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentType<{ size?: 22; className?: string }>; level: Heading; heading: string; children: ReactNode }) {
   return (
-    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-4">
+    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
       {/* Top-aligned with the heading's first line. */}
-      <Icon size={20} className="mt-0.5 text-muted" />
+      <Icon size={22} className="mt-px text-muted" />
       <div className="min-w-0 flex-1 basis-[calc(80px+7.5rem)]">
         <Level className="text-body font-medium text-foreground">{heading}</Level>
         {children}

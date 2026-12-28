@@ -443,9 +443,10 @@ describe("search on home", () => {
     expect(html).toContain("4 matches");
     const order = ["first-result", "second-result", "third-result", "fourth-result"].map((title) => html.indexOf(title));
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    expect(html).toContain('<p class="mt-0.5 text-meta text-muted">Found in your note and the description</p>');
-    expect(html).toContain("Found in the text in the image");
-    expect(html).toContain("Similar in meaning");
+    // Each is one paragraph: a magnifier only for the eye, the same for every reason, then the words (USE-317).
+    const reasons = [...html.matchAll(/<p class="[^"]*">(<svg [^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>).)*<\/svg>)((?:Found in|Similar in meaning)[^<]*)<\/p>/g)];
+    expect(reasons.map(([, , words]) => words)).toEqual(["Found in your note and the description", "Found in the text in the image", "Similar in meaning"]);
+    expect(new Set(reasons.map(([, icon]) => icon)).size).toBe(1);
     expect(html.match(/Found in|Similar in meaning/g)).toHaveLength(3);
     expect(html).toContain('aria-label="Clear search"');
     expect(html).toContain('<p role="status" class="sr-only">4 matches</p>');
@@ -463,7 +464,7 @@ describe("search on home", () => {
     expect(homeLink).toContain(`href="/items/${items[0].id}"`);
     expect(html).toContain(homeLink);
     expect(html).toMatch(/<a [^>]*class="[^"]*after:absolute after:inset-0[^"]*"[^>]*><span class="sr-only">Link: <\/span><bdi>first-result<\/bdi><\/a>/);
-    expect(html).toMatch(/<\/a><\/p>.*?<p class="mt-0.5 text-meta text-muted">Found in your note<\/p>/);
+    expect(html).toMatch(/<\/a><\/p>.*?<\/svg>Found in your note<\/p>/);
     // Nothing of the query is in a link, or anywhere else in the page.
     expect(html.replace(/value="[^"]*"/, "")).not.toContain(QUERY);
   });
