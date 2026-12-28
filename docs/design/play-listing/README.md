@@ -53,7 +53,7 @@ Screens 1 and 5 were made again on 28 December 2026, after home had changed. The
 
 | Screen | What it shows |
 |---|---|
-| 1, home | The search box and every kind of item, one still being read: D, G, A, E, B, F |
+| 1, home | The search box and every kind of item, one still being read: D, G, A, F, B, E |
 | 2, search | "seedlings", a word only in a picture's text, "Found in the text in the image": G |
 | 3, link page | A's title, address, summary and tags |
 | 4, picture page | G's picture and the text read from it |
@@ -117,6 +117,7 @@ Afterwards, stop the app, run `pnpm db:stop --no-backup`, put `supabase/config.t
 
 ### Differences from the designer's plan
 
+- **Order.** F comes before B, and E is last, so that the Save button covers no title on screen 1.
 - **Addresses.** A, B and D are `https://example.com/?recipe=lemon-garlic-spaghetti`, `https://example.com/?guide=repot-a-houseplant` and `https://example.com/?article=learning-to-draw`, not the plan's paths. A save starts reading at once, example.com answers 404 for any path but its first page, and a page that answers 404 shows "Page couldn't be read". D's address shows on screen 1. C is never saved, so it keeps the plan's address.
 - **Summaries and types.** The plan gives titles and tags. The one-sentence summaries and the item types in `items.mjs` are made up for these screenshots. G's summary is the designer's wording from the screenshot review (comment 83635c7e). It leaves out "seedlings", so screen 2 finds G by its picture's text alone.
 - **Screen 4.** The picture and the text read from it don't fit on one screen. It is scrolled to show the picture's lower part, the summary, the tags and the text in the image. The poster's details sit low, so they still show.
