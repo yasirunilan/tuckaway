@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { FAR_CEILINGS } from "@/lib/ai/budget-testing";
 import type { AiAdapter } from "@/lib/ai/adapter";
@@ -90,28 +90,76 @@ describe("the worker's own read of an item", () => {
   });
 });
 
+/** `queue`, and a wait until no call to it is on its way any more: whatever a run left behind has then written what it would. */
+function watched(queue: Queue): { queue: Queue; quiet: () => Promise<void> } {
+  let onTheWay = 0;
+  const get = (target: Queue, name: string | symbol) => {
+    const method: unknown = Reflect.get(target, name);
+    if (typeof method !== "function") return method;
+    return async (...args: unknown[]) => {
+      onTheWay += 1;
+      try {
+        return await method.apply(target, args);
+      } finally {
+        onTheWay -= 1;
+      }
+    };
+  };
+  const quiet = async () => {
+    for (let still = 0; still < 5; still = onTheWay === 0 ? still + 1 : 0) await sleep(100);
+  };
+  return { queue: new Proxy(queue, { get }), quiet };
+}
+
 describe("a model that ignores the abort signal", () => {
+  // Nothing here is timed (USE-377), so a slow machine or database can't fail
+  // it: the job's time is up once the model has been asked, however long that
+  // took, and the model answers once the run has ended.
   it("is cut off, and its late answer is never stored or counted", async () => {
     const note = await addNote(a, "slow model");
     const before = await usageTotal(a);
-    let answeredLate = false;
+
+    // The worker's timer for the job is the only one of this length. It is
+    // set as usual, and what it calls is kept, to be called early.
+    const jobTimeoutMs = 59_999;
+    let timeIsUp: (() => void) | undefined;
+    const setTimer = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...rest: []) => {
+      if (ms === jobTimeoutMs) timeIsUp = callback;
+      return setTimer(callback, ms, ...rest);
+    }) as typeof setTimeout);
+
+    let answer = () => {};
+    const told = new Promise<void>((resolve) => (answer = resolve));
+    let asked = false;
+    let answered = false;
     const ai: AiAdapter = {
-      async describe() {
-        await sleep(600); // does not look at the signal
-        answeredLate = true;
+      async describe(_input, options) {
+        asked = true;
+        timeIsUp?.();
+        await told; // does not look at the signal
+        answered = true;
+        options?.onUsage?.({ inputTokens: 11, outputTokens: 3, embeddingTokens: 0 });
         return ok("LATE ANSWER");
       },
       embed: embedOk,
     };
 
-    const started = Date.now();
-    const result = await run(ai, { jobTimeoutMs: 150 }).result;
-    expect(Date.now() - started).toBeLessThan(550);
+    // A worker that waits for the model gets its answer in the end, so that
+    // its run ends too and the check below says what was wrong.
+    const patience = setTimer(answer, 15_000);
+    const { queue, quiet } = watched(createQueue(admin));
+    const result = await run(ai, { jobTimeoutMs }, queue).result.finally(() => {
+      clearTimeout(patience);
+      timers.mockRestore();
+    });
+    expect({ asked, answered }, "the model was asked, and the run ended without its answer").toEqual({ asked: true, answered: false });
     expect(result).toMatchObject({ claimed: 1, retried: 1, done: 0 });
 
     // Let the ignored call finish and do whatever it would do.
-    await sleep(900);
-    expect(answeredLate).toBe(true);
+    answer();
+    await quiet();
+    expect(answered).toBe(true);
     expect(await getJob(note.jobId)).toMatchObject({ status: "queued", attempts: 1, last_error: "timeout" });
     expect(await contentFor(note.itemId)).toEqual([]);
     expect(await vectorsFor(note.itemId)).toEqual([]);
