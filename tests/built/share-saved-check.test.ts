@@ -245,6 +245,8 @@ describe("the line as a share is saved", () => {
   it("fades in over 100ms with its circle, already in its place", async () => {
     const tab = await sharing("light");
     const before = (await tab.run(MEASURE)) as Drawn;
+    // The "Saving…" line fades in the same way: slowed down while it still runs, its fade would be taken for the "Saved" line's.
+    await tab.waitFor(`${LINE}.getAnimations().length === 0`, 'The "Saving…" line never finished fading in');
     // At a hundredth of its speed, so it is read while it is under way.
     await tab.send("Animation.enable");
     await tab.send("Animation.setPlaybackRate", { playbackRate: 0.01 });
