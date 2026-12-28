@@ -320,7 +320,7 @@ describe("the share page, passed on", () => {
     expect(styles).toHaveLength(1);
     const hash = createHash("sha256").update(styles[0]).digest("base64");
     // Written out, so a change to the style block is a deliberate change here too.
-    expect(hash).toBe("S0luwzxg5hI1rsSxYijGFFU2X5qekbJb17dU3HdWlAw=");
+    expect(hash).toBe("mnou8cE4XMG2AZFkmRctGcttwMCxRYkl46XORy811CE=");
     // Pinned in full: the one policy written outside src/lib/security/headers.ts.
     expect(reply.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -328,10 +328,36 @@ describe("the share page, passed on", () => {
     expect(html).not.toMatch(/<script|<img|<link|<iframe|\son[a-z]+=|\sstyle=|url\(/i);
     expect(html).toContain("<title>Save · Tuckaway</title>");
     expect(html).toContain('<p class="status">Not saved</p>');
-    expect(html).toContain("<h1>This wasn&#39;t saved</h1>");
+    expect(html).toContain(">This wasn&#39;t saved</h1>");
     expect(html).toContain("Your phone is offline. Connect to the internet, then tap Try again.");
     expect(html).toContain(`<a class="button" href="/share?id=${ID}">Try again</a>`);
     expect(html.match(/<a\b/g)).toHaveLength(1);
+  });
+
+  // The page has no script to move focus or to fill a live region with, so
+  // its markup and its style block do both (USE-360, docs/DESIGN.md "Android
+  // share and install", "Focus and announcements"). TalkBack said nothing but
+  // the page's title before.
+  it("starts a screen reader at the offline page's heading, and tells it the heading and the reason by one alert that only it meets", async () => {
+    worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const html = await (await dispatch(worker, navigation(`${ORIGIN}/share?id=${ID}`, "GET")))!.text();
+    expect(html.match(/<h1[^>]*>/g)).toEqual(['<h1 tabindex="-1" autofocus>']);
+    expect(html.match(/\sautofocus/g)).toHaveLength(1);
+    const words = "This wasn&#39;t saved. Your phone is offline. Connect to the internet, then tap Try again.";
+    // Last in the page, so nothing new stands between the heading and "Try again".
+    expect(html).toMatch(new RegExp(`Try again</a><p class="alert" role="alert">${words}</p></main></body></html>$`));
+    expect(html.match(/role=|aria-/g)).toEqual(["role="]);
+    // Hidden for the first 2 seconds, and shown from then on. While TalkBack may still be landing on the page, it would be lost:
+    // up to 691ms late to take the page in, 550ms more to land, and 318ms to go on to the heading.
+    const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
+    const delay = /\.alert\{[^}]*animation:alert 0s (\d+)s both\}/.exec(style)?.[1];
+    expect(delay).toBe("2");
+    expect(Number(delay) * 1000).toBeGreaterThan(691 + 550 + 318);
+    expect(style).toContain("@keyframes alert{from{visibility:hidden}}");
+    expect(style.match(/visibility:/g)).toHaveLength(1);
+    // Neither changes what is on screen.
+    expect(style).toContain("h1:focus{outline:none}");
+    expect(style).toMatch(/\.alert\{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset\(50%\)/);
   });
 
   it.each([`"><script>alert(1)</script>`, "../x", ID.toUpperCase(), ""])("puts no id but one of the worker's own shape into the offline page (%s)", async (id) => {
