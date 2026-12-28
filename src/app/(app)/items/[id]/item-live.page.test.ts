@@ -7,7 +7,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
 import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
 import { resetLiveHalt } from "@/lib/items/live";
-import { resetOpened, type SeenRow } from "@/lib/items/opened";
+import { resetOpened, seenFor, type SeenRow } from "@/lib/items/opened";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { SaveProvider } from "../../save-provider";
@@ -473,6 +473,23 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     const pressedAt = Date.now();
     await wait(10_000);
     expect(network.statusAsks().map((one) => one.at - pressedAt)).toEqual([10_000]);
+  });
+
+  it("heads a link its page couldn't be read for with its shared title, with its host while \"Try again\" has it read, and with the shared title once it fails again (USE-209)", async () => {
+    const network = server();
+    const failed = detail({ kind: "link", status: "failed", readFailure: "unreachable", title: null, sharedTitle: "A made-up shared title", url: "https://www.example.com/a", note: null });
+    draw(failed);
+    expect(title().textContent).toBe("Link: A made-up shared title");
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Try again/ })));
+    await wait(600);
+    expect(checkNow()).not.toBeNull();
+    expect(title().textContent).toBe("Link: www.example.com");
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ status: "pending", title: "www.example.com/a", titleFrom: "link", heading: "www.example.com" });
+    network.world.finished = "failed";
+    network.world.item = failed;
+    await wait(10_000);
+    expect(title().textContent).toBe("Link: A made-up shared title");
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ status: "failed", title: "A made-up shared title", titleFrom: "title", heading: "A made-up shared title" });
   });
 
   it("after \"Analyze this\" sends an item saved long ago to be read, asks 10 s after its answer, not 14 minutes", async () => {

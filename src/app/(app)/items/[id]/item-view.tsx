@@ -923,7 +923,8 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
       watch.pressed();
       say(queuedWords(item.kind, allowance));
       moveFocus("check");
-      onItem({ ...item, status: "pending" });
+      // While a link is read, its page shows its host, never the shared title (USE-209).
+      onItem({ ...item, status: "pending", sharedTitle: null });
       return;
     }
     if (result === "ready") {
