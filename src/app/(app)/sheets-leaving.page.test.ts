@@ -204,7 +204,7 @@ describe("each sheet, closed, keeps what it showed until it has slid out (USE-33
         if (open && !element?.open) element?.showModal();
         else if (!open && element?.open) element.close();
       }, [open]);
-      return createElement(TokenSheet, { ref, sheet, tokens: open ? tokens[0] : tokens[1], act: () => setSheet(after), isHidden: () => false, onCreate: noop, onRevoke: () => setSheet(after) });
+      return createElement(TokenSheet, { ref, sheet, focus: null, tokens: open ? tokens[0] : tokens[1], act: () => setSheet(after), isHidden: () => false, onCreate: noop, onRevoke: () => setSheet(after) });
     }
 
     it("the token, shown once, stays until the sheet has slid out, and then goes", async () => {
@@ -367,7 +367,7 @@ describe("a secret shown once, as its sheet slides out (USE-332; threats 57 and 
         "div",
         null,
         createElement("button", { type: "button", id: "token-create", onClick: () => setSheet({ step: "create", label: "", error: null, busy: false }) }, "Create a token"),
-        createElement(TokenSheet, { ref, sheet, tokens: [PHONE], act: (action) => action.type === "done" && setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
+        createElement(TokenSheet, { ref, sheet, focus: null, tokens: [PHONE], act: (action) => action.type === "done" && setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
       );
     }
     const page = (mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(TokenPage));
@@ -611,7 +611,7 @@ describe("a close event from the close before, arriving once the sheet is open a
         "div",
         null,
         createElement("button", { type: "button", onClick: () => setSheet(REVOKE) }, "Revoke Made-up phone"),
-        createElement(TokenSheet, { ref, sheet, tokens: [PHONE], act: () => setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
+        createElement(TokenSheet, { ref, sheet, focus: null, tokens: [PHONE], act: () => setSheet({ step: "closed" }), isHidden: () => false, onCreate: noop, onRevoke: noop }),
       );
     }
     render(createElement(Screen));

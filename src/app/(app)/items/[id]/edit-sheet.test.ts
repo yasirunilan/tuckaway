@@ -189,6 +189,34 @@ describe("the sheet", () => {
     expect(html.match(/aria-invalid="true"/g)).toHaveLength(2);
   });
 
+  // USE-362: a message is its field's description and no alert itself. A
+  // hidden alert, empty at first, says it later (src/app/field-errors.page.test.ts).
+  it("a refused field is described by its own message, with an empty hidden alert after it, and a field that isn't refused has none", () => {
+    const LATER = '<div role="alert" class="sr-only"></div>';
+    const refused = (change: (sheet: EditSheet) => EditSheet) => {
+      const html = opened(detail(), (sheet) => {
+        const step = startSave(change(sheet));
+        return step.step === "stay" ? step.sheet : sheet;
+      });
+      expect(html).not.toContain("aria-errormessage");
+      return Object.fromEntries(
+        (["textarea", "input"] as const).map((name) => {
+          const { attributes } = tagsOf(html).find((tag) => tag.name === name)!;
+          if (attributes.get("aria-invalid") !== "true") return [name, null];
+          const [note, after] = html.slice(html.indexOf(`<div id="${attributes.get("aria-describedby")}" class=`)).split("</div>", 2);
+          expect(`${after}</div>`).toBe(LATER);
+          return [name, visibleText(note).trim()];
+        }),
+      );
+    };
+    const title = "Enter a title.";
+    const tag = "Tags can't use “Ł”. Write the tag in English, or put this word in the title instead.";
+    expect(refused((sheet) => typeTitle(sheet, ""))).toEqual({ textarea: title, input: null });
+    expect(refused((sheet) => typeAdd(sheet, "Łódź", true))).toEqual({ textarea: null, input: tag });
+    expect(refused((sheet) => typeAdd(typeTitle(sheet, ""), "Łódź", true))).toEqual({ textarea: title, input: tag });
+    expect(opened(detail())).not.toContain(LATER);
+  });
+
   // USE-75: the title and add fields are the Text field, whose text is 17px from
   // the edge in every state, in px, so it does not move sideways on focus at 200% text.
   describe("the fields' side inset", () => {

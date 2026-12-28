@@ -496,6 +496,7 @@ function Settings({
       <TokenSheet
         ref={dialog}
         sheet={screen.sheet}
+        focus={screen.focus}
         tokens={screen.tokens}
         act={act}
         isHidden={() => hidden.current}

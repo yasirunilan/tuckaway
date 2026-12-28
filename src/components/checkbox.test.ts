@@ -7,7 +7,7 @@ import { Checkbox } from "./checkbox";
 // The checkbox of docs/DESIGN.md (USE-106, "Create an account", section 3).
 
 const draw = (props: { error?: string; checked?: boolean } = {}) =>
-  renderToStaticMarkup(createElement(Checkbox, { id: "agree", name: "agree", value: "yes", label: "I agree.", onChange: () => {}, ...props }));
+  renderToStaticMarkup(createElement(Checkbox, { id: "agree", name: "agree", value: "yes", label: "I agree.", onChange: () => {}, ...props, error: props.error, answer: null }));
 
 describe("Checkbox", () => {
   it("is a real checkbox inside the label that holds its words, never ticked by itself", () => {
@@ -17,6 +17,7 @@ describe("Checkbox", () => {
     expect(html).not.toMatch(/ checked=|defaultChecked/);
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("aria-describedby");
+    expect(html).not.toContain('role="alert"');
     expect(html).toContain("appearance-none");
     expect(html).toContain("size-[24px]");
     expect(html).toContain("border-2");
@@ -32,12 +33,15 @@ describe("Checkbox", () => {
     expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*class="shrink-0 stroke-2"/);
   });
 
-  it("in error: a danger border on or off, marked invalid, described by the error under the row", () => {
+  it("in error: a danger border on or off, marked invalid, described by the error under the row, with an empty hidden alert after it", () => {
     const html = draw({ error: "To create an account, select this box." });
     expect(html).toContain('aria-invalid="true"');
     expect(html).toContain('aria-describedby="agree-error"');
     expect(html).toContain("border-danger checked:border-danger");
-    expect(html).toContain('<div id="agree-error" role="alert" class="empty:hidden"><p data-fade-in="true" class="mt-2 flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<div id="agree-error" class="empty:hidden"><p data-fade-in="true" class="mt-2 flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("To create an account, select this box.");
+    // The error is no alert itself: the second region says it later, as the Text field's does (USE-362).
+    expect(html.endsWith('</p></div><div role="alert" class="sr-only"></div></div>')).toBe(true);
+    expect(html).not.toContain("aria-errormessage");
   });
 });

@@ -1114,6 +1114,16 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Text field.** Label above in `label`. Field at least 3.25rem tall, which is 52px at the default text size (a text area grows from 6rem, which is 96px), `surface` fill, 1px `border-strong` border, 16px side padding, `body` text. The height is set in rem so the field grows with the person's text size. The side padding is set in px and stays 16px at any text size (USE-75); while the field is focused or in error, its 2px border takes 1px of it, so the text is 17px from the field's left and right edges in every state and never moves sideways. This holds for the text area too, and for every field built as the Text field, such as the edit sheet's title and add fields. At 320px with 200% text, the sign-in column's field has 190px for text: a 6-digit code (173px) shows whole, and longer text, such as the 10-digit email code or an address, scrolls inside the field. Placeholder text in `muted`. Helper text 8px below in `meta`, colour `muted`. A message under the field breaks between words. An email or web address in it, with the punctuation that ends it, is kept whole: when it doesn't fit at the end of a line, it starts the next one. Only an address wider than a whole line breaks, and then only after its "@" or before a "." that has a letter or digit on both sides, never inside a word, and anywhere only when one piece is longer than the line (USE-164). At the default text size the address stays whole at every width from 320px. At 320px with 200% text, the error on sign-in and on the create-account step takes five lines: "Enter a valid", "email address,", "like", "name@" and "example.com.". Nothing scrolls sideways. Chrome's accessible text for the message has a space at each break point ("name@ example .com."). The words are the same, so this is accepted. The words don't change. Error: 2px `danger` border and, 8px below, an error icon and message in `label` size, colour `danger`. The error replaces the helper text. Notice (USE-31): a message that is not a verdict on what was typed, such as the sign-in service being busy, goes in the same place with a 16px clock icon and text in `label` size, weight 400, colour `pending`. It leaves the border as it is and does not mark the field invalid. See [3. Code step, service busy](#3-code-step-service-busy).
 
+**When a field's error is said** (USE-362). The error shows, and focus goes to the field, at once. A screen reader then says the field's own reading. The error's words follow from a visually hidden alert region beside the field, which is empty until 2 seconds after the error shows.
+
+* **Why it waits.** As focus moves, TalkBack lands on the field, and often on the pressed button or the keyboard too. Each landing drops what was waiting to be said. In QA's runs on an Android emulator the last landing came up to about 1 second after the answer.
+* **What the field shows when the 2 seconds are up is what is said.** If the error has gone by then, nothing is said. Each answer starts the 2 seconds again, also when its words are the same as the last one's. If the page is left meanwhile, they start again when it is shown.
+* **Once for each answer.** The words leave the region 1.5 seconds later, so that nobody finds them twice on the page, and TalkBack doesn't read them again when a page that was left is shown.
+* **The error on screen is the field's description** from the moment it shows, and isn't an alert itself. The field doesn't name it with `aria-errormessage`: TalkBack then said it up to three times for one press.
+* **Two fields refused at once** say their errors one after the other, in the page's order.
+* **The same goes for** the checkbox, and for every field built as the Text field, such as the edit sheet's title and add fields.
+* **Only a field's error waits.** A notice, a refusal and an answer that is no error are said when they show, from the field's alert region. So is a message in an error area.
+
 **Search box.** A text field with a 20px magnifier icon on the left and, once it holds text, a 44px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
 **Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
@@ -2308,7 +2318,7 @@ Contents, top to bottom: header row (heading, close button); 12px; the token's l
 - **Sheets** are dialogs: focus moves in, stays in, and returns as described above. The revoke confirmation and the leave confirmation are alert dialogs described by their paragraph, so the consequence is read when they open.
 - **The reveal.** When the sheet changes to the token step, focus moves to the heading "Copy your token" and the warning is read as the dialog's description. The token itself is **not** in a live region and is not part of any description: it is never read out unasked, since it is 47 characters of noise and may be heard by someone nearby. A screen reader user reaches it by moving to it, where it is named "Token".
 - **Copy result.** The line is a status region: "Copied. Paste it into your device now." is announced politely each time the button is pressed (empty the line first so a second press is announced again). The failure text is announced as an alert.
-- **Errors** under the field and above buttons are announced when they appear, as on sign-in.
+- **Errors** above buttons are announced when they appear. The field's error is said 2 seconds after it shows ([Text field](#components)).
 - **After revoking,** "Token revoked." is announced politely from a status region on the page.
 - **Touch targets:** every button is at least 44px tall and wide. The smallest are "Back", "Revoke", "Sign out" and the close button.
 - **Larger text.** At 200% text size the rows, buttons and token box grow taller. When a token row or the account row is narrower than 320px, the button drops below the text, left aligned. The token box only ever grows downward.
@@ -5497,7 +5507,7 @@ Shown when the code check is answered `over_request_rate_limit`: the service tur
 | Place | Under the code field, where its error goes: 8px below the field. It is the field's Notice (see Text field under [Components](#components)) |
 | Look | 16px clock icon, top-aligned with the first line; 8px gap; text in `label` size, weight 400. Icon and text in `pending`. Never `danger` |
 | Field | Keeps its border: 1px `border-strong`, or 2px `accent` while focused. Not marked invalid (`aria-invalid` not set). The code stays in it |
-| Announced | When it appears, from the field's alert region, as errors are |
+| Announced | When it appears, from the field's alert region |
 | Focus | Moves to "Sign in". It does not move to the field: nothing in it needs changing, and on a phone the keyboard would come back up over the message |
 | Cleared | By the next answer to "Sign in", and when a new code is requested, as errors are |
 
@@ -6067,7 +6077,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. The turn-off sheet is described by its paragraph and its two lines. 2b and 2c are described by their paragraph only, never by the key, the QR code or anything that holds them.
 - **Where focus goes when a view appears:** 2a, "Cancel"; 2b, its heading; 2c, the field; 2d, its heading; the turn-off sheet, the field; the app-code page, the field on load and the heading when a view replaces the form.
 - **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off." The sheet's own region comes after the sheet's content. It says "Getting your setup key…" only from "Continue", "Try again" or "Start again" until the key or an error appears, and "Copied…" only while 2b shows; it is empty on every other view and after every change of view.
-- **Said as alerts when they appear:** every error and the busy notice, as on sign-in, and the copy failure.
+- **Said as alerts when they appear:** the busy notice, as on sign-in, the copy failure, and every error except a field's own, which is said 2 seconds after it shows ([Text field](#components)).
 - **Never announced, and never put in an attribute:** the key, the `otpauth://` address (it lives only in the link's `href`), a code (only in the field's value) and a factor id. The QR image's `src` is a `blob:` address, which names the image in this page, not the key. The address on the app-code page is page text only.
 
 ### 10. Phone, desktop, dark theme, 320px and 200% text
@@ -6379,7 +6389,7 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 
 #### 2c. Messages before sending
 
-Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pressed. Each message is the Text field's error under its field: the 2px `danger` border, the error icon, `label` size, `danger`, read out as it appears. A message goes when its field is changed; either 20-tag message also goes when a tag is removed.
+Checked when a tag is added (by "Add", Enter or a comma) and when "Save" is pressed. Each message is the Text field's error under its field: the 2px `danger` border, the error icon, `label` size, `danger`, said 2 seconds after it shows. A message goes when its field is changed; either 20-tag message also goes when a tag is removed.
 
 | Problem | Under | Text |
 |---|---|---|
@@ -6477,7 +6487,7 @@ Examples: "Found in your tags", "Found in your note and your tags". A match in t
 - **Saved.** Focus returns to "Edit title and tags", and the page's status region says "Title saved.", "Tags saved." or "Title and tags saved." once, after the sheet has closed.
 - **In the sheet**, a visually hidden polite status region of its own, inside the dialog so it is heard while the dialog is modal, says: "Tag added." for one tag; "{n} tags added." for several at once; "Tag removed."; "Already a tag."
 - **More than 20 tags.** Nothing is said when the sheet opens with them. An add the count refuses is said as its message, word for word, like every message: "You can add tags until an item has 20. This one has {n}, so remove {k} to add another." Each removal is said "Tag removed." as always, and the message goes; nothing else is said when the list falls under 20.
-- **Messages** under a field and in the error area are said as alerts when they appear, as on every form here.
+- **Messages** in the error area are said as alerts when they appear. Those under a field are said 2 seconds after they show, as every Text field's error is ([Text field](#components)).
 - **Never in an announcement or an attribute:** a title, a tag or anything else saved. `{c}` is part of a message's text, which is read out with it; it is what the owner typed, never a hidden character.
 - **Tab order on the page:** wordmark, "Back", "Edit title and tags", then the rest as today. "Check now", "Try again" and "Open Settings" come one stop later than USE-21, USE-33 and USE-54 say.
 
@@ -9096,7 +9106,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - Every control is at least 44px tall and wide (48px once USE-296's sizes are built: [A7. Accessibility](#a7-accessibility)). The smallest are the 44px text buttons and the close button. Text links inside a sentence, such as "Don't analyze new items" in the guide's AI note, "Settings" in a privacy line and the contact address in "Lost your authenticator app?", are the one exception (WCAG 2.5.8 exempts inline links). Each is underlined, has the visible focus ring, and is the only control on its line.
 - At 200% text size: fields, buttons and rows grow taller and thumbnails keep their size. "Try again" drops below the text when the row is narrower than 320px. Buttons never clip their label, and a field never clips the height of its text.
 - A list never shows a picture from a file that won't open and never falls back to a larger file. A thumbnail alone never turns a row into "This item can't be shown" (USE-115).
-- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. After each row comes its Delete (USE-214). The countdown button announces only when it becomes available. Errors are announced when they appear.
+- Screen readers: each row reads kind, title, status, then time; a failed row reads its site, when it was saved, then its status, as a not-analyzed row does (USE-207), and since USE-172 so does a row being read. After each row comes its Delete (USE-214). The countdown button announces only when it becomes available. Errors are announced when they appear, a field's own 2 seconds later.
 - Deleting an account asks for a new code from the person's email, says what goes and when before it asks, offers the export first, and says in every failure that nothing was deleted (USE-105).
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
