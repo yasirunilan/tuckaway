@@ -222,6 +222,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * the add sheet's movement and the switch's (USE-311);
   * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
   * S3: a tapped item opens at once with its title (USE-313);
+  * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * moments 4 and 5 for every other sheet (USE-332);
   * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
@@ -400,11 +401,11 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
 | The tag chip | USE-321 | Nothing moves |
 | The Save pill's shape | USE-320 | Nothing moves; its press is as above |
-| The top bar's logo mark and gear | USE-315 | Nothing moves |
+| The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
 | A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
 | Labels and headings | USE-314 | Nothing moves |
 
-**Top bar** (USE-315).
+**Top bar** (built in USE-315).
 * The wordmark link, "Tuckaway, home", gets the logo mark before the word.
   * The mark is the app icon tile from [Logo (USE-73)](#logo-use-73): `docs/design/logo/icon.svg`, a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes, as the launcher icon is.
   * It is 32px square, one of the grid's whole-pixel sizes (16, 32 and 48), so its edges stay sharp, and sits 10px before the wordmark, centred on the word's line. Its size is in px, so it doesn't grow with the text. The tile's own margin is its clear space.
@@ -413,12 +414,12 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * Home's "Settings" gets a 20px outline gear before the word, 8px apart, in `muted` like the word. "Back" doesn't change.
   * The gear is `aria-hidden`, and the button's name stays "Settings".
   * It is a new icon, drawn in the app's outline style (1.5px strokes on the 20px grid, as the other icons) and shipped with the app. It stays 20px at every text size.
-  * The button stays at least 48px tall and wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
+  * The button stays at least 44px tall, as today, until USE-320 makes it 3rem (A2's sizes), and it is at least 48px wide. The gear makes it 28px wider, so the action wraps a little sooner (see the bar's rules below).
 * The hairline below the bar stays. A's render 01 draws none.
 * The bar's other rules stay:
   * it is 56px tall;
   * at least 12px separates the wordmark from the action;
-  * the action moves to its own line when the two don't fit, as at 320px with 200% text.
+  * the action moves to its own line when the two don't fit, as at 320px with 200% text. The bar then has 0.25rem of room above its first line and below its last, so the wordmark's focus ring shows whole (USE-273).
 * On an out-of-date page the bar keeps the wordmark with its mark.
 
 **Search box** (USE-320).
@@ -680,13 +681,13 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * **The page change** (moment 1) fades in the first frame, title included. The answer never restarts, holds up or cuts short the change. An answer that comes before the change ends fills in the rest of the page as it ends (S3).
 * **At 320px with 200% text** the title wraps whole, the bars keep their px heights and their widths, and nothing scrolls sideways. On a computer it is the same, in the 640px column.
 
-**Sign-in, and the steps that share its header** (USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
+**Sign-in, and the steps that share its header** (built in USE-315; [Sign-in (USE-12)](#sign-in-use-12), [Create an account (USE-106)](#create-an-account-use-106)).
 * The column still starts 96px from the top. From the top:
   * the logo mark tile, 48px, one of the grid's whole-pixel sizes, `aria-hidden`. A's render draws it at 40px;
   * the wordmark in `display`, 16px below the tile;
   * the tagline 8px below, and the heading 40px below, as today.
 * The form is therefore 64px lower than today.
-* This is the email step, the code step and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
+* This is the email step, the code step, [the authenticator app's step](#4-sign-in-the-app-code-step) and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
 * Fields and buttons have 10px corners (USE-320). A's render 07 draws the field square and the button as a pill.
 
 **Settings** (USE-322, with the headings from USE-314).
@@ -809,7 +810,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
-| 10 | USE-315 | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
+| 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
 | 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
 | 12 | USE-316 | The empty home | A5's empty home | Yes | – |
 | 13 | USE-317 | Search's reason line | A5's search | Yes | – |
@@ -1082,9 +1083,9 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
 
 ### Components
 
-**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. Wordmark "Tuckaway" on the left; it is a link to home with the accessible name "Tuckaway, home" and is not underlined. On the right, each at least 44px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings", with the Save button 8px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page.
+**Top bar.** 56px tall, 16px side padding, 1px `border` hairline below. On the left, the logo mark and the wordmark "Tuckaway", together one link to home with the accessible name "Tuckaway, home", not underlined. The mark is the app icon tile from [Logo (USE-73)](#logo-use-73), a `#FAF7F2` mark on a `#2F5D50` tile, green in both themes. It is a 32px square, 10px before the word and centred on its line, drawn as an inline SVG shipped with the app and `aria-hidden`. The link's focus ring goes around the mark and the word together. On the right, each at least 44px tall, whatever the page puts there; see [Top bar per page](#top-bar-per-page). On home that is a `muted` text button "Settings" with a 20px outline gear 8px before the word, in `muted` too and `aria-hidden`, so the button's name stays "Settings". The Save button sits 8px to its left on desktop. On settings and on the item page it is a `muted` text button "Back" with a 16px left-arrow icon before the word: on settings a plain link home, on the item page a return to where the person came from. "Settings" and "Back" sit in the same place, so going in and coming out use the same reach. At least 12px always separates the wordmark from the right-hand action. "Sign out" is not in the top bar; it is on the settings page. The mark and the gear stay 32px and 20px at every text size; the gaps beside them grow with the text, as every gap does (USE-315).
 
-When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge.
+When the wordmark and the action do not fit on one line, as on a 320px screen at 200% text, the action moves to a line of its own, still on the right, and the bar grows taller. Nothing runs off the edge. The bar has 0.25rem of room above its first line and below its last. On one line that changes nothing, because the bar is 56px tall either way. When the action wraps, it keeps the wordmark's focus ring whole at the top of the page (USE-273).
 
 **Button, primary.** At least 3.25rem tall, which is 52px at the default text size, `accent` fill, `on-accent` label in `body` weight 500, 6px radius. The height is set in rem so the button grows with the person's text size. Hover and pressed: `accent-hover`, and pressed it also shrinks (**Press**, below). Disabled: `disabled` fill, `muted` label. Busy: the label changes to the "-ing" wording given per screen, on the `disabled` fill with a `muted` label, and the button is marked busy, never `disabled` (**Busy button**, below).
 
@@ -1275,9 +1276,9 @@ The Play Store icon (512, 32-bit PNG, full bleed) and the feature graphic (1024 
 
 ## Sign-in (USE-12)
 
-One page, `/sign-in`, with two steps. Step two replaces the form of step one; the wordmark and tagline do not move.
+One page, `/sign-in`, with two steps. Step two replaces the form of step one; the logo mark tile, the wordmark and the tagline do not move.
 
-Layout: one left-aligned column, 24px side margins, starting 96px from the top. Wordmark in `display`, tagline 8px below in `body-sm` colour `muted`, heading 40px below in `heading`.
+Layout: one left-aligned column, 24px side margins, starting 96px from the top. The logo mark tile first: the app icon tile from [Logo (USE-73)](#logo-use-73), 48px square, green in both themes, `aria-hidden`. Then the wordmark in `display` 16px below it, the tagline 8px below in `body-sm` colour `muted`, and the heading 40px below in `heading`. The tile stays 48px at every text size; the gaps grow with the text (USE-315).
 
 ### Step 1: email
 
@@ -1470,7 +1471,7 @@ Both lines below show only while sign-ups are open. The server draws the page kn
 
 ### 2. The create-account step
 
-At its own address, suggested `/sign-in/create`, inside the sign-in layout. It is the sign-in page's column: 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The wordmark and the tagline are the same as on sign-in. Browser tab title: "Create an account · Tuckaway".
+At its own address, suggested `/sign-in/create`, inside the sign-in layout. It is the sign-in page's column: 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The logo mark tile, the wordmark and the tagline are the same as on sign-in. Browser tab title: "Create an account · Tuckaway".
 
 | Element | Measurement and style | Text |
 | -- | -- | -- |
@@ -1550,7 +1551,7 @@ It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences
 
 ### 7. Sign-ups closed, and full for now
 
-Each view replaces the heading and everything below it. The wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept. The full view uses the closed view's layout and parts.
+Each view replaces the heading and everything below it. The logo mark tile, the wordmark and the tagline stay. The layout: heading (`h1`); 16px; paragraph, `body-sm` `foreground`; 24px; "Sign in", **Button, primary**, full width, a link to the sign-in email step with `next` kept. The full view uses the closed view's layout and parts.
 
 | Element | Sign-ups closed (`closed`, `full`) | Full for now (`full_hour`, `full_day`, `full_month`; USE-104, designer, 16 December 2026) |
 | -- | -- | -- |
@@ -5930,7 +5931,7 @@ Header row; 12px; paragraph, `body-sm` `foreground`; 12px; two lines as in 2a (1
 
 `/sign-in/app-code`. Stitch: Sign in - App code; Sign in - App code, lost authenticator app open; Sign in - App code, timed out; Sign in - App code, service busy, dark.
 
-The sign-in page's layout: one column with 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The wordmark and tagline as on the email step, and the step 40px below the tagline. Nothing of the signed-in area: no top bar, no "Settings", no item.
+The sign-in page's layout: one column with 24px side margins, starting 96px from the top; from 768px, the 400px column starting 20% down the window. The logo mark tile, the wordmark and the tagline as on the email step, and the step 40px below the tagline. Nothing of the signed-in area: no top bar, no "Settings", no item.
 
 | Element | Measurement and style | Text |
 |---|---|---|
@@ -5956,7 +5957,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 | Too late | The timed-out view |
 | This sign-in was ended | The ended view |
 
-**The timed-out view and the ended view** replace the heading and everything below it; the wordmark and tagline stay. Heading; 16px; paragraph, `body-sm` `foreground`; 24px; primary "Start again", full width. When a view replaces the form, focus goes to its heading. On a page that loads already timed out, nothing is focused for it, and the heading is the first thing after the tagline.
+**The timed-out view and the ended view** replace the heading and everything below it; the logo mark tile, the wordmark and the tagline stay. Heading; 16px; paragraph, `body-sm` `foreground`; 24px; primary "Start again", full width. When a view replaces the form, focus goes to its heading. On a page that loads already timed out, nothing is focused for it, and the heading is the first thing after the tagline.
 
 | Element | Timed out | Ended |
 |---|---|---|
