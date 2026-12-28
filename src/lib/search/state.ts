@@ -82,6 +82,11 @@ export type SearchAction =
   | { type: "resume" }
   | { type: "clear" }
   /**
+   * `count` of `results` are drawn: rows deleted in this visit leave the
+   * results without searching again (USE-214).
+   */
+  | { type: "drawn"; results: SearchItem[]; count: number }
+  /**
    * Home is left, or made again from its copy (USE-249): the search on its
    * way is given up, its rows are never drawn, and the text in the box is
    * not searched again by itself.
@@ -123,8 +128,10 @@ function settled(query: string, outcome: SearchOutcome): { view: SearchView; say
   if (outcome.items.length === 0) return { view: { kind: "none", query }, say: "No matches" };
   const view: SearchView = { kind: "results", query, items: outcome.items, more: outcome.more };
   if (outcome.more) return { view, say: "Best 50 matches shown. More items matched." };
-  return { view, say: outcome.items.length === 1 ? "1 match" : `${outcome.items.length} matches` };
+  return { view, say: matches(outcome.items.length) };
 }
+
+const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
 
 export function searchReducer(now: SearchState, action: SearchAction): SearchState {
   switch (action.type) {
@@ -182,6 +189,16 @@ export function searchReducer(now: SearchState, action: SearchAction): SearchSta
     case "clear": {
       if (now.text === "" && now.view.kind === "recent" && now.pending === null) return now;
       return { ...now, text: "", view: { kind: "recent" }, pending: null, searching: false, announcement: announce(now.announcement, CLEARED), leftWith: null };
+    }
+    case "drawn": {
+      // A delete is heard as "Item deleted." alone, as on home. A new count
+      // would be read out before it, so the status is emptied instead, which
+      // is not read out, and never holds a count the count line no longer
+      // shows. The best 50 stay true, and results since replaced are not on
+      // screen. The next search that settles fills it as usual.
+      if (now.view.kind !== "results" || now.view.items !== action.results || now.view.more) return now;
+      if (action.count === now.view.items.length || now.announcement === "") return now;
+      return { ...now, announcement: "" };
     }
     case "leave":
       // The reply is still read: a refusal in it holds (USE-116). `settle`
@@ -252,7 +269,7 @@ export function retryFromButton(box: { focus(): void } | null, retry: () => void
 export function resultsLabel(view: SearchView): string | null {
   if (view.kind !== "results") return null;
   if (view.more) return "Best 50 matches";
-  return view.items.length === 1 ? "1 match" : `${view.items.length} matches`;
+  return matches(view.items.length);
 }
 
 /**

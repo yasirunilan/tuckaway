@@ -358,3 +358,21 @@ describe("the address a link led to (USE-57)", () => {
     expect(JSON.stringify(item)).not.toMatch(/readable/);
   });
 });
+
+describe("the title a sharing app sent with a link (USE-209)", () => {
+  it("is never read for a job, and dropped when a row carries it, so it can't reach a model", async () => {
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input) => {
+      asked.push(String(input));
+      return Response.json([
+        { id: job.itemId, user_id: job.userId, kind: "link", source_url_sealed: "\\x01aa", file_path: null, user_note_sealed: null, skip_ai: false, shared_title_sealed: "\\x01cc" },
+      ]);
+    };
+    const client = createClient("http://127.0.0.1:9", "not-a-real-key", { auth: { persistSession: false, autoRefreshToken: false }, global: { fetch } });
+    const item = await createQueue(client).loadItem(job);
+    const select = new URL(asked[0]).searchParams.get("select") ?? "";
+    expect(select).not.toMatch(/shared|title/);
+    expect(item).toMatchObject({ kind: "link", sourceUrlSealed: "\\x01aa" });
+    expect(JSON.stringify(item)).not.toContain("x01cc");
+  });
+});

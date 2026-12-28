@@ -9,7 +9,10 @@ import { NextRequest } from "next/server";
 import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
+import { cookieOptions } from "@/lib/supabase/cookie-options";
 import { JPEG_SAMPLE, WEBP_LOSSLESS_SAMPLE } from "@/lib/worker/enrichers/image-samples";
+
+import { claimsFor, madeUpToken, sessionCookieLine, storedSession } from "../made-up-signing-keys";
 
 import { cookieHeader, PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { differentImages, expectOneStored, holdUploads, mixedImages } from "./held-uploads";
@@ -1081,6 +1084,33 @@ describe("cross-account", () => {
     expect(await snapshot(b)).toBe(before);
     // And the reply set no cookie and refreshed no session of B's.
     expect(response.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("saves for the token's owner when it comes with a hand-made session cookie that is over the refresh guard's budget (USE-225)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    // A script's cookies from one network address: sessions that never
+    // existed, claiming to have run out, so each one would be refreshed.
+    const from = "198.51.100.77";
+    const handMade = (i: number) => {
+      const expiresAt = Math.floor(Date.now() / 1000) - 600;
+      return sessionCookieLine(cookieOptions.name!, storedSession(madeUpToken({ alg: "HS256", typ: "JWT" }, claimsFor(randomUUID(), randomUUID(), expiresAt)), `made-up-refresh-${i}`, expiresAt));
+    };
+    const page = (cookie: string) => proxy(new NextRequest(`${SITE}/settings`, { headers: { host: HOST, cookie, "x-forwarded-for": from } }));
+    let busy: Response | null = null;
+    for (let i = 0; i < 20 && busy === null; i += 1) {
+      const response = await page(handMade(i));
+      if (response.status === 503) busy = response;
+    }
+    // The guard holds the address's refreshes back now.
+    expect(busy?.headers.get("x-tuckaway-busy")).toBe("1");
+
+    const before = await snapshot(b);
+    const response = await capture({ kind: "note", note: "over the budget" }, { token: tokenA.token, headers: { cookie: handMade(99), "x-forwarded-for": from } });
+    expect(response.status).toBe(201);
+    const { id } = await response.json();
+    expect(await itemById(id)).toMatchObject({ user_id: a.id, capture_token_id: tokenA.id });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(await snapshot(b)).toBe(before);
   });
 
   it("cannot be used by user B through the database function to save as user A, or learn whose it is", async () => {

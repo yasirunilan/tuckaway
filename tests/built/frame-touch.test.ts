@@ -15,8 +15,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - 20 touches on rows that scroll or press long ask for the page's empty
 //   frame once, 2 requests, and read no item, count nothing and open nothing;
 // - with the frame kept and the answer held, a tap draws the row's heading
-//   within 50 ms, and the answer keeps the same words in place, with the
-//   router's announcement made once;
+//   within HEADING_FRAMES frames, none of them held back, and the answer
+//   keeps the same words in place, with the router's announcement made once;
 // - with the frame kept, moment 9's band (USE-312) crosses the first frame's
 //   three bars and never its heading, and at the answer everything but the
 //   heading fades in over 100ms, while the heading stays fully drawn; with
@@ -208,6 +208,51 @@ const SAMPLE_FRAMES = `(() => {
   return true;
 })()`;
 
+// Each animation frame the page begins from now until the item page's first
+// heading is drawn. A heading that waits, for the server's answer or for a
+// timer, lets frames go by; a slow computer runs the same work in longer
+// frames, and only a few more (USE-350).
+const COUNT_FRAMES = `(() => {
+  const frame = window.__frame;
+  frame.frames = [];
+  const until = performance.now() + 10000;
+  const tick = () => {
+    frame.frames.push(performance.now());
+    if (frame.headings.length === 0 && performance.now() < until) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+})()`;
+
+// "At once" at the tap (USE-313): nothing waits between the tap and the row's
+// heading, so the heading is in the page before the tap's fifth frame has
+// begun. It was 50 ms by the clock, which a busy runner went past with nothing
+// waiting: 65.7 and 50.1 ms on CI (USE-350). A slower computer lets one more
+// frame begin while React builds the page: with Chrome's CPU slowed 4 times,
+// every tap had 2 frames; slowed 6 times, 23 taps of 40 had 3. The fourth is
+// room for a runner slower than that; a 200 ms timer lets 13 go by.
+const HEADING_FRAMES = 4;
+// Work that holds a frame back lets no frames go by, so no frame between the
+// tap and the heading lasts this long. The longest with the CPU slowed 6
+// times was 41 ms; 200 ms of work in the first frame's render made one of 203
+// to 206 ms.
+const HELD_FRAME_MS = 150;
+
+/** When the item page's first heading `read` came after the tap: in frames begun between the two, the longest of those frames, and in ms. */
+function headingAfterTap(read: string) {
+  return `(() => {
+    const frame = window.__frame;
+    const heading = frame.headings.find((h) => h.text === ${JSON.stringify(read)});
+    const marks = [frame.clickedAt, ...frame.frames.filter((at) => at > frame.clickedAt && at < heading.at), heading.at];
+    const tenths = (ms) => Math.round(ms * 10) / 10;
+    return {
+      frames: marks.length - 2,
+      longest: tenths(Math.max(...marks.slice(1).map((at, n) => at - marks[n]))),
+      ms: tenths(heading.at - frame.clickedAt),
+    };
+  })()`;
+}
+
 // The whole page: the page's own heading, which can take focus from script.
 const WHOLE_PAGE = `[...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.getAttribute("tabindex") === "-1")`;
 
@@ -332,22 +377,25 @@ it("asks for the empty frame once, in 2 requests, for 20 touches that scroll or 
   expect(await tab.run("window.__frame.csp")).toEqual([]);
 }, 60_000);
 
-it("draws the tapped row's heading within 50 ms with the frame kept, and the answer keeps it in place, announced once", async () => {
+it("draws the tapped row's heading by the tap's fifth frame with the frame kept, and the answer keeps it in place, announced once", async () => {
   const tab = await phoneHome(owner);
   const href = await rowTitled(tab, TITLE(3));
   await touch(tab, href, "scroll");
   await askedFor(tab);
-  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE})`);
+  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE}, ${COUNT_FRAMES})`);
   await touch(tab, href, "tap");
   await tab.waitFor(`location.pathname === ${JSON.stringify(href)}`, "the tap's step to the item's address");
   const read = `Note: ${TITLE(3)}`;
   await tab.waitFor(`window.__frame.headings.some((h) => h.text === ${JSON.stringify(read)})`, "the first frame's heading");
+  const drawn = (await tab.run(headingAfterTap(read))) as { frames: number; longest: number; ms: number };
+  const said = `the heading came ${drawn.ms} ms after the tap, ${drawn.frames} frames in, the longest ${drawn.longest} ms`;
+  expect(drawn.frames, said).toBeLessThanOrEqual(HEADING_FRAMES);
+  expect(drawn.longest, said).toBeLessThan(HELD_FRAME_MS);
   const first = (await tab.run(`(() => {
     const frame = window.__frame;
     const heading = frame.headings.find((h) => h.text === ${JSON.stringify(read)});
-    return { after: heading.at - frame.clickedAt, focusable: heading.focusable, loading: [...document.querySelectorAll('main [role="status"]')].some((s) => s.textContent === "Loading this item…"), held: frame.held.length, path: location.pathname };
-  })()`)) as { after: number; focusable: boolean; loading: boolean; held: number; path: string };
-  expect(first.after).toBeLessThan(50);
+    return { focusable: heading.focusable, loading: [...document.querySelectorAll('main [role="status"]')].some((s) => s.textContent === "Loading this item…"), held: frame.held.length, path: location.pathname };
+  })()`)) as { focusable: boolean; loading: boolean; held: number; path: string };
   expect(first).toMatchObject({ focusable: false, loading: true, path: href });
   expect(first.held).toBeGreaterThan(0);
 
@@ -732,13 +780,16 @@ it("does the same for search results: one ask for many touches, and the heading 
   expect(asks).toHaveLength(2);
   expect(sentSince(tab, 0).filter(({ pathname }) => ITEM_DATA.test(pathname))).toEqual([]);
 
-  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE})`);
+  await tab.run(`(window.__holdAnswer = true, ${WATCH_PAGE}, ${COUNT_FRAMES})`);
   await touch(tab, hrefs[1], "tap");
   // A captured note has no title: its heading is the kind's word, never its words.
   await tab.waitFor(`window.__frame.headings.length > 0`, "the first frame's heading");
-  const first = (await tab.run(`({ heading: window.__frame.headings[0], after: window.__frame.headings[0].at - window.__frame.clickedAt })`)) as { heading: { text: string; focusable: boolean }; after: number };
-  expect(first.heading).toMatchObject({ text: "Note: Note", focusable: false });
-  expect(first.after).toBeLessThan(50);
+  const first = (await tab.run(`window.__frame.headings[0]`)) as { text: string; focusable: boolean };
+  expect(first).toMatchObject({ text: "Note: Note", focusable: false });
+  const drawn = (await tab.run(headingAfterTap("Note: Note"))) as { frames: number; longest: number; ms: number };
+  const said = `the heading came ${drawn.ms} ms after the tap, ${drawn.frames} frames in, the longest ${drawn.longest} ms`;
+  expect(drawn.frames, said).toBeLessThanOrEqual(HEADING_FRAMES);
+  expect(drawn.longest, said).toBeLessThan(HELD_FRAME_MS);
   await tab.run(`(window.__holdAnswer = false, window.__frame.held.splice(0).forEach((go) => go()), true)`);
   await tab.waitFor(`[...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.getAttribute("tabindex") === "-1")`, "the item page");
   expect(await tab.run(`[...document.querySelectorAll("main article h1")].find((h) => h.checkVisibility()).textContent`)).toBe("Note: Note");

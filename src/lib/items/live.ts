@@ -11,14 +11,17 @@ import type { SeenRow } from "./opened";
 import { MAX_TITLE_LENGTH, UNREADABLE_TITLE, withinTitleLength, type ItemKind } from "./summary";
 
 // Home asks about its waiting rows while it is on screen, so a row turns into
-// its finished row by itself (USE-336, decision 237). This holds the pace, as
-// pure rules, the ask itself, and the loop that keeps to the pace. Home draws
-// what the loop hands back (src/app/(app)/waiting-rows.ts); nothing here
-// touches the list itself.
+// its finished row by itself (USE-336, decision 237), and the item page asks
+// about its own item the same way, at the same pace (USE-172's PR (b)). This
+// holds the pace, as pure rules, the ask itself, and the two loops that keep
+// to the pace. Each page draws what its loop hands back
+// (src/app/(app)/waiting-rows.ts, src/app/(app)/items/[id]/item-view.tsx);
+// nothing here touches what they draw.
 //
 // Every ask is timed from the answer before it, never from the one before's
-// send: two asks then reach the server at least `fastMs` apart, whatever the
-// network does, so no minute holds more than 6 of them (line 5).
+// send, and from the last answer to any ask this document sent, whichever
+// loop sent it: two asks then reach the server at least `fastMs` apart,
+// whatever the network does, so no minute holds more than 6 of them (line 5).
 
 /**
  * The pace, in one place (line 1's 12 seconds, line 4's at most 5 asks an
@@ -84,6 +87,14 @@ export type PaceState = {
   pause: { resumesAt: string | null } | null;
   /** The pause end that was already asked at, so it is asked at once only. */
   resumeAsked: string | null;
+  /**
+   * When a press on the item page, "Try again" or "Analyze this", sent its
+   * item back to be read, by the answer to it: the pace is the fast one for
+   * `youngMs` after it, as for a row just saved. The item's save time is its
+   * first save's, which may be long ago. Both times are the device's, so the
+   * span never compares two clocks. Always null on home.
+   */
+  pressedAt: number | null;
 };
 
 export const startPace = (now: number): PaceState => ({
@@ -95,6 +106,7 @@ export const startPace = (now: number): PaceState => ({
   notBefore: null,
   pause: null,
   resumeAsked: null,
+  pressedAt: null,
 });
 
 /** When the pause in `state` ends, on the device's clock, or null when it has no known end. */
@@ -144,9 +156,11 @@ export function floor(state: PaceState): number {
  * row no status answer has named yet counts as young, as every row does
  * before the first: its save's answer has just come, and the device's clock
  * can't say when it was saved. The next ask names it first (`askedRows`), so
- * its answer then dates it.
+ * its answer then dates it. Young too while a press sent the item back less
+ * than `youngMs` before the last answer (`pressedAt`).
  */
 function young(state: PaceState, rows: readonly PacedRow[]): boolean {
+  if (state.pressedAt !== null && state.answeredAt - state.pressedAt < LIVE_PACE.youngMs) return true;
   if (state.offset === null) return true;
   if (rows.some((row) => row.savedAt === undefined)) return true;
   const newest = Math.max(...rows.map((row) => row.savedAt!));
@@ -302,14 +316,54 @@ export function finishedLine(rows: readonly { kind: ItemKind; status: "ready" | 
 /** A row an answer finished, with its kind and state, for the line. */
 export type FinishedRow = { id: string; kind: ItemKind; status: "ready" | "failed"; row: SeenRow };
 
-// Why the loop stopped for this visit: the request itself was refused (403),
+// Why the loops stopped for this visit: the request itself was refused (403),
 // or the database doesn't know the kind yet (503). Kept for the document, so
-// a home made again by the router doesn't start over.
+// a home made again by the router doesn't start over, and an item page opened
+// after it doesn't either.
 let halted: { owner: string; why: "forbidden" | "not_ready" } | null = null;
 
-/** For tests: forget why the loop stopped. */
+// The document's floor. Home's loop and the item page's both ask the same
+// endpoint, counted against the same 6 a minute, and the router keeps both
+// pages: opening an item and going Back can have both on their way within
+// seconds. So when the last status answer came, a refusal's wait, and an ask
+// still on its way are kept for the document, as `halted` is, and every loop
+// keeps to them. An ask waits for one on its way, and then for 10 s after its
+// answer, whichever loop sent it.
+let lastAsk: { owner: string; statusAt: number | null; notBefore: number | null; asking: boolean } | null = null;
+/** Loops that waited for an ask on its way: each plans again once its answer is in. */
+const waitingForAsk = new Set<() => void>();
+
+/** For tests: forget why the loops stopped, and the document's floor. */
 export function resetLiveHalt(): void {
   halted = null;
+  lastAsk = null;
+  waitingForAsk.clear();
+}
+
+/** `state` with the document's floor for `owner` in it: the last status answer of any loop, and any refusal's wait. */
+function withDocumentFloor(owner: string, state: PaceState): PaceState {
+  if (lastAsk?.owner !== owner) return state;
+  const latest = (mine: number | null, shared: number | null) => (mine === null ? shared : shared === null ? mine : Math.max(mine, shared));
+  return { ...state, statusAt: latest(state.statusAt, lastAsk.statusAt), notBefore: latest(state.notBefore, lastAsk.notBefore) };
+}
+
+/** Whether another loop's ask for `owner` is on its way. When it is, `replan` runs once its answer is in. */
+function waitForAsk(owner: string, replan: () => void): boolean {
+  if (lastAsk?.owner !== owner || !lastAsk.asking) return false;
+  waitingForAsk.add(replan);
+  return true;
+}
+
+function askSent(owner: string): void {
+  lastAsk = { ...(lastAsk?.owner === owner ? lastAsk : { owner, statusAt: null, notBefore: null }), asking: true };
+}
+
+/** An ask's answer is in, at `at`, with `notBefore` from a refusal or none: every loop that waited for it plans again. */
+function askAnswered(owner: string, at: number, notBefore: number | null): void {
+  lastAsk = { owner, statusAt: at, notBefore, asking: false };
+  const waiting = [...waitingForAsk];
+  waitingForAsk.clear();
+  for (const replan of waiting) replan();
 }
 
 export type LiveDeps = {
@@ -368,6 +422,7 @@ export class WaitingRowsWatch {
   private stopped = false;
   private timer: unknown = null;
   private on: LiveHandlers = { onFinished() {}, onBudget() {}, onAccountChanged() {}, onSignedOut() {} };
+  private readonly replan = () => this.plan();
 
   constructor(
     private readonly owner: string,
@@ -420,6 +475,7 @@ export class WaitingRowsWatch {
   hide(): void {
     this.shown = false;
     this.reading = false;
+    waitingForAsk.delete(this.replan);
     this.cancel();
   }
 
@@ -481,9 +537,9 @@ export class WaitingRowsWatch {
    */
   private arrived(before: readonly WaitingRow[]): void {
     const at = this.deps.now();
-    const due = nextAsk(this.state, this.paced(before));
+    const due = nextAsk(withDocumentFloor(this.owner, this.state), this.paced(before));
     const fromNow = { ...this.state, answeredAt: at };
-    const then = nextAsk(fromNow, this.paced(this.rows));
+    const then = nextAsk(withDocumentFloor(this.owner, fromNow), this.paced(this.rows));
     if (due === null || due <= at || (then !== null && then < due)) this.state = fromNow;
   }
 
@@ -499,15 +555,16 @@ export class WaitingRowsWatch {
 
   private plan(): void {
     this.cancel();
-    if (!this.active() || this.asking) return;
-    let due = nextAsk(this.state, this.paced(this.rowsToAsk()));
+    if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
+    const state = withDocumentFloor(this.owner, this.state);
+    let due = nextAsk(state, this.paced(this.rowsToAsk()));
     if (due === null) {
       this.soon = null;
       this.only = null;
       return;
     }
     if (this.soon) {
-      const soonest = Math.max(floor(this.state), this.arrivedAt + LIVE_PACE.fastMs, this.soon === "tab" ? this.state.answeredAt + LIVE_PACE.fastMs : -Infinity);
+      const soonest = Math.max(floor(state), this.arrivedAt + LIVE_PACE.fastMs, this.soon === "tab" ? this.state.answeredAt + LIVE_PACE.fastMs : -Infinity);
       due = Math.min(due, soonest);
     }
     this.timer = this.deps.setTimer(() => void this.ask(), Math.max(0, due - this.deps.now()));
@@ -529,12 +586,13 @@ export class WaitingRowsWatch {
 
   private async ask(): Promise<void> {
     this.timer = null;
-    if (!this.active() || this.asking) return;
+    if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
     const rows = askedRows(this.paced(this.rowsToAsk()));
     if (rows.length === 0) return;
     this.soon = null;
     this.only = null;
     this.asking = true;
+    askSent(this.owner);
     // The pause's end is asked at once only, whatever the answer says.
     const resumes = resumesOnDevice(this.state);
     if (resumes !== null && this.deps.now() >= resumes) this.state = { ...this.state, resumeAsked: this.state.pause?.resumesAt ?? null };
@@ -542,6 +600,7 @@ export class WaitingRowsWatch {
       this.take(await askStatus(this.deps.fetcher, rows.map((row) => row.id), this.owner, this.deps.now), rows);
     } finally {
       this.asking = false;
+      askAnswered(this.owner, this.deps.now(), this.state.notBefore);
     }
     this.plan();
   }
@@ -594,5 +653,229 @@ export class WaitingRowsWatch {
     const done = new Set(finished.map((row) => row.id));
     this.rows = this.rows.filter((row) => !this.gone.has(row.id) && !done.has(row.id));
     if (finished.length > 0) this.on.onFinished(finished);
+  }
+}
+
+// --- The item page's loop -----------------------------------------------------
+
+/** The item the item page shows while it waits: `createdAt` is its save time, on the server's clock. */
+export type WaitingItem = { id: string; kind: ItemKind; createdAt: string };
+
+/** What the item page's loop hands the page. The page gives the newest ones as it draws (`handle`). */
+export type ItemLiveHandlers = {
+  /**
+   * An answer finished the item, or left it out: deleted, or no longer this
+   * account's. The page reads the item once (`GET /api/items/[id]`), since
+   * the status answer carries none of what the page shows.
+   */
+  onSettled(): void;
+  /** An answer's ceiling, while the item waits: the page's pause notice follows it. */
+  onBudget(budget: BudgetStatus): void;
+  /** The session is now another account's: the page's out-of-date notice. */
+  onAccountChanged(): void;
+  /** No session: the session check goes now, and the page goes to sign-in. */
+  onSignedOut(): void;
+};
+
+/**
+ * The item page's asks about its own item while it waits (USE-172's PR (b),
+ * the architect's refresh 2bc35931), for `owner`, with home's pace and the
+ * document's floor. Before the first answer, the page's own read dates the
+ * item: `serverNow` is the server's time when it was read, so an item saved
+ * long ago starts at the slow pace. The page tells it when it is shown and
+ * hidden by the router (`show`, `hide`; shown again, it asks at once at its
+ * floor), when the tab is shown or hidden
+ * (`visibilityChanged`), when its own read of the item runs (`readStarted`,
+ * `readEnded`), which counts as an answer, and when a press sent the item
+ * back to be read (`pressed`). It asks only while shown, on screen, not
+ * reading, and not stopped.
+ */
+export class WaitingItemWatch {
+  private state: PaceState;
+  /** The item's save time on the server's clock: from the page's read, then from each answer that names it. */
+  private savedAt: number | undefined;
+  private shown = false;
+  /** Shown before, and hidden by the router since. */
+  private wasHidden = false;
+  /**
+   * Shown again by the router: the next ask goes at once, at the document's
+   * floor and 10 s after the last answer at the soonest, not at the pace's
+   * time, so an item that finished meanwhile shows within 12 s (line 2). An
+   * ask, or the page's own read of the item, ends it.
+   */
+  private again = false;
+  /** The page's own read of the item is under way: it says more than an answer could, so the loop waits for it. */
+  private reading = false;
+  private asking = false;
+  /** Stopped until the page or the tab is shown again: another account, or no session. */
+  private stopped = false;
+  /** An answer left the item out: never asked about again. */
+  private gone = false;
+  private timer: unknown = null;
+  private on: ItemLiveHandlers = { onSettled() {}, onBudget() {}, onAccountChanged() {}, onSignedOut() {} };
+  private readonly replan = () => this.plan();
+
+  constructor(
+    private readonly owner: string,
+    private readonly item: WaitingItem,
+    serverNow: number | null,
+    private readonly deps: LiveDeps,
+  ) {
+    const now = deps.now();
+    const savedAt = Date.parse(item.createdAt);
+    this.savedAt = Number.isFinite(savedAt) ? savedAt : undefined;
+    this.state = { ...startPace(now), offset: serverNow ? serverNow - now : null };
+  }
+
+  /** Where the loop's answers go from now on. */
+  handle(handlers: ItemLiveHandlers): void {
+    this.on = handlers;
+  }
+
+  /** For tests: the pace as it stands. */
+  get pace(): PaceState {
+    return this.state;
+  }
+
+  /** The server's clock less the device's, as the last answer or the page's own read gave it; 0 when neither did. */
+  serverOffset(): number {
+    return this.state.offset ?? 0;
+  }
+
+  /** The ceiling as the page last heard it: while it holds the item back, the slow pace. */
+  setBudget(budget: BudgetStatus | null | undefined): void {
+    const pause = holdsRows(budget) ? { resumesAt: budget!.resumesAt } : null;
+    if ((pause === null) === (this.state.pause === null) && pause?.resumesAt === this.state.pause?.resumesAt) return;
+    this.state = { ...this.state, pause };
+    this.plan();
+  }
+
+  /** The item waits on the page, shown by the router or on first drawing. */
+  show(): void {
+    this.shown = true;
+    this.stopped = false;
+    if (this.wasHidden) this.again = true;
+    this.plan();
+  }
+
+  /** The page is hidden by the router, or the item no longer waits: no timer, and an answer on its way draws nothing. */
+  hide(): void {
+    if (this.shown) this.wasHidden = true;
+    this.shown = false;
+    this.reading = false;
+    waitingForAsk.delete(this.replan);
+    this.cancel();
+  }
+
+  /** The tab was shown or hidden. Shown, the page reads the item itself (`readStarted`). */
+  visibilityChanged(): void {
+    if (this.deps.visible()) this.stopped = false;
+    this.plan();
+  }
+
+  /** The page's own read of the item has started: "Check now", or the tab shown again. */
+  readStarted(): void {
+    this.reading = true;
+    this.cancel();
+  }
+
+  /** The page's own read has ended: `usable` when it brought the item, which counts as an answer, so the pace starts again from it. */
+  readEnded(usable: boolean): void {
+    this.reading = false;
+    if (usable) {
+      this.state = { ...this.state, answeredAt: this.deps.now(), failures: 0, onlineAsked: false };
+      this.again = false;
+    }
+    this.plan();
+  }
+
+  /** A press, "Try again" or "Analyze this", sent the item back to be read, and this is its answer: the fast pace for `youngMs` from now. */
+  pressed(): void {
+    const now = this.deps.now();
+    this.state = { ...this.state, answeredAt: now, failures: 0, onlineAsked: false, pressedAt: now };
+    this.plan();
+  }
+
+  private cancel(): void {
+    if (this.timer !== null) this.deps.clearTimer(this.timer);
+    this.timer = null;
+  }
+
+  /** May the loop ask now, setting aside the time? */
+  private active(): boolean {
+    return this.shown && !this.reading && !this.stopped && !this.gone && this.deps.visible() && halted?.owner !== this.owner;
+  }
+
+  private rows(): PacedRow[] {
+    const row: WaitingRow = { id: this.item.id, kind: this.item.kind, createdAt: this.item.createdAt };
+    return [this.savedAt === undefined ? row : { ...row, savedAt: this.savedAt }];
+  }
+
+  private plan(): void {
+    this.cancel();
+    if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
+    const state = withDocumentFloor(this.owner, this.state);
+    let due = nextAsk(state, this.rows())!;
+    if (this.again) due = Math.min(due, Math.max(floor(state), this.state.answeredAt + LIVE_PACE.fastMs));
+    this.timer = this.deps.setTimer(() => void this.ask(), Math.max(0, due - this.deps.now()));
+  }
+
+  private async ask(): Promise<void> {
+    this.timer = null;
+    if (!this.active() || this.asking || waitForAsk(this.owner, this.replan)) return;
+    this.asking = true;
+    this.again = false;
+    askSent(this.owner);
+    // The pause's end is asked at once only, whatever the answer says.
+    const resumes = resumesOnDevice(this.state);
+    if (resumes !== null && this.deps.now() >= resumes) this.state = { ...this.state, resumeAsked: this.state.pause?.resumesAt ?? null };
+    try {
+      this.take(await askStatus(this.deps.fetcher, [this.item.id], this.owner, this.deps.now));
+    } finally {
+      this.asking = false;
+      askAnswered(this.owner, this.deps.now(), this.state.notBefore);
+    }
+    this.plan();
+  }
+
+  /** What an answer changes: the pace always, and what the page shows only while it may still ask. */
+  private take(answer: StatusAnswer): void {
+    const at = this.deps.now();
+    const timed = { ...this.state, answeredAt: at, statusAt: at };
+    if (answer === "account_changed") {
+      this.stopped = true;
+      this.on.onAccountChanged();
+      return;
+    }
+    if (answer === "signed_out") {
+      this.state = timed;
+      this.stopped = true;
+      this.on.onSignedOut();
+      return;
+    }
+    if (answer === "forbidden" || answer === "not_ready") {
+      halted = { owner: this.owner, why: answer };
+      return;
+    }
+    if (answer === "failed") {
+      this.state = { ...timed, failures: this.state.failures + 1 };
+      return;
+    }
+    if ("slowDown" in answer) {
+      // As on home: the run of failures goes on.
+      this.state = { ...timed, failures: this.state.failures + 1, notBefore: at + answer.slowDown.retryAfter * 1000 };
+      return;
+    }
+
+    const mine = answer.items.find((row) => row.id === this.item.id);
+    if (mine) this.savedAt = Date.parse(mine.savedAt);
+    // A ceiling that couldn't be read leaves the pause as it was.
+    const pause = answer.budget == null ? this.state.pause : holdsRows(answer.budget) ? { resumesAt: answer.budget.resumesAt } : null;
+    this.state = { ...timed, offset: answer.now - at, failures: 0, onlineAsked: false, notBefore: null, pause };
+    if (answer.budget) this.on.onBudget(answer.budget);
+    // Hidden meanwhile: nothing is shown, and the item is asked about again once the page is seen.
+    if (!this.active()) return;
+    if (!mine) this.gone = true;
+    if (!mine || "row" in mine) this.on.onSettled();
   }
 }

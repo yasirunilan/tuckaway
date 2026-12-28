@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -34,11 +35,17 @@ export type SignInGate = {
   unreachable: () => void;
   /** Refreshes go on to the local service again. */
   open: () => void;
+  /** From here on, refreshes go on within the hosted allowance, started full (30 at once, then one every 2 seconds), and are refused past it. */
+  bucket: () => void;
   /** One entry per refresh the server has sent so far: "429", "unreachable" or the service's status. */
   calls: () => string[];
+  /** One entry per other call the refresh guard must not cause: "user", "logout" or "keys". */
+  others: () => string[];
 };
 
 const NO_SECURITY_CHECK = { TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "", BOT_CHECK: "" };
+
+const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -104,12 +111,19 @@ export async function startBuiltApp(env: Record<string, string> = {}, options: {
     env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, ...gateEnv, NODE_ENV: "production" },
     stdio: ["ignore", options.stdout ? "pipe" : "ignore", "pipe"],
   });
+  // Output can still arrive after `stop` has removed the folder: the server
+  // is killed, not waited for. Writing it then would throw outside any test.
+  let stopped = false;
+  const keep = (chunk: Buffer) => {
+    if (!stopped) appendFileSync(log, chunk);
+  };
   child.stderr?.on("data", (chunk: Buffer) => {
     process.stderr.write(chunk);
-    appendFileSync(log, chunk);
+    keep(chunk);
   });
-  child.stdout?.on("data", (chunk: Buffer) => appendFileSync(log, chunk));
+  child.stdout?.on("data", keep);
   const stop = () => {
+    stopped = true;
     child.kill();
     rmSync(logDir, { recursive: true, force: true });
   };
@@ -127,10 +141,9 @@ export async function startBuiltApp(env: Record<string, string> = {}, options: {
     refuse: () => writeFileSync(mode, "refuse"),
     unreachable: () => writeFileSync(mode, "unreachable"),
     open: () => rmSync(mode, { force: true }),
-    calls: () => {
-      const calls = path.join(gateDir, "calls");
-      return existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : [];
-    },
+    bucket: () => writeFileSync(mode, `bucket ${randomUUID()}`),
+    calls: () => lines(path.join(gateDir, "calls")),
+    others: () => lines(path.join(gateDir, "others")),
   };
   return { base, log, stop, gate };
 }

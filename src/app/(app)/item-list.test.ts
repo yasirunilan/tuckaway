@@ -76,6 +76,8 @@ const ATTRIBUTES = new Set([
   ...["id", "for", "placeholder", "maxLength", "enterKeyHint", "autoComplete", "autoCapitalize", "value", "aria-label", "aria-busy", "href"],
   // Marks where focus goes when a deleted row leaves nothing to focus (USE-45). Always empty.
   ...["data-return-focus", "tabindex"],
+  // Mark a row that has a Delete, the Delete, an open row, and a row's empty space for one (USE-214). Always empty.
+  ...["data-swipe-row", "data-row-delete", "data-row-open", "data-delete-space"],
   // The out-of-date notice's heading: marked for the add sheet, which gives it focus as it closes, and described by the paragraph (USE-248).
   ...["data-stale-heading", "aria-describedby"],
   // Marks a message that fades in as it is put in (look A's moment 14). Always "true".
@@ -132,6 +134,18 @@ describe("the home list, rendered", () => {
     expectOnlyItemLinks(html, [item.id]);
     // The same characters, escaped: it is there to read and does nothing.
     expect(html).toContain(escaped(text));
+  });
+
+  // USE-209, threat 273: the title another app sent with a link whose page
+  // couldn't be read is drawn where a title is, as text, beside the site.
+  it.each(HOSTILE)("shows a hostile shared title as text, beside the site: %s", (text) => {
+    const item = toListItem(source({ status: "failed", sourceUrl: "https://www.example.org/x", sharedTitle: text }));
+    expect(item).toMatchObject({ title: text, site: "example.org" });
+    const html = render([item]);
+    expectOnlyOwnMarkup(html);
+    expectOnlyItemLinks(html, [item.id]);
+    expect(html).toContain(escaped(text));
+    expect(html).toContain("example.org");
   });
 
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {
@@ -252,7 +266,9 @@ describe("the home list, rendered", () => {
     expect(html).toContain(`<bdi>${reversed}</bdi>`);
     expect(html).toContain("<bdi>\u202Eeton</bdi>");
     // Every piece of saved text is inside one: nothing sits bare in the row.
-    expect(html.match(/<bdi/g)).toHaveLength(4);
+    // Three in each row: the title, the site or kind, and the title in the
+    // name of the row's Delete (USE-214).
+    expect(html.match(/<bdi/g)).toHaveLength(6);
     expectOnlyOwnMarkup(html);
   });
 
@@ -399,6 +415,15 @@ describe("search on home", () => {
     expect(html).toContain('<p role="status" class="sr-only"></p>');
     expect(html).not.toMatch(/keyword|semantic|embedding|model|\bAI\b/i);
     expectOnlyOwnMarkup(html);
+  });
+
+  it.each(HOSTILE)("shows a hostile shared title in a result as text, with no reason line (USE-209): %s", (text) => {
+    const item: SearchItem = { ...toListItem(source({ status: "failed", sharedTitle: text })), titleFrom: "title", match: { in: ["title"], meaning: false } };
+    const html = show(settled({ items: [item], more: false }));
+    expectOnlyOwnMarkup(html);
+    expect(html).toContain(escaped(text));
+    // The title on screen is the match: nothing says where it was found.
+    expect(html).not.toMatch(/Found in|Similar in meaning/);
   });
 
   it("shows no box when nothing is saved", () => {

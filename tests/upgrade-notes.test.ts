@@ -1249,6 +1249,8 @@ const PLAIN_ADDRESS = "20261223130000_plain_address.sql";
 const REMOVE_AUTHENTICATOR = "20261223140000_remove_authenticator.sql";
 const STOP_IN_ORDER = "20261223150000_stop_in_deletion_order.sql";
 const STATUS_REQUESTS = "20261223170000_status_requests.sql";
+const SHARED_TITLE = "20261223180000_shared_title.sql";
+const SHARED_TITLE_HEADING = "### USE-209: a shared link whose page can't be read keeps the title the sharing app sent";
 
 describe("the README's upgrade note for USE-236", () => {
   const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
@@ -1435,8 +1437,12 @@ describe("the README's upgrade note for USE-222", () => {
 
   it("sits just below USE-262's note, and just above USE-301's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes[1]).toBe("### USE-262: stopping an account completes on its first run");
-    expect(notes.slice(2, 4)).toEqual([heading, "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain"]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([
+      "### USE-262: stopping an account completes on its first run",
+      heading,
+      "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
+    ]);
   });
 
   it("names its own migration, USE-301's and USE-242's, the two before, and USE-262's, the next, which this checkout holds in that order", () => {
@@ -1519,8 +1525,8 @@ describe("the README's upgrade note for USE-301", () => {
   it("sits just below USE-222's note, and above USE-242's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(at).toBe(3);
-    expect(notes[2]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
+    expect(at).toBeGreaterThan(0);
+    expect(notes[at - 1]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
     const next = notes.indexOf("### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
@@ -1581,6 +1587,55 @@ describe("the README's upgrade note for USE-301", () => {
   });
 });
 
+// USE-209's migration adds the column the new app reads, so it is pushed
+// first, from the pull request's branch, then merged, as USE-207's was. Its
+// number is the newest, just after USE-336's, so until the notes below are
+// done its push lists their migrations before its own, as USE-336's note has
+// them, with USE-242's grant check before the push and USE-262's hold while
+// the backup tells of a sign-in service release the team hasn't read.
+describe("the README's upgrade note for USE-209", () => {
+  const heading = SHARED_TITLE_HEADING;
+  const migration = SHARED_TITLE;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note with a migration, just above USE-336's", () => {
+    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    expect(notes.slice(0, 2)).toEqual([heading, "### USE-336: home shows a saved item as ready by itself"]);
+  });
+
+  it("names its own migration, and USE-336's, USE-262's, USE-222's, USE-301's and USE-242's, the five before, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, STATUS_REQUESTS, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, STATUS_REQUESTS, migration]);
+  });
+
+  it("pushes first, from its branch, lists the five migrations before its own while their notes aren't done, each note's later steps after, and never merges first", () => {
+    expect(text).toContain("**Push first, from the pull request's branch, then merge**");
+    expect(shellBlocks(note)[0]).toEqual(["git fetch origin && git switch --detach origin/use-209-shared-title && pnpm install && pnpm exec supabase db push --remote", "git switch main && pnpm install"]);
+    expect(text).toContain(
+      `lists the migrations to apply: \`${migration}\`, with the USE-336 note's \`${STATUS_REQUESTS}\` before it if that note below isn't done yet, the USE-262 note's \`${STOP_IN_ORDER}\` before both if that note isn't done yet either, the USE-222 note's \`${REMOVE_AUTHENTICATOR}\` before all three if that note isn't done yet either, the USE-301 note's \`${PLAIN_ADDRESS}\` before all four if that note isn't done yet either, and the USE-242 note's \`${FLOW_STATE_GUARD}\` before all five if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.`,
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+    expect(text).toContain("never merge first.");
+    expect(text).toContain("**Until this pull request merges, push nothing from `main`.**");
+  });
+
+  it("runs USE-242's grant check first, and holds the push while the backup tells of a sign-in service release the team hasn't read, as USE-262's note does", () => {
+    expect(text).toContain("from the repository's folder on your computer. If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first. Otherwise run the first line, then the second',
+    );
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the branch lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("Run none of the commands it suggests");
+    expect(text).toContain("supabase migration repair");
+    expect(text).toContain("never add `--include-all`");
+  });
+});
+
 // USE-336's migration lets the request counts take the `status` kind and
 // replaces the counter, the deletion and the stop with their kind lists
 // grown by it. The app's asks are refused with 503 until the push, so it is
@@ -1590,16 +1645,17 @@ describe("the README's upgrade note for USE-301", () => {
 // aren't done either. USE-262's push rests on the sign-in service's order,
 // so while USE-262's note isn't done this one holds the push the same way.
 // The functions are copied word for word but for their lists (the plan), so
-// its check reads the quoted kind, which no earlier body holds.
+// its check reads the quoted kind, which no earlier body holds. USE-209's
+// note went above it.
 describe("the README's upgrade note for USE-336", () => {
   const heading = "### USE-336: home shows a saved item as ready by itself";
   const migration = STATUS_REQUESTS;
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note with a migration, just above USE-262's", () => {
+  it("sits just below USE-209's note, the newest, and just above USE-262's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(0, 2)).toEqual([heading, "### USE-262: stopping an account completes on its first run"]);
+    expect(notes.slice(0, 3)).toEqual([SHARED_TITLE_HEADING, heading, "### USE-262: stopping an account completes on its first run"]);
   });
 
   it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
@@ -1677,8 +1733,8 @@ describe("the README's upgrade note for USE-262", () => {
   it("sits just below USE-336's note, and just above USE-222's but for notes with none", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
     const at = notes.indexOf(heading);
-    expect(at).toBe(1);
-    expect(notes[0]).toBe("### USE-336: home shows a saved item as ready by itself");
+    expect(at).toBeGreaterThan(0);
+    expect(notes[at - 1]).toBe("### USE-336: home shows a saved item as ready by itself");
     const next = notes.indexOf("### USE-222: you remove a lost authenticator app by typing the account's address");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
@@ -1893,7 +1949,8 @@ describe("the README's upgrade note for USE-221", () => {
 
   it("sits between USE-301's note and USE-242's", () => {
     const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(3, 6)).toEqual([
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([
       "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
       heading,
       "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",
@@ -1912,7 +1969,7 @@ describe("the README's upgrade note for USE-221", () => {
 // main, and its branch leaves this list, before the merge. USE-207's,
 // USE-183's, USE-145's, USE-130's and USE-116's notes went on naming their
 // branches after the merge (USE-160).
-const OPEN_PUSH_FIRST: string[] = [];
+const OPEN_PUSH_FIRST: string[] = ["use-209-shared-title"];
 
 /** A branch named for an issue, as `use-145-bounded-search-words` or `origin/use-145-…`, and never a link to a heading. */
 const BRANCH = /(?<![\w#-])use-\d+-[a-z0-9][a-z0-9-]*/g;

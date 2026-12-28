@@ -18,13 +18,15 @@ import { MAX_FILE_BYTES, parseCapture, parseUploadTarget, VALIDATION_MESSAGES, t
  * to spare. JSON may write any character as a `\uXXXX` escape of six bytes,
  * and a character outside the basic plane as two of them:
  *
- *   note: 10,000 characters x 12 bytes = 120,000
- *   link:  2,048 characters x  6 bytes =  12,288
- *   id, kind, skipAi, field names, punctuation: under 200
+ *   note:         10,000 characters x 12 bytes = 120,000
+ *   link:          2,048 characters x  6 bytes =  12,288
+ *   shared title:  1,000 characters x  6 bytes =   6,000 (USE-209; UTF-16
+ *                  units, so a pair is two of them)
+ *   id, kind, skipAi, field names, punctuation: under 250
  *
- * That is about 132,500 bytes for a link saved with a note. 150,000 is the
- * next round figure and leaves about 13% of headroom. Sent as plain UTF-8 the
- * same request is about 42,000 bytes.
+ * That is about 138,500 bytes for a shared link saved with a note and a
+ * title. 150,000 is the next round figure and leaves about 8% of headroom.
+ * Sent as plain UTF-8 the same request is about 45,000 bytes.
  */
 export const MAX_BODY_BYTES = 150_000;
 
@@ -185,8 +187,12 @@ async function checkCaller(request: Request, deps: CaptureDeps): Promise<Checked
   return { ok: true, ctx, input: null };
 }
 
-/** The capture's checks, in order: who, from where, what format, what content. */
-async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unknown) => Parsed<T>): Promise<Checked<T>> {
+/**
+ * The capture's checks, in order: who, from where, what format, what
+ * content. What content is allowed depends on who: only a session may send a
+ * link's shared title (USE-209).
+ */
+async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unknown, auth: CaptureContext["auth"]) => Parsed<T>): Promise<Checked<T>> {
   const caller = await checkCaller(request, deps);
   if (!caller.ok) return caller;
   const { ctx } = caller;
@@ -201,7 +207,7 @@ async function check<T>(request: Request, deps: CaptureDeps, parse: (body: unkno
   if (!body.ok) {
     return { ok: false, response: refuse(body.code === "body_too_large" ? 413 : 400, body.code), outcome: body.code, auth };
   }
-  const parsed = parse(body.value);
+  const parsed = parse(body.value, auth);
   if (!parsed.ok) return { ok: false, response: refuse(400, parsed.code), outcome: parsed.code, auth };
 
   return { ok: true, ctx, input: parsed.value };

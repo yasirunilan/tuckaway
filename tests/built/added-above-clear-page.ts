@@ -8,6 +8,7 @@ import { cookieHeader, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
+import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // What added-above-clear.test.ts and added-above-holds.test.ts share
@@ -71,10 +72,16 @@ export async function settle(tab: ChromeTab) {
 
 const pause = (tab: ChromeTab, ms: number) => tab.run(`new Promise((done) => setTimeout(() => done(true), ${ms}))`);
 
-/** Tab, as a keyboard presses it. */
+/**
+ * Tab, as a keyboard presses it, to the next control that is not a row's
+ * Delete. Each row's Delete comes after its link (USE-214), and these tests
+ * count rows and "Show more", so Tab is pressed once more past a Delete.
+ */
 export async function pressTab(tab: ChromeTab) {
-  await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
-  await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  do {
+    await tab.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await tab.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  } while ((await tab.run(`document.activeElement?.hasAttribute("data-row-delete") === true`)) === true);
 }
 
 /** Enter, as a keyboard presses it, and the page settled. */
@@ -357,7 +364,10 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
    * set, the first page's request is held until `release` lets it go, with the
    * allowance's notice added to its answer when `window.change` says so; a
    * search is answered with the first page's rows; and "Show more"'s page
-   * brings the notice too when `window.pageNotice` is set.
+   * brings the notice too when `window.pageNotice` is set. Its one pointer
+   * is a touch screen, as on a phone, whatever this computer has: with a
+   * mouse or trackpad, as on a Mac, every row keeps room at its end for its
+   * 44px Delete (USE-214), so its lines wrap at other words than on a phone.
    */
   async function home(percent: number, width = 320, who: "owner" | "long" = "owner"): Promise<ChromeTab> {
     const user = who === "long" ? longUser! : owner;
@@ -365,7 +375,10 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     tabs.push({ tab, who: user });
     await tab.bringToFront();
     await tab.send("Emulation.setDeviceMetricsOverride", { width, height: 640, deviceScaleFactor: 1, mobile: width < 768 });
+    await tab.emulate({ touch: true, reducedMotion: false });
     await tab.setCookies(app.base, user.jar);
+    // As if saved just now, so that no row's time words, and so its height, change during the case (USE-352).
+    await savedJustNow(user);
     await tab.open(`${app.base}/`, { until: `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}` });
     await tab.run(`(() => {
       window.held = [];

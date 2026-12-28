@@ -27,7 +27,8 @@ import {
   shortAddress,
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
-import { dropHandOff, noteDeleted, noteSeen, openedFromList } from "@/lib/items/opened";
+import type { WaitingItemWatch } from "@/lib/items/live";
+import { dropHandOff, goneFor, noteDeleted, noteGone, noteSeen, openedFromList, watchSeen } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -42,13 +43,16 @@ import { BusyLine } from "../../busy-line";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
 import { BACK_CHANGE } from "../../page-change-types";
+import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
+import { checkSessionNow } from "../../session-watch";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
 import { EditTitleAndTags } from "./edit-sheet";
 import { ItemHeading } from "./heading";
+import { useItemClock, useItemWatch, useWaitingItem } from "./waiting-item";
 
 // The item page. Everything saved is untrusted, whoever wrote it: a person, a
 // fetched page or a model (threats 17 and 19). The rules, which the render
@@ -156,14 +160,25 @@ export function ItemLoadError() {
 /**
  * Tells the list what the item page sees of `item`. Where the title came from
  * goes with it, so a search row keeps the reason its new title does not show
- * (USE-50).
+ * (USE-50). `fresh`: read from the server just now, after the page's own ask
+ * found it finished (`noteSeen`).
  */
-function noteRow(owner: string, item: ItemDetail) {
-  const source: ItemSource = { id: item.id, kind: item.kind, status: item.status, sourceUrl: item.url, note: item.note, skipAi: item.skipAi, createdAt: item.createdAt, title: item.title };
+function noteRow(owner: string, item: ItemDetail, options: { fresh?: boolean } = {}) {
+  const source: ItemSource = {
+    id: item.id,
+    kind: item.kind,
+    status: item.status,
+    sourceUrl: item.url,
+    note: item.note,
+    skipAi: item.skipAi,
+    createdAt: item.createdAt,
+    title: item.title,
+    sharedTitle: item.sharedTitle,
+  };
   // An item that can't be read shows the same fixed state in its row (USE-136).
   const row = item.unreadable ? unreadableListItem(source) : toListItem(source);
   const titleFrom = item.unreadable ? "kind" : displayTitle(source).from;
-  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, heading: row.heading });
+  noteSeen(owner, item.id, { status: row.status, title: row.title, titleFrom, site: row.site, notAnalyzed: row.notAnalyzed, unreadable: row.unreadable, heading: row.heading }, options);
 }
 
 type ItemScreenProps = {
@@ -187,11 +202,15 @@ type ItemScreenProps = {
 };
 
 /** One saved item, or the out-of-date notice in its place. */
-export function ItemScreen({ owner, initial, retryPaused = null, budget = null, dataBudget = null, serverNow = 0, backups = false }: ItemScreenProps) {
+export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBudget = null, dataBudget = null, serverNow = 0, backups = false }: ItemScreenProps) {
   const { state, dispatch } = useSave();
   const router = useRouter();
   const [arriving, attachArrival, onArrivalEnd] = useArrival();
   const [item, setItem] = useState(initial);
+  // The ceilings as the page read them, then as the page's asks about its
+  // waiting item bring them (USE-172's PR (b)), so a pause notice stays current.
+  const [budget, setBudget] = useState(pageBudget);
+  const watch = useItemWatch(owner, initial, serverNow);
   const [gone, setGone] = useState(false);
   // The account changed when a delete was asked for: the notice says nothing was deleted.
   const [deleteRefused, setDeleteRefused] = useState(false);
@@ -207,12 +226,29 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const deleted = useDeleted(owner).has(initial.id);
   const [leaving, setLeaving] = useState(false);
   useLayoutEffect(() => () => setLeaving(false), []);
+  // Found gone by an answer, here or while hidden (USE-201): noted in the
+  // document's memory, which outlives this page when the router draws it
+  // afresh, as after "Page not found" and Forward.
+  const goneHere = useSyncExternalStore(
+    watchSeen,
+    () => goneFor(owner).has(initial.id),
+    () => false,
+  );
+  // An answer acts only on this page, and navigates or speaks only while it is shown (USE-201).
+  const shown = usePageShown();
 
   // Deleted, or already gone. Came from home or search in this visit: one
   // step back, exactly as "Back" does. Opened directly: home takes this
   // entry's place, so the browser's Back does not land on the deleted address,
-  // and it looks like a step back (BACK_CHANGE).
+  // and it looks like a step back (BACK_CHANGE). Deleted while this page is
+  // hidden, the owner stays where they went: home leaves the row out and says
+  // "Item deleted.", read out and never focused, and this page, shown again,
+  // says "Page not found" (USE-201).
   function leaveDeleted() {
+    if (!shown()) {
+      noteDeleted(owner, item.id, "announce");
+      return;
+    }
     setLeaving(true);
     const back = openedFromList(window.location.pathname);
     noteDeleted(owner, item.id, back ? "announce" : "focus");
@@ -224,9 +260,14 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const [focusTo, setFocusTo] = useState<{ target: FocusTarget } | null>(null);
   const moveFocus = (target: FocusTarget) => setFocusTo({ target });
   // Read out by screen readers when it changes. Fixed words only: nothing
-  // saved is ever placed in a status message.
+  // saved is ever placed in a status message. An answer that lands while the
+  // page is hidden says nothing, then or once it is shown again (USE-201).
   const [announcement, setAnnouncement] = useState("");
-  const say = (text: string) => setAnnouncement((before) => said(before, text));
+  const say = (text: string) => {
+    if (shown()) setAnnouncement((before) => said(before, text));
+  };
+  // What was said before the page was left may no longer be so once it is shown again: hiding the page empties the region.
+  useLayoutEffect(() => () => setAnnouncement(""), []);
 
   // The list, if the person came from it, shows this item as it is now.
   useEffect(() => noteRow(owner, item), [owner, item]);
@@ -261,12 +302,26 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
     setItem((before) => kept(before));
   };
 
+  // Replies taken, and how many there were when the page was last shown
+  // (USE-201). A tap on its row asks for the server's answer as the kept
+  // page is shown again, and the server may have read the item before a save
+  // or a check that this page has heard back from since. So the answer never
+  // undoes a reply that landed while it was on its way: never "Title saved."
+  // over the title from before, nor a ready item turned back to waiting.
+  // Answers carry no time of their own to order them by.
+  const replies = useRef(0);
+  const repliesWhenShown = useRef(0);
+  useLayoutEffect(() => {
+    repliesWhenShown.current = replies.current;
+  }, []);
+
   // An item from a reply. The list is told as it lands, not only once it is
   // drawn: a page the router has hidden runs no effects, and Back pressed
   // the moment Save is leaves before the reply comes (USE-154).
-  const showItem = (reply: ItemDetail) => {
+  const showItem = (reply: ItemDetail, options: { fresh?: boolean } = {}) => {
     const next = kept(reply);
-    noteRow(owner, next);
+    noteRow(owner, next, options);
+    replies.current += 1;
     setItem(next);
   };
   // After a correction, a reply that carries no address for the picture
@@ -274,8 +329,24 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   const takeItem = (reply: ItemDetail) => {
     const next = kept(reply);
     noteRow(owner, next);
+    replies.current += 1;
     setItem((before) => (next.image && next.image.url === null && before.image ? { ...next, image: before.image } : next));
   };
+
+  // The server's answer. The router keeps this page when it is left, and a
+  // tap on its row shows it again as it was, with a new answer on its way
+  // (USE-201; S3): once in, the answer wins over what the page showed at the
+  // tap, in place, as A5's "A different title" says, but not over a reply
+  // taken since (above). Its ceilings take the place of what the page's asks
+  // brought (USE-172's PR (b)), so a pause that began or ended meanwhile shows
+  // at once. Nothing is said and focus stays. Forward brings the same answer,
+  // which changes nothing.
+  const [answer, setAnswer] = useState(initial);
+  if (answer !== initial) {
+    setAnswer(initial);
+    setBudget(pageBudget);
+    setItem((before) => (replies.current === repliesWhenShown.current ? kept(initial) : before));
+  }
 
   const settle: Settle = (refusal) => {
     if (refusal === "account_changed") {
@@ -284,6 +355,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
       return null;
     }
     if (refusal === "not_found") {
+      noteGone(owner, item.id);
       setGone(true);
       return null;
     }
@@ -291,7 +363,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
   };
 
   // The item is not there any more: the same screen as for any other missing item.
-  if (gone || (deleted && !leaving)) notFound();
+  if (gone || goneHere || (deleted && !leaving)) notFound();
   if (state.stale) return <StaleNotice notDeleted={deleteRefused} notChanged={correctRefused} />;
 
   const onAccountChangedOnDelete = () => {
@@ -336,7 +408,10 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           setCorrectRefused(true);
           dispatch({ type: "account_changed" });
         }}
-        onGone={() => setGone(true)}
+        onGone={() => {
+          noteGone(owner, item.id);
+          setGone(true);
+        }}
       />
       <p role="status" className="sr-only">
         {announcement}
@@ -351,8 +426,10 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           moveFocus={moveFocus}
           focus={focusTo?.target === "check" ? focusTo : null}
           budget={budget}
+          onBudget={setBudget}
           allowance={allowance}
           serverNow={serverNow}
+          watch={watch}
         />
       ) : null}
       {item.status === "failed" ? (
@@ -367,6 +444,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
           focus={focusTo?.target === "retry" || focusTo?.target === "status" ? focusTo : null}
           allowance={allowance}
           serverNow={serverNow}
+          watch={watch}
         />
       ) : null}
       {item.image ? (
@@ -395,6 +473,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget = null, 
               say={say}
               allowance={allowance}
               serverNow={serverNow}
+              watch={watch}
               settle={(refusal) => {
                 // Nothing was written or sent, and the notice says so.
                 if (refusal === "account_changed") setCorrectRefused(true);
@@ -626,7 +705,8 @@ const said = (before: string, text: string) => (before === text ? `${text} ` : 
 type PendingProps = {
   item: ItemDetail;
   owner: string;
-  onItem(item: ItemDetail): void;
+  /** `fresh`: read just now because the page's own ask found the item finished. */
+  onItem(item: ItemDetail, options?: { fresh?: boolean }): void;
   say(text: string): void;
   settle: Settle;
   moveFocus(target: FocusTarget): void;
@@ -634,9 +714,13 @@ type PendingProps = {
   focus: FocusRequest;
   /** For a waiting item's notice (USE-100). */
   budget?: BudgetStatus | null;
+  /** An answer to the page's asks brought the ceilings, while the item waits: the notice follows them. */
+  onBudget?(budget: BudgetStatus): void;
   /** The account's image allowance, when it holds this image back (USE-166); null otherwise. */
   allowance?: DataBudget | null;
   serverNow?: number;
+  /** The page's asks about its item while it waits (USE-172's PR (b)). A press that sends it back to be read tells it. */
+  watch: WaitingItemWatch;
 };
 
 const failedWords = (kind: ItemDetail["kind"]) => rowView({ kind, status: "failed", site: null }).status?.text ?? "";
@@ -687,29 +771,45 @@ export function afterRetryFound(item: Pick<ItemDetail, "kind" | "status" | "skip
 }
 
 /**
- * A pending item does not update by itself. "Check now" asks again, and so
- * does the tab coming back to the front; only the press says what it found.
- * When the answer removes "Check now" while it has focus, focus goes to what
- * replaced it: the title when ready, "Try again" when failed.
+ * A pending item changes by itself while the page is on screen: the page asks
+ * about it at home's pace, and reads it once an answer finds it finished
+ * (USE-172's PR (b)). "Check now" asks again, and so does the tab coming back
+ * to the front. A press says what it found. A change by itself, found by the
+ * page's own ask or by its read when the tab comes back, says the new state
+ * once, politely, the failed words too where there is no "Try again", since
+ * nothing moves focus to it; an item still waiting says nothing (design
+ * review 52bc9cff). When the answer removes "Check now" while it has focus,
+ * focus goes to what replaced it, as after a press: the title when ready,
+ * "Try again" when failed, the status line when failed without it.
  */
-function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, allowance = null, serverNow = 0 }: PendingProps) {
+function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budget = null, onBudget, allowance = null, serverNow = 0, watch }: PendingProps) {
   const [checking, setChecking] = useState(false);
   const clock = usePauseClock(serverNow);
   // The image allowance (USE-166) comes before the whole app's pause: it
   // lasts longer. Not for an item saved "don't analyze", which is not read.
   const held = allowance !== null && !item.skipAi ? allowance : null;
-  // Only the whole app's pause is shown here (USE-100): the other pauses keep
-  // the page's own words, as before. Not for an item saved "don't analyze",
-  // which no paid call holds back (design review of PR #116).
-  const paused = !held && !item.skipAi && pausedNow(budget, clock.now) === "app" ? "app" : null;
+  // The pauses that hold this item back, each in place of the paragraph: the
+  // whole app's (USE-100), the person's own daily limit, the AI credit run
+  // out and reading turned off (USE-172's PR (b), the owner's approval of 26
+  // December 2026). An import's pause holds only imported images, so the
+  // page keeps its paragraph. Not for an item saved "don't analyze", which
+  // no paid call holds back (design review of PR #116). On the page's clock,
+  // so a timed pause ends at its time, without waiting for an answer.
+  const pageClock = useItemClock(watch, serverNow, budget);
+  const pause = held || item.skipAi ? null : pausedNow(budget, pageClock.now);
+  const paused = pause === "app" || pause === "user" || pause === "credit" || pause === "off" ? pause : null;
   // `slowDown`: turned away for the account's request limits (USE-116).
   const [problem, setProblem] = useState<"signed_out" | "session_busy" | "failed" | SlowDown | null>(null);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);
 
-  async function check(pressed: boolean) {
+  /** Reads the item: `pressed` by "Check now", `shown` when the tab comes back, `live` when the page's own ask found it finished. */
+  async function check(why: "pressed" | "shown" | "live") {
+    const pressed = why === "pressed";
     if (busy.current) return;
     busy.current = true;
+    // The read says more than an ask could: the watch waits for it, and takes it as an answer.
+    watch.readStarted();
     if (pressed) {
       setChecking(true);
       setProblem(null);
@@ -720,28 +820,48 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     busy.current = false;
     if (pressed) setChecking(false);
     if (isSlowed(result)) {
+      watch.readEnded(false);
       if (pressed) setProblem(result.slowDown);
       return;
     }
     if (isRefusal(result)) {
+      watch.readEnded(false);
       const left = settle(result);
       if (pressed) setProblem(left);
       return;
     }
+    watch.readEnded(true);
     if (pressed && result.status === "pending") say("Still reading");
     // Stopped by the setting while it waited (USE-54), or marked so elsewhere.
     if (pressed && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
     const failed = result.status === "failed" ? afterFailedFound(result) : null;
     if (pressed && failed?.say) say(failed.say);
     const hadFocus = pressed || document.activeElement === checkNow.current;
+    // A change by itself, found by the page's ask or when the tab comes back,
+    // says the new state once. With focus on "Check now", which goes, it is
+    // said and focus moves as after a press; without, the failed words are
+    // said too, since nothing moves focus to them.
+    const byItself = why === "live" || why === "shown";
+    if (byItself && result.status === "ready") say(result.skipAi ? "Not analyzed" : "Ready");
+    if (byItself && failed) {
+      const words = hadFocus ? failed.say : failedWords(result.kind);
+      if (words) say(words);
+    }
     if (hadFocus && result.status === "ready") moveFocus("title");
     if (hadFocus && failed) moveFocus(failed.focus);
-    onItem(result);
+    onItem(result, why === "live" ? { fresh: true } : {});
   }
+
+  useWaitingItem(watch, budget, {
+    onSettled: () => void check("live"),
+    onBudget: (next) => onBudget?.(next),
+    onAccountChanged: () => void settle("account_changed"),
+    onSignedOut: checkSessionNow,
+  });
 
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") void check(false);
+      if (document.visibilityState === "visible") void check("shown");
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -759,13 +879,13 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
         <AllowanceNotice {...readingNotice(held.budgetBytes, allowanceClock(held, clock))} />
       ) : budget && paused ? (
         // In place of the paragraph, 8px below the status line; not a live region.
-        <PausedNotice budget={budget} paused={paused} now={clock.now} inBrowser={clock.inBrowser} where={{ place: "item" }} className="mt-2" />
+        <PausedNotice budget={budget} paused={paused} now={pageClock.now} inBrowser={pageClock.inBrowser} where={{ place: "item" }} className="mt-2" />
       ) : (
         <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
       )}
       {/* Turned away for the day (USE-116): no button until it works again. */}
       {typeof problem === "object" && problem?.forTheDay ? null : (
-        <Button ref={checkNow} variant="text" onClick={() => void check(true)} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
+        <Button ref={checkNow} variant="text" onClick={() => void check("pressed")} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
           {checking ? "Checking…" : "Check now"}
         </Button>
       )}
@@ -828,7 +948,7 @@ const RETRY_NAME: Record<ItemDetail["kind"], string> = { link: " to read this pa
  * why. `focus` is for the block's button, or, `status`, for the status line
  * and paragraph when there is none.
  */
-function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus, allowance = null, serverNow = 0 }: PendingProps & { paused: boolean }) {
+function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focus, allowance = null, serverNow = 0, watch }: PendingProps & { paused: boolean }) {
   const clock = usePauseClock(serverNow);
   const [phase, setPhase] = useState<"idle" | "starting" | "not_retryable" | "retry_limit" | "setting_on" | "session_busy" | "failed" | "signed_out">("idle");
   const busy = useRef(false);
@@ -856,9 +976,12 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
     await shown;
     if (result === "waiting") {
       busy.current = false;
+      // Sent back to be read: the page asks at the fast pace again, whenever it was first saved.
+      watch.pressed();
       say(queuedWords(item.kind, allowance));
       moveFocus("check");
-      onItem({ ...item, status: "pending" });
+      // While a link is read, its page shows its host, never the shared title (USE-209).
+      onItem({ ...item, status: "pending", sharedTitle: null });
       return;
     }
     if (result === "ready") {
@@ -952,7 +1075,7 @@ type AnalyzeProps = Omit<PendingProps, "focus"> & { paused: boolean };
  * paused sentence takes the place of both. Every refusal starts "Not
  * started.", because nothing was written or sent.
  */
-function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allowance = null, serverNow = 0 }: AnalyzeProps) {
+function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allowance = null, serverNow = 0, watch }: AnalyzeProps) {
   const clock = usePauseClock(serverNow);
   // `busy`: an earlier read of the item is still finishing. `session_busy`: Tuckaway is busy (USE-226).
   const [phase, setPhase] = useState<"idle" | "starting" | "setting_on" | "busy" | "analyze_limit" | "session_busy" | "failed" | "signed_out">("idle");
@@ -974,6 +1097,8 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allo
     await shown;
     if (result === "waiting") {
       busy.current = false;
+      // Sent to be read: the page asks at the fast pace, whenever it was first saved.
+      watch.pressed();
       say(queuedWords(item.kind, allowance));
       moveFocus("check");
       // The owner's title, tags and note stay; the item is no longer "don't analyze".
