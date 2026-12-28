@@ -7,6 +7,7 @@ import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { readPolicyLinks, readSignUpSettings } from "@/lib/auth/sign-up-settings";
 
 import { SignInForm } from "./sign-in-form";
+import { SignInHeader } from "./sign-in-header";
 
 export const metadata: Metadata = { title: "Sign in · Tuckaway" };
 
@@ -15,8 +16,7 @@ export const metadata: Metadata = { title: "Sign in · Tuckaway" };
 export default function SignInPage({ searchParams }: PageProps<"/sign-in">) {
   return (
     <main className="mx-auto w-full px-6 pt-24 pb-10 md:w-[400px] md:px-0 md:pt-[20vh]">
-      <p className="font-serif text-display font-medium">Tuckaway</p>
-      <p className="mt-2 text-body-sm text-muted">Save it now, find it later.</p>
+      <SignInHeader />
       <Suspense fallback={null}>
         <Form searchParams={searchParams} />
       </Suspense>
