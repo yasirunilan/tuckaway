@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import type { MouseEvent, ReactNode } from "react";
 
 import { FOCUS, PRESS } from "@/components/button";
-import { ArrowLeftIcon } from "@/components/icons";
+import { ArrowLeftIcon, GearIcon } from "@/components/icons";
 import { noteLeftBy, openedFromList } from "@/lib/items/opened";
 
 import { BACK_CHANGE } from "./page-change-types";
@@ -68,11 +68,12 @@ export function BackAction() {
   );
 }
 
-/** Home's "Settings". A step back to home puts the focus on it again (USE-188). */
+/** Home's "Settings", with a gear before the word (USE-315). A step back to home puts the focus on it again (USE-188). */
 export function SettingsLink({ className }: { className: string }) {
   return (
     // Not prefetched: the settings page reads the account's tokens, which nobody has asked to see yet.
     <Link href="/settings" prefetch={false} onNavigate={() => noteLeftBy("/settings")} className={className}>
+      <GearIcon size={20} />
       Settings
     </Link>
   );

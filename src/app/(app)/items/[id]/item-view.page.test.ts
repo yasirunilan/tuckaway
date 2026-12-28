@@ -1814,7 +1814,8 @@ describe("a sheet at work when the page is left", () => {
       expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Note: A made-up note");
     });
 
-    it("Delete item: leaves no dialog open, also when the delete then fails", async () => {
+    // The same for a delete's failure (USE-351).
+    it("Delete item: leaves no dialog open while the page is hidden when the delete then fails, and opens it with the failure once the page is shown", async () => {
       const network = heldFetch();
       const view = render(page("visible", strict));
       await deleteIt();
@@ -1825,8 +1826,8 @@ describe("a sheet at work when the page is left", () => {
       expect(openDialogs()).toEqual([]);
 
       await go(view, "visible");
-      expect(openDialogs()).toEqual([]);
-      expect(screen.getByRole("button", { name: "Delete item" })).toBeTruthy();
+      expect(openDialogs()).toHaveLength(1);
+      expect(within(openDialogs()[0]).getByRole("heading", { name: "Delete this item?" })).toBeTruthy();
     });
 
     // What the close handler is for, which stays: on a page that is shown,
