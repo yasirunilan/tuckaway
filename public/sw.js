@@ -41,6 +41,12 @@ const WARM_EVERY_MS = 60_000;
 // The page shown when /share cannot be loaded because the device is offline.
 // It is built here, never by the server, and carries its own policy: no
 // script, nothing loaded, and only this one style block, by its hash.
+//
+// So a screen reader is told by the markup and the style alone (USE-360):
+// `autofocus` starts it at the heading, and the alert, which only a screen
+// reader meets, is hidden for the page's first second. An alert that is there
+// from the start is lost: TalkBack is still landing on the page then, and each
+// landing drops a line of more than 30 characters that waits to be spoken.
 const OFFLINE_STYLE =
   ":root{color-scheme:light dark;--background:#FAF7F2;--foreground:#1F1B16;--muted:#6B6257;--danger:#A3271F;--accent:#2F5D50;--on-accent:#FFFFFF;--border:#E4DDD1}" +
   "@media (prefers-color-scheme:dark){:root{--background:#1A1714;--foreground:#EFE9E0;--muted:#A99F92;--danger:#F2A69E;--accent:#8FC7B4;--on-accent:#12241E;--border:#3A342D}}" +
@@ -53,9 +59,12 @@ const OFFLINE_STYLE =
   "h1{margin:8px 0 0;font-family:Georgia,serif;font-size:1.375rem;font-weight:500;line-height:1.3}" +
   ".body{margin:12px 0 0;color:var(--muted);font-size:0.9375rem;line-height:1.5}" +
   ".button{display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:3.25rem;margin-top:24px;padding:0 16px;border-radius:6px;background:var(--accent);color:var(--on-accent);font-size:1rem;font-weight:500;text-decoration:none}" +
-  ".button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}";
+  ".button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}" +
+  "h1:focus{outline:none}" +
+  ".alert{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;animation:alert 0s 1s both}" +
+  "@keyframes alert{from{visibility:hidden}}";
 const OFFLINE_POLICY =
-  "default-src 'none'; style-src 'sha256-S0luwzxg5hI1rsSxYijGFFU2X5qekbJb17dU3HdWlAw='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'sha256-Hdwwmb1bl90UyC6QMy7hwO17F0lmR3n5sFfiK4RRoZI='; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 function metaKey(id) {
   return INBOX_PREFIX + id + "/meta";
@@ -197,16 +206,25 @@ async function receive(request, keep) {
 function offlinePage(id) {
   // Only an id of the fixed shape goes into the page; anything else gets the bare address.
   const again = typeof id === "string" && ID_SHAPE.test(id) ? SHARE_PAGE_PATH + "?id=" + id : SHARE_PAGE_PATH;
+  const heading = "This wasn&#39;t saved";
+  const reason = "Your phone is offline. Connect to the internet, then tap Try again.";
   const html =
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     "<title>Save · Tuckaway</title><style>" +
     OFFLINE_STYLE +
     '</style></head><body><header><p class="bar">Tuckaway</p></header><main>' +
-    '<p class="status">Not saved</p><h1>This wasn&#39;t saved</h1>' +
-    '<p class="body">Your phone is offline. Connect to the internet, then tap Try again.</p>' +
+    '<p class="status">Not saved</p><h1 tabindex="-1" autofocus>' +
+    heading +
+    '</h1><p class="body">' +
+    reason +
+    "</p>" +
     '<a class="button" href="' +
     again +
-    '">Try again</a></main></body></html>';
+    '">Try again</a><p class="alert" role="alert">' +
+    heading +
+    ". " +
+    reason +
+    "</p></main></body></html>";
   return new Response(html, {
     status: 503,
     headers: { "content-type": "text/html; charset=utf-8", "content-security-policy": OFFLINE_POLICY, "cache-control": "no-store" },
