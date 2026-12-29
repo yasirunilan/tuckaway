@@ -223,6 +223,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * moments 6, 8, 9 and 14, and S2: rows, pictures and notices fade in (USE-312);
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
+  * the AI note's block and the ways to save on the empty home and `/guide` (USE-316), and the magnifier on search's reason line (USE-317);
   * moments 4 and 5 for every other sheet (USE-332);
   * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
@@ -265,7 +266,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 | Token | Use | Light | Dark |
 |---|---|---|---|
 | `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
-| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home (USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
+| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
 
 In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
 
@@ -618,8 +619,8 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The date groups (A4, USE-319). "Recent" goes.
 * "Show more" as a 3.25rem outlined button, and the Save button as a pill (USE-320).
 
-**Empty home: the guide** (USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
-* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding.
+**Empty home: the guide** (built in USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
+* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding. Both are in px, so they don't grow with the text.
   * Its 16px icon is in `accent`.
   * Line 1 stays an `h3` (an `h2` on `/guide`), in `label` weight 500, `foreground`. A's render 02 leaves line 1 out; it stays.
   * Line 2 stays in `body-sm`, `muted`. Its links stay `accent` and underlined.
@@ -627,7 +628,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * This replaces "No box and no colour" in the guide's section 3.
 * **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (USE-320).
 * When the text column would be narrower than 200px, the icon moves above the heading, as today.
-* **Not measured:** whether row 1's button still fits the first screen at 390×844 with the block and the taller rows. It did without them. USE-316 checks it. If it doesn't fit, the rows' padding goes back to 16px first, then the block's padding drops to 12px.
+* **Measured in USE-316:** at 390×844 row 1's button still shows on the first screen without scrolling, with the block's 16px and the rows' 20px. In the longest state it ends 616px from the top on home and 600px on `/guide`, so neither padding was reduced.
 
 **Add sheet.**
 * The sheet with its handle (A3).
@@ -635,9 +636,9 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The "Don't analyze" switch row sits in its block (A3), where the row is today: 16px below "Choose an image" or the picture, with Save 16px below the block. The label, the helper line and the switch keep their places inside it, and the helper line wraps inside the block at 320px with 200% text.
 * While "Saving…" shows, the block is `aria-disabled` with its switch and does nothing, as the row is today.
 
-**Search** (USE-317).
+**Search.** The reason line is built in USE-317.
 * The pill, and the count line as a label (A3).
-* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart. The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
+* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart (0.375rem, as the icons in the metadata line). The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
   * The same icon for every reason. The words say which reason it is.
   * The line moves 4px below the metadata line (was 2px).
   * Its words and their colour, `muted`, stay, so its contrast is today's: 5.6 to 1 in light and 6.9 in dark.
@@ -814,8 +815,8 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
 | 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
 | 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
-| 12 | USE-316 | The empty home | A5's empty home | Yes | – |
-| 13 | USE-317 | Search's reason line | A5's search | Yes | – |
+| 12 | USE-316, built | The empty home | A5's empty home | Yes | – |
+| 13 | USE-317, built | Search's reason line | A5's search | Yes | – |
 | 14 | USE-325, built | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
 | Later | USE-332 | The six other sheets move as the add sheet does. **Built** | Moments 4 and 5; "Which sheets move" | No | USE-311 |
 | Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
@@ -1989,7 +1990,7 @@ No search box and no section label, as in today's empty state. The top bar and t
 
 ### 2. The rows
 
-Each row: 16px top and bottom padding. On the left, a 20px icon in `muted`, top-aligned with the row's heading. 12px gap. Then the text column:
+Each row: 20px top and bottom padding (was 16px before USE-316). On the left, a 22px icon in `muted` (was 20px), top-aligned with the row's heading. 12px gap. Then the text column:
 
 | Part | Style |
 | -- | -- |
@@ -2032,7 +2033,7 @@ When the text column would be narrower than 200px (320px at 200% text), the icon
 
 ### 3. The AI note
 
-The done line's pattern: a 16px icon, aligned with line 1, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. No box and no colour. Line 1 is an `h3`.
+The done line's pattern: a 16px icon, centred on line 1's first line, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. Line 1 is an `h3`. Since USE-316 the note sits on an `accent-tint` block with 10px corners and 16px padding, and its icon is in `accent`. The padding and the gap are in px, so at 200% text the words have the room.
 
 | Line 1 | What's sent to an AI provider |
 | -- | -- |
@@ -2080,11 +2081,11 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 ### 7. Phone, desktop, 320px, 200% text and dark theme
 
-* **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search. In any state it is 3 to 6 lines. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
-* **320px.** The column is 272px, and each row's text column is 240px. Every sentence wraps, and nothing scrolls sideways.
-* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays aligned with line 1.
+* **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search, or 7 when the setting isn't known. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
+* **320px.** The column is 272px, and each row's text column is 238px. Every sentence wraps, and nothing scrolls sideways.
+* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays centred on line 1's first line.
 * **Desktop.** The 640px column. Buttons are as wide as their labels. The Save button is in the top bar, and row 2's button opens the 480px dialog.
-* **Dark theme.** Tokens only. The sentences and line 2 are `muted` `#A99F92`, 6.9 to 1. The links are `accent` `#8FC7B4`, 9.4 to 1. Hairlines are `border` `#3A342D`.
+* **Dark theme.** Tokens only. The sentences are `muted` `#A99F92`, 6.9 to 1. On the AI note's block, line 2 is 4.96 to 1 and its links, `accent` `#8FC7B4`, are 6.8 to 1. Hairlines are `border` `#3A342D`.
 
 ### 8. Do not approximate
 
@@ -2996,7 +2997,7 @@ The section label is the same element and style as "Recent": an `h2` in `caps`, 
 
 ### Why a row matched
 
-A third line in the row, under the metadata line with a 2px gap: `meta` size (13px), colour `muted`, plain text, no icon. It wraps. It is part of the row's text, so a screen reader reads it after the metadata.
+A third line in the row, under the metadata line with a 4px gap (was 2px before USE-317): `meta` size (13px), colour `muted`, plain text after a 16px magnifier in `muted`, the same for every reason. The icon is 6px before the words, centred on their first line, and is hidden from screen readers. The words wrap beside it, never under it. It is part of the row's text, so a screen reader reads it after the metadata.
 
 Rules, applied in this order:
 
@@ -3098,7 +3099,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 - No "Show more", paging or automatic loading in results.
 - The 300 ms wait before "Searching…" shows, and the 400 ms pause before a search starts, are both kept.
 - The content on screen is never dimmed or replaced by skeletons while searching.
-- The reason line is words in `muted`; it is never a chip, a badge or an icon.
+- The reason line is words in `muted`, after the magnifier (USE-317); it is never a chip or a badge, and the icon never says which reason it is.
 
 ### Decided
 
