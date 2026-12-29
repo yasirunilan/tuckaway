@@ -1905,6 +1905,11 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 64px preview. One image per save.
+- **The image row at large text** (USE-252). The preview is on the left, the row's two lines are in the middle, and "Remove" is on the right, 0.75rem apart (12px at the default text size, 24px at 200%).
+  - **When the longest word of the two lines can't fit beside "Remove",** "Remove" moves to its own line under them. Its label lines up with their left edge, and a 0.25rem gap above the button (4px, growing with the text: 8px at 200%) keeps its focus ring clear of the words. The two lines then take the whole width beside the preview.
+  - **Only that longest word decides,** not a screen width or a text size. The longest word is "removed". For example, "Remove" moves at 320px wide from about 160% text, at 360px from about 185%, and up to 200% not at all at 385px and wider.
+  - **Once "Remove" has moved, the preview lines up with the top of the first line,** "1 image chosen", instead of being centred against the words and "Remove". It takes that place when the row is narrower than 64px + 8.02rem. That's the width at which "Remove" has to move: the preview, two 0.75rem gaps, "removed" (3.216rem) and "Remove" (3.303rem). If the row's words, "Remove" or the preview's size change, the width is worked out again. Where text grows without the rem growing, the preview stays centred, which is acceptable.
+  - **Nothing else changes.** "Remove" keeps its target, at least 3rem (48px) tall and growing with the text, its pressed fill 8px past the label, and its whole focus ring. A screen reader reads the two lines before "Remove", the Tab order doesn't change, and the focus moves below work the same in both layouts.
 - **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
   - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
   - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
@@ -1934,6 +1939,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - The switch label "Don't analyze" and its helper text, and the switch starting at the owner's setting (off unless "Don't analyze new items" is on).
 - Saved text shown as plain text only, with long titles cut at two lines.
 - No cards, no shadows, no tab bar.
+- The image row's "Remove" moves under the two lines only when their longest word can't fit beside it, never at a set screen width or text size (USE-252).
 
 ### Open points for this issue
 
