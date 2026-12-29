@@ -5,12 +5,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { busyPage } from "@/lib/auth/busy-page";
+
 import { AppIcon } from "./app-icon";
 
 // The app icon tile in the top bar and above the sign-in form (USE-315) is
-// the logo's app icon (docs/DESIGN.md, "Logo (USE-73)"), drawn inline.
+// the logo's app icon (docs/DESIGN.md, "Logo (USE-73)"), drawn inline. The two
+// pages drawn without the app, the busy page and the service worker's offline
+// page, carry copies of their own (USE-341).
 
-const SOURCE = readFileSync(fileURLToPath(new URL("../../docs/design/logo/icon.svg", import.meta.url)), "utf8");
+const read = (file: string) => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
 
 /** Each shape of an SVG, as its tag and its attributes in order of name. */
 function shapes(svg: string): string[] {
@@ -22,6 +26,22 @@ function shapes(svg: string): string[] {
         .join(" ")}`,
   );
 }
+
+const SOURCE = read("docs/design/logo/icon.svg");
+
+/** The offline page's icon, put together from the strings in public/sw.js as the worker does. */
+const offlineIcon = () => [...(/const OFFLINE_ICON =\n([\s\S]*?);\n/.exec(read("public/sw.js"))?.[1] ?? "").matchAll(/'([^']*)'/g)].map(([, part]) => part).join("");
+
+describe.each([
+  ["busy", () => /<p class="bar">(<svg.*?<\/svg>)Tuckaway<\/p>/.exec(busyPage(false))?.[1] ?? ""],
+  ["offline", offlineIcon],
+])("the %s page's copy of the app icon", (_page, icon) => {
+  it("is the logo's app icon at 32px, hidden from screen readers, with no name or style of its own", () => {
+    expect(shapes(icon())).toEqual(shapes(SOURCE));
+    expect(icon()).toMatch(/^<svg width="32" height="32" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><rect /);
+    expect(icon()).not.toMatch(/\brole=|aria-label|\sstyle=|\sclass=|<(title|desc|text)\b/);
+  });
+});
 
 describe("the app icon tile", () => {
   it("is the logo's app icon, shape for shape and colour for colour, at both of its sizes", () => {
