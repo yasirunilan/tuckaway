@@ -22,7 +22,7 @@ const text = (html: string) => html.replace(/<svg[\s\S]*?<\/svg>/g, "").replace(
 describe("the app-code step", () => {
   it("asks for the code from the authenticator app, with the time limit said before it starts", () => {
     const html = render();
-    expect(html).toContain('<h1 class="font-serif text-heading font-medium">Check your authenticator app</h1>');
+    expect(html).toContain('<h1 class="font-serif text-heading font-medium wrap-break-word hyphens-auto [hyphenate-limit-chars:8_4_4]">Check your authenticator app</h1>');
     expect(text(html)).toContain("Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email.");
     expect(text(html)).toContain("Sign in");
     expect(text(html)).not.toMatch(/2FA|MFA|TOTP|factor|second step/i);

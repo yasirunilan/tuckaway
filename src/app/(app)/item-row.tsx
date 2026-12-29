@@ -741,5 +741,5 @@ function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps,
 }
 
 export function SectionLabel({ children = "Recent" }: { children?: string }) {
-  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-3">{children}</h2>;
+  return <h2 className="mt-4 px-4 pb-2 text-label font-medium text-muted md:px-3">{children}</h2>;
 }

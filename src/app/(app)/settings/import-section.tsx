@@ -8,6 +8,8 @@ import { ImagesIcon } from "@/components/icons";
 import { browserRecordStore, entriesOf, readUnfinished } from "@/lib/import/manifest";
 import { countsOf } from "@/lib/import/state";
 
+import { SECTION } from "./section-styles";
+
 // Settings, section "Import" (USE-24): the third section, after "Save from
 // other apps". It offers "Continue import" when this device holds an
 // unfinished import of the signed-in account. The device's record is read in
@@ -58,7 +60,7 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
 
 export function ImportSection({ unfinished, headingClassName }: { unfinished: UnfinishedImport | null; headingClassName: string }) {
   return (
-    <section aria-labelledby="import-heading" className="mt-10">
+    <section aria-labelledby="import-heading" className={SECTION}>
       <h2 id="import-heading" className={headingClassName}>
         Import
       </h2>

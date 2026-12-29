@@ -1147,6 +1147,7 @@ export function Reading({
         Reading
       </h2>
       <Counts
+        className="mt-2"
         counts={[
           { label: "Read", value: reading?.ready ?? 0 },
           { label: "Waiting", value: waiting, icon: <ClockIcon className="text-pending" /> },

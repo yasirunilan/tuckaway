@@ -124,7 +124,8 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
 
   return (
     <div className="mt-10">
-      <h1 className="font-serif text-heading font-medium">Check your authenticator app</h1>
+      {/* At 320px with 200% text "authenticator" is wider than the screen: it breaks at a syllable, as in the app's sheets (USE-314). */}
+      <h1 className="font-serif text-heading font-medium wrap-break-word hyphens-auto [hyphenate-limit-chars:8_4_4]">Check your authenticator app</h1>
       {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
       <p className="mt-4 text-body-sm">
         Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email.

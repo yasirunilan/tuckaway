@@ -45,6 +45,7 @@ import { StaleNotice } from "../stale-notice";
 import { ErrorLine, SignedOut } from "./messages";
 import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
+import { SECTION, SECTION_HEADING } from "./section-styles";
 import { DeleteAccountBlock } from "./delete-account-block";
 import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
@@ -68,8 +69,6 @@ import { TokenSheet } from "./token-sheet";
  */
 export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared review account. With any other account, you can create them here.";
 
-/** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
-const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
 /** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
 const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${PRESS} ${FOCUS}`;
 
@@ -94,7 +93,7 @@ function Intro() {
   return (
     <>
       {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet. */}
-      <h2 id="tokens-heading" tabIndex={-1} className={`mt-10 outline-none ${SECTION_LABEL}`}>
+      <h2 id="tokens-heading" tabIndex={-1} className={`outline-none ${SECTION_HEADING}`}>
         Capture tokens
       </h2>
       <div className="px-4 md:px-0">
@@ -143,8 +142,8 @@ function SignOutButton() {
  */
 function Account({ email, everywhere, reviewAccount = false }: { email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
-    <section aria-labelledby="account-heading" className="mt-10">
-      <h2 id="account-heading" className={SECTION_LABEL}>
+    <section aria-labelledby="account-heading" className={SECTION}>
+      <h2 id="account-heading" className={SECTION_HEADING}>
         Account
       </h2>
       {/* Narrower than about 320px, at a large text size, the button drops below the address. */}
@@ -185,14 +184,14 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
     <>
       <PageHeading />
       <section aria-labelledby="new-items-heading" aria-busy="true" className="mt-6">
-        <NewItemsHeading className={SECTION_LABEL} />
+        <NewItemsHeading className={SECTION_HEADING} />
         <SettingRowLoading />
       </section>
       <InstallSection />
-      <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
-      <ExportSection headingClassName={SECTION_LABEL} />
-      <LimitsLoading headingClassName={SECTION_LABEL} />
-      <section aria-labelledby="tokens-heading" aria-busy="true">
+      <ImportSection unfinished={null} headingClassName={SECTION_HEADING} />
+      <ExportSection headingClassName={SECTION_HEADING} />
+      <LimitsLoading headingClassName={SECTION_HEADING} />
+      <section aria-labelledby="tokens-heading" aria-busy="true" className={SECTION}>
         <Intro />
         <p role="status" className="sr-only">
           Loading your tokens…
@@ -211,7 +210,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
           </ul>
         </div>
       </section>
-      <SecondStepLoading headingClassName={SECTION_LABEL} />
+      <SecondStepLoading headingClassName={SECTION_HEADING} />
       <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
       <PolicyFooter links={policyLinks} />
     </>
@@ -419,12 +418,12 @@ function Settings({
   return (
     <>
       <PageHeading />
-      <NewItems owner={owner} initial={skipAiByDefault} searchSendsQueries={searchSendsQueries} headingClassName={SECTION_LABEL} state={skipAiState} />
+      <NewItems owner={owner} initial={skipAiByDefault} searchSendsQueries={searchSendsQueries} headingClassName={SECTION_HEADING} state={skipAiState} />
       <InstallSection />
-      <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
-      <ExportSection headingClassName={SECTION_LABEL} />
-      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} dataBudget={dataBudget} serverNow={serverNow} headingClassName={SECTION_LABEL} />
-      <section aria-labelledby="tokens-heading">
+      <ImportSection unfinished={unfinished} headingClassName={SECTION_HEADING} />
+      <ExportSection headingClassName={SECTION_HEADING} />
+      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} dataBudget={dataBudget} serverNow={serverNow} headingClassName={SECTION_HEADING} />
+      <section aria-labelledby="tokens-heading" className={SECTION}>
         <Intro />
         <div className="px-4 md:px-0">
           {reviewAccount ? (
@@ -454,7 +453,7 @@ function Settings({
         activeTokens={activeTokenCount(screen.tokens)}
         importOnDevice={importOnDevice ?? unfinished !== null}
         timeZone={timeZone}
-        headingClassName={SECTION_LABEL}
+        headingClassName={SECTION_HEADING}
         onAccountChanged={authenticatorAccountChanged}
         onSeeTokens={showTokens}
         phone={phone}

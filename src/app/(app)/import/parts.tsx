@@ -22,7 +22,7 @@ export function Page({ children }: { children: ReactNode }) {
   return <div className="px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:px-0">{children}</div>;
 }
 
-export const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase";
+export const SECTION_LABEL = "text-label font-medium text-muted";
 
 /** Phone: stacked, full width, 12px apart. From 768px: side by side, as wide as their labels. */
 export const BUTTONS = "mt-6 flex flex-col gap-3 md:flex-row md:flex-wrap";
@@ -215,7 +215,7 @@ export function FailureList({ id, label, rows, showAllName }: { id: string; labe
       <h2 id={`${id}-label`} className={SECTION_LABEL}>
         {label} · {rows.length.toLocaleString("en-GB")}
       </h2>
-      <ul>
+      <ul className="mt-2">
         {shown.map((row, position) => (
           <li
             key={row.index}

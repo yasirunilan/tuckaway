@@ -7,6 +7,8 @@ import { Button, TEXT_LINK } from "@/components/button";
 import { PhoneIcon } from "@/components/icons";
 import { INSTALL_COPY, installEvents, installPlace, platformOf, type InstallPlace, type Platform } from "@/lib/share/install";
 
+import { SECTION, SECTION_HEADING } from "./settings/section-styles";
+
 // The install guidance of docs/DESIGN.md, "Install guidance": a section in
 // settings, and row 1 of the guide on home's empty state and `/guide`
 // (USE-107, ./ways-to-save.tsx). Both depend on the device, so neither is
@@ -66,9 +68,8 @@ export function InstallSection() {
   const paragraph = useFocusWhenInstalled<HTMLParagraphElement>(place);
 
   return (
-    // 40px below "New items", which comes first on the page.
-    <section id={INSTALL_SECTION_ID} aria-labelledby="install-heading" className="mt-10 scroll-mt-4">
-      <h2 id="install-heading" className="border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0">
+    <section id={INSTALL_SECTION_ID} aria-labelledby="install-heading" className={`scroll-mt-4 ${SECTION}`}>
+      <h2 id="install-heading" className={SECTION_HEADING}>
         Save from other apps
       </h2>
       <div className="px-4 md:px-0">
