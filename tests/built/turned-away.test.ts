@@ -108,7 +108,7 @@ const see = (tab: ChromeTab) =>
       } : null,
       first: links()[0].getBoundingClientRect().top + scrollY,
       more: more() !== undefined,
-      sideways: document.documentElement.scrollWidth - innerWidth,
+      sideways: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
     };
   })()`) as Promise<Seen>;
 
@@ -196,7 +196,7 @@ describe("home shown again, and turned away", () => {
             focused: document.activeElement.getAttribute("href"),
             top: link.top,
             clear: save().getBoundingClientRect().top - link.bottom,
-            sideways: document.documentElement.scrollWidth - innerWidth,
+            sideways: document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth,
           };
         })()`)) as { line: Seen["above"]; under: number; over: number; left: number; focused: string; top: number; clear: number; sideways: number };
         const scale = percent / 100;
