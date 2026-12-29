@@ -20,6 +20,12 @@ describe("the loading list", () => {
     for (const classes of squares) expect(classes).toEqual(expect.arrayContaining(["size-[64px]", "shrink-0", "rounded-control"]));
   });
 
+  it("ends each row with the space the real rows keep for a Delete with a mouse, so the squares stand where the pictures will (USE-379)", () => {
+    const rows = [...renderToStaticMarkup(createElement(ListSkeleton)).matchAll(/<li [^>]*>([\s\S]*?)<\/li>/g)].map(([, row]) => row);
+    expect(rows).toHaveLength(6);
+    for (const row of rows) expect(row).toMatch(/<span class="loading-bar size-\[64px\][^"]*"><\/span><span data-delete-space="" class="hidden shrink-0 fine:block fine:size-\[48px\]"><\/span>$/);
+  });
+
   // Look A's moment 9 (USE-312): the band crosses every bar, the search box's included.
   it("lets the loading band cross every bar it draws", () => {
     const bars = [...renderToStaticMarkup(createElement(ListSkeleton)).matchAll(/class="([^"]*\bbg-sunken\b[^"]*)"/g)].map((match) => match[1].split(" "));

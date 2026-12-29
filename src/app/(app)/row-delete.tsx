@@ -11,6 +11,7 @@ import type { ListItem } from "@/lib/items/summary";
 
 import { DeleteSheet } from "./items/[id]/delete-item";
 import { usePageShown } from "./page-shown";
+import { DELETE_SPACE } from "./row-shape";
 import { noteRowSheet } from "./sheet-over-home";
 
 // The Delete on every row of home and of search results that is a link to
@@ -383,7 +384,7 @@ type SwipeRowProps = RowFocus & {
  */
 export function DeleteSpace() {
   const rows = useContext(RowsContext);
-  return rows ? <span aria-hidden="true" data-delete-space="" className="hidden shrink-0 fine:block fine:size-[48px]" /> : null;
+  return rows ? <span aria-hidden="true" data-delete-space="" className={DELETE_SPACE} /> : null;
 }
 
 /**

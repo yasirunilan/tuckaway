@@ -276,9 +276,10 @@ export function resultsLabel(view: SearchView): string | null {
  * The search as home's copy holds it once the router has let home go
  * (src/lib/items/kept-home.ts, USE-249): the text exactly as typed, what was
  * below the box, and the refusal it held. Never the search on its way,
- * "Searching…" or the announcement.
+ * "Searching…" or the announcement. `leftAt` is when home was last left with
+ * it; there is none while home is shown.
  */
-export type KeptSearch = { text: string; view: SearchView; slowed: SlowDown | null };
+export type KeptSearch = { text: string; view: SearchView; slowed: SlowDown | null; leftAt?: number };
 
 export function keptSearch(state: Pick<SearchState, "text" | "view" | "slowed">): KeptSearch {
   return { text: state.text, view: state.view, slowed: state.slowed };
@@ -287,9 +288,11 @@ export function keptSearch(state: Pick<SearchState, "text" | "view" | "slowed">)
 /**
  * The search of a home made again from its copy, for `owner`: as it was
  * left, given up (`leave`), with `held`, the refusal that holds the
- * account's search now (src/lib/search/refusal.ts), applied as any refusal
- * is. A refusal that came after home was left, in reply to the search given
- * up, then shows for the text in the box, as on a kept home. Nothing is
+ * account's search now or came after home was left
+ * (src/lib/search/refusal.ts), applied as any refusal is. One that came after
+ * home was left, in reply to the search given up, then shows for the text in
+ * the box, as on a kept home. If its minute is over, the text is searched
+ * once after the usual pause, as there too (USE-326). Nothing is
  * announced: the status region starts empty.
  */
 export function searchFromKept(owner: string, kept: KeptSearch, held: SlowDown | null): SearchState {

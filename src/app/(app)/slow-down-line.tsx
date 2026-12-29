@@ -13,6 +13,11 @@ type Props = {
    * day: focus moves to the line, so it is not lost with the button.
    */
   takeFocus?: boolean;
+  /**
+   * The minute's too is drawn as a wait, not an error: nobody pressed
+   * anything, and the place has no error line (USE-303).
+   */
+  asWait?: boolean;
 };
 
 /**
@@ -22,7 +27,7 @@ type Props = {
  * `pending` and the text in `foreground`, never the error colour
  * (docs/DESIGN.md, "Limits", section 0).
  */
-export function SlowDownLine({ slowDown, children, takeFocus = false }: Props) {
+export function SlowDownLine({ slowDown, children, takeFocus = false, asWait = false }: Props) {
   const line = useRef<HTMLParagraphElement>(null);
   const focus = takeFocus && slowDown.forTheDay;
   // A layout effect, so focus moves in the same task as the change that took
@@ -32,7 +37,7 @@ export function SlowDownLine({ slowDown, children, takeFocus = false }: Props) {
     if (focus) line.current?.focus();
   }, [focus]);
 
-  if (!slowDown.forTheDay) {
+  if (!slowDown.forTheDay && !asWait) {
     return (
       <p data-fade-in className="flex items-start gap-2 text-label text-danger">
         <ErrorIcon className="mt-0.5" />

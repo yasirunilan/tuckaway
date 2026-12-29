@@ -53,6 +53,11 @@ export function noteHomeSearch(owner: string, search: KeptSearch): void {
   copy = { owner, home: copy?.owner === owner ? copy.home : null, search };
 }
 
+/** Home for `owner` is hidden or let go of at `at`, with the search it noted last (USE-326). */
+export function noteHomeLeft(owner: string, at: number): void {
+  if (copy?.owner === owner && copy.search) copy = { ...copy, search: { ...copy.search, leftAt: at } };
+}
+
 /**
  * What home for `owner` last held, or null. Never another account's. A "Show
  * more" still on its way comes back as not asked: its reply went to the home

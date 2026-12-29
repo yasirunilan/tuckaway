@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { appendPage, joinedSince, listFor, readsOn, rowsOf, setMore, startList, withFirstPage } from "./list-state";
+import type { SlowDown } from "@/lib/limits/slow-down";
+
+import { appendPage, joinedSince, listFor, readsOn, rowsOf, setMore, startList, turnAway, withFirstPage, type ListState } from "./list-state";
 import { toListItem, type ItemsPage, type ListItem } from "./summary";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
@@ -15,7 +17,7 @@ const page = (texts: string[], nextCursor: string | null = null): ItemsPage => (
 describe("the list held in the browser", () => {
   it("starts from the first page", () => {
     const first = page(["a", "b"], "c1");
-    expect(startList(ALICE, first)).toEqual({ owner: ALICE, loaded: first.items, nextCursor: "c1", more: "idle", readUnder: undefined, whole: true, sent: new Set(first.items.map((item) => item.id)) });
+    expect(startList(ALICE, first)).toEqual({ owner: ALICE, loaded: first.items, nextCursor: "c1", more: "idle", turnedAway: null, readUnder: undefined, whole: true, sent: new Set(first.items.map((item) => item.id)) });
     // With the imported images that waited as the server read them: none, some, or not known.
     expect(startList(ALICE, { ...first, importBacklog: null }).readUnder).toBeNull();
     const backlog = { waiting: 1, total: 1, latest: "2026-12-05T11:00:00+00:00" };
@@ -42,7 +44,7 @@ describe("the list held in the browser", () => {
     const bobsFirst = page(["bob one"], "bob-cursor");
 
     const drawn = listFor(alices, BOB, bobsFirst);
-    expect(drawn).toEqual({ owner: BOB, loaded: bobsFirst.items, nextCursor: "bob-cursor", more: "idle", readUnder: undefined, whole: true, sent: new Set([bobsFirst.items[0].id]) });
+    expect(drawn).toEqual({ owner: BOB, loaded: bobsFirst.items, nextCursor: "bob-cursor", more: "idle", turnedAway: null, readUnder: undefined, whole: true, sent: new Set([bobsFirst.items[0].id]) });
     expect(JSON.stringify(drawn)).not.toContain("alice");
     expect(JSON.stringify(rowsOf(drawn, []))).not.toContain("alice");
   });
@@ -363,6 +365,52 @@ describe("the first page read again", () => {
       expect(listFor(alices, BOB, bobs)).toMatchObject({ owner: BOB, readUnder: null, whole: true });
       expect(withFirstPage(alices, BOB, bobs, "back")).toMatchObject({ owner: BOB, readUnder: null, whole: true });
       expect(readsOn(alices, BOB, bobs)).toBe(false);
+    });
+  });
+
+  // USE-303: home shown again, and its read turned away for the account's request limits.
+  describe("when home shown again is turned away", () => {
+    const refusal = (forTheDay: boolean): SlowDown => ({ retryAfter: forTheDay ? 3600 : 30, resetsAt: "2026-12-06T00:00:00.000Z", forTheDay, at: Date.parse("2026-12-05T23:00:00Z") });
+    const MINUTE = refusal(false);
+    const DAY = refusal(true);
+    const held = (more: ListState["more"] = "idle") => setMore(startList(ALICE, pageOf([n5, n4], "after 4")), ALICE, more);
+
+    it("keeps the rows and where the next page starts, and holds the refusal", () => {
+      for (const slowDown of [MINUTE, DAY]) expect(turnAway(held(), ALICE, slowDown)).toEqual({ ...held(), turnedAway: slowDown, more: slowDown === DAY ? DAY : "idle" });
+    });
+
+    it("for the minute, leaves the end of the list as it was, but for a day's line, whose limit is over", () => {
+      for (const more of ["idle", "loading", "failed", "signed_out", "session_busy", refusal(false)] as const) expect(turnAway(held(more), ALICE, MINUTE).more).toBe(more);
+      expect(turnAway(held(refusal(true)), ALICE, MINUTE).more).toBe("idle");
+    });
+
+    it("for the day, puts the day's line where a button would be turned away, and nowhere else", () => {
+      for (const more of ["idle", "failed", "session_busy", refusal(false), refusal(true)] as const) expect(turnAway(held(more), ALICE, DAY).more).toBe(DAY);
+      for (const more of ["loading", "signed_out"] as const) expect(turnAway(held(more), ALICE, DAY).more).toBe(more);
+    });
+
+    it("is over once a page is read, whichever way", () => {
+      const behind = turnAway(held(), ALICE, MINUTE);
+      expect(appendPage(behind, ALICE, pageOf([n3], null)).turnedAway).toBeNull();
+      // Both where rows stay below the page, and where the list starts over.
+      for (const page of [pageOf([n5], "after 5"), pageOf([n5, n4], "after 4")])
+        for (const by of ["back", "link"] as const) expect(withFirstPage(behind, ALICE, page, by).turnedAway).toBeNull();
+    });
+
+    it("brings Show more back with an answered Back, whichever request the day's limit turned away; a link doesn't say the limit is over", () => {
+      const rowsStay = pageOf([n5], "after 5");
+      for (const list of [turnAway(held(), ALICE, DAY), held(DAY)]) {
+        expect(withFirstPage(list, ALICE, rowsStay, "back").more).toBe("idle");
+        expect(withFirstPage(list, ALICE, rowsStay, "link").more).toBe(DAY);
+      }
+      // The other answers to a press stay, as before.
+      for (const more of ["failed", "signed_out", "session_busy", MINUTE] as const) expect(withFirstPage(held(more), ALICE, rowsStay, "back").more).toBe(more);
+    });
+
+    it("never says one account's refusal on another's list", () => {
+      const bobs = startList(BOB, pageOf([n5], "b"));
+      expect(turnAway(bobs, ALICE, DAY)).toBe(bobs);
+      expect(listFor(turnAway(held(), ALICE, DAY), BOB, pageOf([n5], "b"))).toMatchObject({ turnedAway: null, more: "idle" });
     });
   });
 
