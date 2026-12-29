@@ -29,6 +29,7 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { KeepFocusClearOfSave } from "./keep-focus-clear";
+import { focusStillOn } from "./line-focus";
 import { ListSkeleton } from "./list-skeleton";
 import { useRegion } from "./live-region";
 import { PlayTestInvitation } from "./play-test-invitation";
@@ -419,7 +420,7 @@ function LoadedList({
     // The day's line takes "Show more"'s place, and its focus when it has it.
     // Read as the answer comes: focus anywhere else stays where it is.
     const button = moreButtonRef.current;
-    if (button !== null && document.activeElement === button) setEndLine({ slowDown, by: "back" });
+    if (button !== null && document.activeElement === button) setEndLine({ slowDown, by: "back", takesFocus: true });
     // The day's line that a press brought while this was asked stays that
     // press's line, and keeps the focus it took.
     else if (slowDown.forTheDay) setEndLine((line) => (line?.slowDown.forTheDay ? { ...line, slowDown } : line));
@@ -427,12 +428,13 @@ function LoadedList({
     setAnswers((count) => count + 1);
   }
   // The refusal now at the end of the list that came in this showing of home,
-  // to a press or to home's own read. A press's line is said there and takes
-  // focus. The read's is said by home's region, and takes focus only from the
-  // button it replaces. One from before home was last shown does neither
-  // (USE-303).
-  const [endLine, setEndLine] = useState<{ slowDown: SlowDown; by: "press" | "back" } | null>(null);
-  useEffect(() => () => setEndLine(null), []);
+  // to a press or to home's own read. A press's line takes focus if focus was
+  // still on the button, or on nothing, and is said there otherwise
+  // (USE-254). The read's is said by home's region, and takes focus only from
+  // the button it replaces. One from before the list was last shown, by home
+  // or after a search, does neither (USE-303).
+  const [endLine, setEndLine] = useState<EndLine | null>(null);
+  const forgetEndLine = useCallback(() => setEndLine(null), []);
   const signInAgainRef = useRef<HTMLAnchorElement>(null);
   const rowsRef = useRef<HTMLUListElement>(null);
   const moreHadFocus = useRef(false);
@@ -498,7 +500,7 @@ function LoadedList({
     moreHadFocus.current = pressed !== null && document.activeElement === pressed;
     // Read before the answer's line is drawn: a button below the screen isn't under the Save button.
     moreWasShown.current = pressed !== null && partlyOnScreen(pressed);
-    if (page && typeof page === "object" && "slowDown" in page) setEndLine({ slowDown: page.slowDown, by: "press" });
+    if (page && typeof page === "object" && "slowDown" in page) setEndLine({ slowDown: page.slowDown, by: "press", takesFocus: page.slowDown.forTheDay && focusStillOn(pressed) });
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
@@ -580,7 +582,8 @@ function LoadedList({
               searching={searching}
               onShowMore={showMore}
               onTurnedAwaySeen={sayTurnedAway}
-              endLineBy={endLine !== null && endLine.slowDown === list.more ? endLine.by : null}
+              endLine={endLine !== null && endLine.slowDown === list.more ? endLine : null}
+              onListGone={forgetEndLine}
               moreButtonRef={moreButtonRef}
               signInAgainRef={signInAgainRef}
               rowsRef={rowsRef}
@@ -613,11 +616,12 @@ function partlyOnScreen(element: HTMLElement): boolean {
  * scroll nothing, as it has focus already.
  */
 function keepClearOfSave(button: HTMLButtonElement | null) {
-  if (!button || !floatingSaveRoomKept()) return;
-  const focused = document.activeElement;
-  if (focused !== button && focused !== null && focused !== document.body) return;
+  if (!button || !floatingSaveRoomKept() || !focusStillOn(button)) return;
   button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
+
+/** A refusal at the end of the list, what brought it, and whether its line takes "Show more"'s focus with its place. */
+type EndLine = { slowDown: SlowDown; by: "press" | "back"; takesFocus: boolean };
 
 type RecentListProps = {
   list: ListState;
@@ -635,8 +639,10 @@ type RecentListProps = {
   onShowMore(): void;
   /** Says the line above the rows the first time it is seen (USE-303). */
   onTurnedAwaySeen: ComponentProps<typeof TurnedAwayLine>["onSeen"];
-  /** What brought the refusal at the end of the list in this showing of home, or null when it is from before, or there is none. */
-  endLineBy: "press" | "back" | null;
+  /** The refusal at the end of the list, or null when it is from before the list was last shown, or there is none. */
+  endLine: EndLine | null;
+  /** The list is no longer shown: search results are, or another page. */
+  onListGone(): void;
   /** For where focus goes when an answer takes "Show more" away (USE-240). */
   moreButtonRef: RefObject<HTMLButtonElement | null>;
   signInAgainRef: RefObject<HTMLAnchorElement | null>;
@@ -644,7 +650,8 @@ type RecentListProps = {
 };
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, arrivals, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, onTurnedAwaySeen, endLineBy, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
+function RecentList({ list, items, arrivals, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, onTurnedAwaySeen, endLine, onListGone, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
+  useEffect(() => onListGone, [onListGone]);
   const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
   // The line that was above "Try again" when it was pressed keeps its space,
   // unseen and unread, until the answer, so the button doesn't move up under
@@ -654,8 +661,10 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
   if (list.more !== "loading" && list.more !== before) setBefore(list.more);
   const kept = list.more === "loading" && before !== "idle" && before !== "loading" ? before : null;
   const answer = list.more === "idle" || list.more === "loading" ? null : list.more;
-  // A refusal that no press brought in this showing of home isn't said here (USE-303).
-  const quiet = typeof answer === "object" && answer !== null && endLineBy !== "press";
+  // With focus the line is read, so it is drawn outside the alert region, which would have it read twice (USE-254).
+  const takesFocus = answer !== null && endLine !== null && endLine.takesFocus;
+  // A refusal that no press brought in this showing of the list isn't said here (USE-303).
+  const quiet = typeof answer === "object" && answer !== null && !takesFocus && endLine?.by !== "press";
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
@@ -678,8 +687,9 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
                 <MoreLine answer={kept} />
               </div>
             ) : null}
-            {answer ? <MoreLine answer={answer} takeFocus={endLineBy !== null} /> : null}
+            {answer && !takesFocus ? <MoreLine answer={answer} /> : null}
           </div>
+          {answer && takesFocus ? <MoreLine answer={answer} takeFocus /> : null}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (
             // A plain link, so the sign-in page loads as a new document.

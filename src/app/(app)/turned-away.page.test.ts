@@ -236,9 +236,10 @@ describe("home shown again, and turned away", () => {
     expect(button()?.textContent).toBe("Loading…");
     await network.answer();
     expect(button()).toBeNull();
-    // A press's line takes focus and is said where it is, as before.
+    // A press's line takes focus, as before, so it isn't said there as well (USE-254).
+    expect(end()!.querySelector("p")?.textContent).toMatch(DAY_TEXT);
     expect(document.activeElement).toBe(end()!.querySelector("p"));
-    expect(end()!.querySelector("[role=alert]")?.textContent).toMatch(DAY_TEXT);
+    expect(end()!.querySelector("[role=alert]")?.textContent).toBe("");
   });
 
   it("leaves Try again after another failure, but for the day, when it would be turned away too", async () => {
@@ -322,8 +323,8 @@ describe("focus, when home is turned away", () => {
     expect(document.activeElement).toBe(pressLine);
     // Without it Chrome drops the focus, which this simulated page doesn't.
     expect(pressLine.getAttribute("tabindex")).toBe("-1");
-    // Still the press's own line, said there.
-    expect(pressLine.closest("[role=alert]")).not.toBeNull();
+    // Read as it took focus, so no alert region holds it (USE-254).
+    expect(pressLine.closest("[role=alert]")).toBeNull();
   });
 });
 

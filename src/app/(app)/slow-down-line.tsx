@@ -1,16 +1,18 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
-
 import { ErrorIcon, PauseCircleIcon } from "@/components/icons";
 import type { SlowDown } from "@/lib/limits/slow-down";
+
+import { useLineFocus } from "./line-focus";
 
 type Props = {
   slowDown: SlowDown;
   children: string;
   /**
    * The line replaces the button that was just pressed, as it does for the
-   * day: focus moves to the line, so it is not lost with the button.
+   * day, and focus was still there (`focusStillOn`): it moves to the line, so
+   * it is not lost with the button. The line is then drawn outside the alert
+   * region, so it is read once (USE-254).
    */
   takeFocus?: boolean;
   /**
@@ -28,14 +30,8 @@ type Props = {
  * (docs/DESIGN.md, "Limits", section 0).
  */
 export function SlowDownLine({ slowDown, children, takeFocus = false, asWait = false }: Props) {
-  const line = useRef<HTMLParagraphElement>(null);
   const focus = takeFocus && slowDown.forTheDay;
-  // A layout effect, so focus moves in the same task as the change that took
-  // the button away, before anything is painted: it never falls to the page
-  // in between (USE-240).
-  useLayoutEffect(() => {
-    if (focus) line.current?.focus();
-  }, [focus]);
+  const line = useLineFocus(focus);
 
   if (!slowDown.forTheDay && !asWait) {
     return (

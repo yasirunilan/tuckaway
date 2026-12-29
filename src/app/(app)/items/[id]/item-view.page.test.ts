@@ -1996,6 +1996,98 @@ describe("a sheet at work when the page is left", () => {
   });
 });
 
+// One rule for the line that takes a pressed button's place for the day, or
+// until the image allowance starts again (USE-254, docs/DESIGN.md, "Limits",
+// "Focus"). It takes focus only from the button or from nothing, and is read
+// once: as it takes focus, outside the alert region, or by that region.
+describe("the day's-limit lines on the item page", () => {
+  const LINK = { kind: "link", url: "https://example.com/", status: "ready" } as const;
+  const IMAGE = { kind: "image", status: "ready", note: null, image: { url: `/api/items/${ID}/image` } } as const;
+  const overAllowance = () => Response.json({ error: "data_budget", message: "m", resetsAt: "2027-01-24T00:00:00.000Z" }, { status: 429, headers: { "retry-after": "86400" } });
+
+  /** Each place: the item, its button, what turns the press away and the line. The page asks for a picture once by itself first (`askedAlone`). */
+  const PLACES = [
+    { place: "Check now", item: detail(), button: "Check now", refusal: dayLimit, words: /^You've reached today's limit for loading items\. It works again from /, askedAlone: false },
+    { place: "Show all", item: detail({ ...LINK, text: { start: "word ".repeat(300), more: true } }), button: "Show all of the text from the page", refusal: dayLimit, words: /^You've reached today's limit for loading items\. It works again from /, askedAlone: false },
+    { place: "the picture's Try again", item: detail(IMAGE), button: "Try again to show the image", refusal: dayLimit, words: /^You've reached today's limit for loading images\. It works again from /, askedAlone: true },
+    { place: "the picture's Try again, at the image allowance", item: detail(IMAGE), button: "Try again to show the image", refusal: overAllowance, words: /^Your image allowance for this month is reached\. This image loads again from /, askedAlone: true },
+  ];
+  type Place = (typeof PLACES)[number];
+
+  const page = (item: ItemDetail, mode: "visible" | "hidden" = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item })));
+  const lineOf = ({ words }: Place) => screen.getByText(words).closest("p")!;
+  /** The alert region in the line's section. */
+  const regionOf = (place: Place) => lineOf(place).closest("section")!.querySelector('[role="alert"]')!;
+
+  /** The page with the place's button pressed and its answer waiting. */
+  async function pressed({ item, button: name, askedAlone }: Place) {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const view = render(page(item));
+    if (askedAlone) await network.answer(new Response("down", { status: 500 }));
+    const button = screen.getByRole("button", { name });
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(button);
+    return { network, view, button };
+  }
+
+  describe.each(PLACES)("$place", (place) => {
+    it.each([
+      ["on the button", () => {}],
+      ["on nothing", (button: HTMLElement) => button.blur()],
+    ])("focus still %s moves to the line in the task that takes the button away, and no alert says the line too", async (_where, move) => {
+      const { network, button } = await pressed(place);
+      move(button);
+      const focused = await focusWhenGone(button, () => network.release(place.refusal()));
+      const line = lineOf(place);
+      expect(focused).toBe(line);
+      expect(document.activeElement).toBe(line);
+      expect(line.getAttribute("tabindex")).toBe("-1");
+      expect(line.closest('[role="alert"]')).toBeNull();
+      expect(regionOf(place).children).toHaveLength(0);
+      // 8px under what is above it, as in the region, which is empty and so not drawn.
+      expect(line.parentElement!.className).toBe("mt-2");
+      expect(line.parentElement!.previousElementSibling).toBe(regionOf(place));
+    });
+
+    it("focus moved elsewhere while the press waited stays there, and the alert says the line", async () => {
+      const { network, button } = await pressed(place);
+      const elsewhere = screen.getByRole("button", { name: "Delete item" });
+      elsewhere.focus();
+      const focused = await focusWhenGone(button, () => network.release(place.refusal()));
+      expect(focused).toBe(elsewhere);
+      expect(document.activeElement).toBe(elsewhere);
+      expect([...regionOf(place).children]).toEqual([lineOf(place)]);
+      expect(regionOf(place).className).toContain("mt-2");
+      expect(lineOf(place).hasAttribute("tabindex")).toBe(false);
+    });
+
+    it("the line takes focus once, and not when the page is left and shown again", async () => {
+      const { network, view, button } = await pressed(place);
+      await focusWhenGone(button, () => network.release(place.refusal()));
+      expect(document.activeElement).toBe(lineOf(place));
+      view.rerender(page(place.item, "hidden"));
+      // As the browser does for what is no longer drawn.
+      lineOf(place).blur();
+      await act(async () => view.rerender(page(place.item)));
+      expect(lineOf(place)).toBeTruthy();
+      expect(document.activeElement).toBe(document.body);
+    });
+  });
+
+  it("the day's line for a picture the page asked for by itself takes no focus, and the alert says it", async () => {
+    const network = heldFetch();
+    render(page(detail(IMAGE)));
+    expect(document.activeElement).toBe(document.body);
+    await network.answer(dayLimit());
+    const line = lineOf(PLACES[2]);
+    expect(document.activeElement).toBe(document.body);
+    expect(line.parentElement).toBe(pictureLine());
+    expect(line.hasAttribute("tabindex")).toBe(false);
+  });
+});
+
 // docs/DESIGN.md, "Image allowance (USE-166)", sections 3 to 5: an image
 // while the account's image allowance for the month is reached.
 describe("an image while the image allowance is reached", () => {
