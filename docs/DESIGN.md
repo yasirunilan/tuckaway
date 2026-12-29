@@ -1191,6 +1191,25 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Button, outlined danger.** The outlined button with its label and its 20px icon in `danger` instead of `accent`; border `border-strong`, transparent fill, at least 3.25rem (52px) tall, `body-sm` weight 500, 10px radius. Hover and pressed: `sunken` fill, and pressed it also shrinks (**Press**). Focus: the usual 2px `accent` outline. Label contrast 6.9 to 1 light, 9.1 dark. It opens the confirmation of an action that cannot be undone, and is used twice: "Delete item" at the end of the item page (USE-45) and "Delete account" at the end of Settings (USE-105).
 
+**"Try again" for something that couldn't be read** (USE-250). In Settings, on the import page and on the export page, a part that couldn't be read shows its line and an outlined "Try again" that reads it again. Focus never falls to the page from the press to the answer, by USE-240's rule. It moves only if it is on "Try again", or where the press put it, and focus moved elsewhere meanwhile stays there. An answer that comes after the page was left moves nothing, then or when the page is shown again. Focus moves in the same task as the change, before anything is painted.
+
+* **While it waits.** Where "Try again" stays, marked busy, it keeps focus, as a **Busy button** does. Where something else takes its place, focus goes to the heading of what is loading, without scrolling the page.
+* **Another failure, or a busy answer,** brings the line and "Try again" back, and focus is on "Try again". On export, the day's line comes without a button ([Limits](#limits-use-100-use-101-use-102-use-116-use-189)), and the `h1` keeps focus.
+* **Signed out, in Settings and on the import page.** "Sign in again" takes the place of "Try again", and focus moves to it. The message above it is read out as today. As on home, the link isn't inside the alert, so it isn't read twice. It looks as it does today.
+* **What was read takes its place,** and focus moves to it:
+
+| "Try again" | While it waits | Once it has read |
+|---|---|---|
+| Settings, "Don't analyze new items" | The switch's empty block takes its place, so focus goes to the "What's sent to an AI provider" heading | The switch |
+| Settings, limits | Stays, reading "Loading…" | The first row of the limits (`tabindex="-1"`, no outline) |
+| Settings, capture tokens | Stays, busy | The first token row, with the outline it shows after a revoke. With no tokens, the "No tokens yet." line (`tabindex="-1"`, no outline). On the review account, which shows no line, the "Capture tokens" heading |
+| Settings, the authenticator app | Stays, busy | "Turn on" or "Turn off". On the review account, which has no "Turn on", the "Sign-in" heading |
+| Import, the setting for new items | Stays, reading "Loading…" | The "Don't analyze" switch |
+| Export, counting | The counting line takes its place, so focus goes to the `h1`, as on arrival | The `h1` keeps focus, as on arrival |
+
+* **These already keep focus, and don't change.** The setup sheet's "Try again" sends focus to the sheet's heading, whatever the answer. Import's "Try 9 again" reads "Checking…" and then sends focus to the heading. Export's "Try again", "Try part 3 again" and "Try the 2 again" send focus to the `h1` as the build starts. "Try now", on import and on export, is the same button as "Pause", "Resume" or "Cancel export", so focus stays on it.
+* **Another account.** In Settings the out-of-date notice takes the screen (USE-248). Import and export show their own stopped view, with focus on its heading.
+
 **Busy button.** One rule for every button that shows a busy label, such as "Saving…", "Signing in…" or "Loading…" (USE-239):
 
 * **Marked busy, never `disabled`.** From the press until the answer, the button has `aria-disabled="true"`. It never gets the `disabled` attribute, which takes focus off a button and drops it to the page.
@@ -3380,7 +3399,7 @@ The Switch component (Components) as a settings row, in the "Don't analyze" bloc
 - **The change is saved the moment the switch is pressed.** There is no Save button.
 - **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). The block keeps its height meanwhile (USE-322). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
 - **Loading.** The page arrives with the setting known. While the page itself loads, and after "Try again", the block shows with nothing in it, at the size it has with its words in it (USE-322). If the setting could not be read, the could-not-load line with an outlined "Try again" shows in its place. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
-- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
+- **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it. While it reads, focus is on the "What's sent to an AI provider" heading, and another failure puts it back on "Try again" (USE-250, **"Try again" for something that couldn't be read** in [Components](#components)).
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
 ### The line about searching (USE-55)
@@ -3782,6 +3801,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 - Finished, Stopped, Signed out, Account changed: focus goes to the `h1`, whose text has changed.
 - Each confirmation is an alert dialog: focus starts on the safe button and returns to the control that opened it when it closes without acting.
 - "Show all 312" moves focus to the first newly shown row.
+- The setting's "Try again" keeps focus while it reads, and once the setting is read, focus moves to the "Don't analyze" switch (USE-250, **"Try again" for something that couldn't be read** in [Components](#components)).
 - Tab order: wordmark, "Back", the switch (before start), the buttons in page order, then the failure lists.
 
 ### Phone, desktop, 320px and 200% text
@@ -5098,6 +5118,7 @@ One polite status region and one alert region, as on the import page. Nothing el
 - On arrival, focus goes to the `h1` (tabindex -1, no visible outline).
 - Shown again by Back, Forward or a link, the page counts afresh: focus goes to the `h1` once counting is drawn, as on arrival, whatever state was left, Done or a build included (USE-149).
 - Counting finished: focus stays where it is; the status region says so.
+- Counting's "Try again": focus goes to the `h1` as counting is drawn, as on arrival, and stays there once it has counted. Another failure puts it back on "Try again" (USE-250, **"Try again" for something that couldn't be read** in [Components](#components)).
 - "Start export", "Build part n", "Try part n again", "Try the 3 again": focus goes to the `h1`, whose text has changed.
 - **A part becomes ready:** focus goes to "Save part n of M". It is the only thing to do, its name says what it does, and the status region has just said why.
 - After "Save part n of M": focus goes to "Build part n+1 of M" (Part saved), or to the `h1` "Export finished" (Done).
@@ -5760,7 +5781,7 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 | Off | Stitch: Settings - Sign-in, authenticator app off |
 | On | Line 2 "On since {date}", the "on" paragraph, "Turn off", the new phone line and the disclosure |
 | Could not read whether it is on | In place of line 2, the paragraph and the button: the error line (16px error icon, `label`, `danger`) "Couldn't check whether the authenticator app is on. Check your connection and try again.", then an outlined "Try again" 12px below, as wide as its label, with the accessible name "Try again to check the authenticator app". Never drawn as Off |
-| "Try again" while it asks | "Try again" is `aria-disabled` and keeps focus |
+| "Try again" while it asks | "Try again" is `aria-disabled` and keeps focus. Once it has read the state, focus moves to "Turn on" or "Turn off" (USE-250) |
 | "Try again" found the session gone | The house message, "You've been signed out. Sign in again to continue.", and the text link "Sign in again" |
 | Just turned on, just turned off, setup cancelled | The state, with its done line. Stitch: Settings - Sign-in, authenticator app on, just turned on |
 | Out of date | Home's notice replaces the page, as today |

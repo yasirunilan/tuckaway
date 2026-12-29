@@ -6,6 +6,7 @@ import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { SaveProvider } from "../save-provider";
 import { ExportScreen } from "./export-screen";
 
@@ -383,5 +384,82 @@ describe("counting while Tuckaway is busy (USE-226)", () => {
     act(() => screen.getByRole("button", { name: "Try again" }).click());
     await until(() => screen.queryByText(BUSY_EXPORT_COUNT_TEXT) === null && screen.queryByRole("button", { name: "Try again" }) !== null);
     expect(screen.getByText("Couldn't count what you've saved. Something went wrong on our side. Try again.").closest("p")!.className).toContain("text-danger");
+  });
+});
+
+// USE-250, docs/DESIGN.md, Components: the counting line takes the place of
+// "Try again", so focus goes to the page's heading, as on arrival, and comes
+// back to "Try again" if that comes back. Each move is in the task that takes
+// away what had focus.
+describe('"Try again" after a count that failed, and where focus goes (USE-250)', () => {
+  const heading = () => screen.getByRole("heading", { level: 1 });
+  const tryAgain = () => screen.getByRole("button", { name: "Try again" });
+  const countingLine = () => screen.getByText("Counting what you've saved…").closest("p")!;
+  const FAILURE = () => Response.json({ error: "unavailable" }, { status: 503 });
+  // A slow-down for the day: its line comes with no button.
+  const DAY = () => Response.json({ error: "slow_down", retryAfter: 6 * 60 * 60 }, { status: 429, headers: { "retry-after": String(6 * 60 * 60) } });
+  let waiting: ((response: Response) => void)[];
+
+  /** The count failed on arrival, and "Try again" was pressed: the next count waits for the test. */
+  async function pressed() {
+    waiting = [];
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) =>
+      String(input) === "/api/export" ? new Promise<Response>((resolve) => waiting.push(resolve)) : Promise.reject(new Error(`unexpected request ${String(input)}`)),
+    );
+    render(page("visible"));
+    await settle();
+    await act(async () => waiting.shift()!(FAILURE()));
+    await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+    const button = tryAgain();
+    act(() => button.focus());
+    const focused = await focusWhenGone(button, () => button.click());
+    expect(waiting).toHaveLength(1);
+    return { focused };
+  }
+  const answer = (response: () => Response) => () => waiting.shift()!(response());
+
+  it("goes to the heading in the task that puts the counting line in its place", async () => {
+    const { focused } = await pressed();
+    expect(focused).toBe(heading());
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it.each([
+    ["once it has counted", () => Response.json(plan)],
+    ["when the answer is the day's line, which has no button", DAY],
+    // These two draw the heading afresh.
+    ["when there is nothing to export", () => Response.json({ ...plan, items: 0 })],
+    ["when signed out", () => Response.json({ error: "signed_out" }, { status: 401 })],
+  ])("stays on the heading %s", async (_name, response) => {
+    await pressed();
+    const focused = await focusWhenGone(countingLine(), answer(response));
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(focused).toBe(heading());
+    await settle(100);
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it.each([
+    ["another failure", FAILURE],
+    ["a busy answer", () => sessionBusyResponse()],
+  ])('goes back to "Try again" after %s', async (_name, response) => {
+    await pressed();
+    const focused = await focusWhenGone(countingLine(), answer(response));
+    expect(focused).toBe(tryAgain());
+    expect(document.activeElement).toBe(tryAgain());
+  });
+
+  it("stays where it was moved while it counted, after another failure", async () => {
+    await pressed();
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      act(() => elsewhere.focus());
+      const focused = await focusWhenGone(countingLine(), answer(FAILURE));
+      expect(focused).toBe(elsewhere);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
   });
 });
