@@ -523,12 +523,13 @@ describe("the guide of an empty library, when home is turned away", () => {
     expectWait(above.querySelector("p"), DAY_TEXT);
   });
 
-  it("gives focus back to the guide's own link, moved clear of the Save button only when the line is above it", async () => {
+  it("gives focus back to the guide's own link, moved clear of the Save button, and goes back to the place it was left at only without the line above it", async () => {
     const moved = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    const placed = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
     const network = server(PAGE([]), MINUTE);
     const view = render(home("visible", EMPTY));
     const link = () => [...document.querySelectorAll<HTMLElement>("main a")].find((a) => a.getAttribute("href") === "/import")!;
-    for (const calls of [0, 1]) {
+    for (const calls of [1, 2]) {
       noteLeftBy("/import");
       await leave(view, EMPTY);
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -537,10 +538,12 @@ describe("the guide of an empty library, when home is turned away", () => {
       await network.answer();
       expect(document.activeElement).toBe(link());
       expect(moved).toHaveBeenCalledTimes(calls);
+      expect(placed, "the place it was left at").toHaveBeenCalledTimes(1);
     }
-    expect(moved.mock.contexts).toEqual([link()]);
+    expect(moved.mock.contexts).toEqual([expect.any(HTMLAnchorElement), link()]);
     expect(moved).toHaveBeenCalledWith({ block: "nearest", inline: "nearest", behavior: "instant" });
     moved.mockRestore();
+    placed.mockRestore();
   });
 
   it("puts the line in afresh when home is turned away again", async () => {
