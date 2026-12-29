@@ -13,11 +13,13 @@ import {
   noteGone,
   noteLeftBy,
   noteOpened,
+  notePictureShape,
   noteSeen,
   noticeShown,
   openedFromList,
   openedToKeep,
   noteHomeRead,
+  pictureShapeFor,
   replacementPath,
   resetOpened,
   seenFor,
@@ -267,6 +269,66 @@ describe("what a row hands the item page at a tap", () => {
     // The tap on the server kept nothing, and took the earlier one away as every tap does.
     expect(handOffFor(ID2)).toBeNull();
     expect(handOffFor(ID)).toBeNull();
+  });
+});
+
+describe("the shape of a picture shown in this visit (USE-338)", () => {
+  beforeEach(resetOpened);
+
+  it("is for that item only, the last one noted", () => {
+    notePictureShape(ID, 180, 400);
+    expect(pictureShapeFor(ID)).toEqual({ width: 180, height: 400 });
+    expect(pictureShapeFor(ID2)).toBeNull();
+    notePictureShape(ID, 1080, 2400);
+    expect(pictureShapeFor(ID)).toEqual({ width: 1080, height: 2400 });
+  });
+
+  it.each([
+    [0, 0],
+    [0, 400],
+    [180, 0],
+    [-1, 400],
+    [180.5, 400],
+    [180, Number.NaN],
+    [Number.POSITIVE_INFINITY, 400],
+  ])("is not noted from sides of %s by %s, and keeps the one before", (width, height) => {
+    notePictureShape(ID, width, height);
+    expect(pictureShapeFor(ID)).toBeNull();
+    notePictureShape(ID, 3, 4);
+    notePictureShape(ID, width, height);
+    expect(pictureShapeFor(ID)).toEqual({ width: 3, height: 4 });
+  });
+
+  it("is not noted for an id that is not a UUID", () => {
+    for (const id of ["", "not-an-id", `${ID}/../x`]) {
+      notePictureShape(id, 180, 400);
+      expect(pictureShapeFor(id)).toBeNull();
+    }
+  });
+
+  it("stays through taps on other rows and steps through history, unlike the heading", () => {
+    notePictureShape(ID, 180, 400);
+    noteOpened(ID, row(ID, { heading: "Made up" }));
+    noteOpened(ID2);
+    go("/", true);
+    expect(pictureShapeFor(ID)).toEqual({ width: 180, height: 400 });
+  });
+
+  it("is never given out on the server, nor kept from a call there", () => {
+    notePictureShape(ID, 180, 400);
+    const browser = window;
+    vi.stubGlobal("window", undefined);
+    expect(pictureShapeFor(ID)).toBeNull();
+    notePictureShape(ID2, 180, 400);
+    vi.stubGlobal("window", browser);
+    expect(pictureShapeFor(ID2)).toBeNull();
+    expect(pictureShapeFor(ID)).toEqual({ width: 180, height: 400 });
+  });
+
+  it("is forgotten with everything else", () => {
+    notePictureShape(ID, 180, 400);
+    resetOpened();
+    expect(pictureShapeFor(ID)).toBeNull();
   });
 });
 
