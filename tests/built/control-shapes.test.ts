@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { PAGE_SIZE } from "@/lib/items/list";
@@ -352,12 +354,14 @@ describe("shapes", () => {
   }, 60_000);
 
   it.each(SCREENS)("a text button's fill reaches 8px past its label, which doesn't move, on $name", async (screen) => {
-    const tab = await open(screen, `/items/${user.itemId}`, `Boolean(${ITEM})`);
+    // The page for an address with no item: its one link is drawn as a text button.
+    const link = `document.querySelector('main a[href="/"]')`;
+    const tab = await open(screen, `/items/${randomUUID()}`, `Boolean(${link})`);
     const read = await tab.run(`(() => {
-      const copy = ${button("Copy link")};
+      const link = ${link};
       const words = document.createRange();
-      words.selectNodeContents(copy);
-      const [box, label, column] = [copy.getBoundingClientRect(), words.getBoundingClientRect(), document.querySelector("main h1").getBoundingClientRect()];
+      words.selectNodeContents(link);
+      const [box, label, column] = [link.getBoundingClientRect(), words.getBoundingClientRect(), document.querySelector("main h1").getBoundingClientRect()];
       return { left: label.left - box.left, right: box.right - label.right, inLine: label.left - column.left };
     })()`) as { left: number; right: number; inLine: number };
     const past = 8 * (screen.percent / 100);

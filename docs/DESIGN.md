@@ -232,7 +232,8 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * the same press, shapes and app icon on the two pages drawn without the app, the worker's offline page and the busy page (USE-341);
   * the "Don't analyze" block on all three switches, and the heading "What's sent to an AI provider" in Settings (USE-322);
   * moment 15: a waiting row on home fills in by itself (USE-336);
-  * site tiles and 64px pictures (USE-323).
+  * site tiles and 64px pictures (USE-323);
+  * the item page's title, buttons and tags (USE-321).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -248,7 +249,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 5. Home in date groups instead of one "Recent" list (A4). USE-319. This needs new words (A8).
 6. The app icon tile beside the wordmark in the top bar and above the sign-in form, and a gear before "Settings" (A3, A5). USE-315.
 7. Single screens (A5):
-   * the item page's title, buttons and tags (USE-321);
+   * the item page's title, buttons and tags (built in USE-321);
    * a block around each "Don't analyze" switch: in the add sheet, at the top of Settings and on the import page (USE-322);
    * a tinted block for the AI note on the empty home, and the ways to save as steps (USE-316);
    * an icon on search's reason line (USE-317);
@@ -271,7 +272,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 | Token | Use | Light | Dark |
 |---|---|---|---|
 | `tile` | A link's site tile (built in USE-323) | `#EDE6DA` | `#2E2924` |
-| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
+| `accent-tint` | Tag chips (built in USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
 
 In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
 
@@ -310,13 +311,13 @@ Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the t
 
 `display`, `wordmark`, `body`, `body-sm`, `meta` and `code` don't change.
 
-**Shape.** Built in USE-320. The site tile, the "Don't analyze" block, the AI note block and the tag chips take these corners with the issues that build them.
+**Shape.** Built in USE-320. The site tile, the "Don't analyze" block and the AI note block take these corners with the issues that build them. A tag chip has its own (A3).
 
 | Token | Before | Refined | Where |
 |---|---|---|---|
 | `--radius-control` | 6px | **10px** | Everything that uses it today (fields, buttons, thumbnails), and the site tile, the "Don't analyze" block, the AI note block and the skeleton square |
 | `--radius-sheet` | 12px | **20px** | The sheet's top corners and the desktop dialog's corners |
-| Pill | – | `rounded-full` | The search box and its clear button, the floating Save button, tag chips and the sheet's handle. The switch is fully rounded already |
+| Pill | – | `rounded-full` | The search box and its clear button, the floating Save button and the sheet's handle. The switch is fully rounded already |
 
 Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar, the checkbox and "Continue with Google".
 
@@ -407,7 +408,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Pictures fading in (moment 8) | USE-312 | They show at once |
 | Messages fading in (moment 14) | USE-312 | They show at once |
 | Pictures at 64px, and the site tile | Built in USE-323 | Nothing moves: a tile is there from the first paint |
-| The tag chip | USE-321 | Nothing moves |
+| The tag chip | Built in USE-321 | Nothing moves |
 | The Save pill's shape | Built in USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
 | A swiped row settling (moment 13) | Built in USE-318 | It follows the finger, then goes to where it settles at once |
@@ -509,7 +510,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * A text button's pressed fill reaches 8px past its label and icon on each side, without moving them. A control beside it sits at least 16px from the label, so the fill and the focus ring stay clear of it.
 * The pressed state is moment 3 in A6. Hover keeps the colours it had. Its fill fades in and out over 100ms, as a press does, except on "Continue with Google". Disabled and busy stay as they are. Built in USE-309: **Press** under [Components](#components).
 * "Continue with Google" grows with the outlined button to 3.25rem. It keeps its 4px corners, which are Google's rectangular shape ([Continue with Google (USE-119)](#continue-with-google-use-119)).
-* **Two buttons side by side stack when they don't fit.** The only pair A adds is on the item page (A5).
+* **Two buttons side by side stack when they don't fit.** The only pairs A adds are on the item page (A5).
 
 **Save button** (floating; the pill built in USE-320, the press in USE-309). Fully rounded. Its height, padding, icon, place and keep-clear rules stay. Pressed: moment 3.
 * From 768px, the Save button in the top bar is a full pill too. It grows from 44px to 3rem tall, as every control does, and keeps its 16px side padding, 20px plus icon and `body-sm` label. The bar's 56px minimum height holds it.
@@ -534,10 +535,10 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The focus ring is the usual 2px `accent` outline with a 2px offset, around the whole block. There is none on the switch's track. A switch with no block, such as the import page's "Also import the N that weren't in it", keeps the ring around its track.
 * For contrast on `sunken`, see A2. Each block's place and states are in A5: the add sheet, Settings and the import page.
 
-**Tag chip** (new; USE-321).
+**Tag chip** (built in USE-321).
 * On the item page each tag is a pill:
   * at least 2rem tall, with 12px side padding;
-  * `accent-tint` fill, fully rounded, no border;
+  * `accent-tint` fill, 1rem corners, no border. A chip of one line is then fully rounded, and a taller one keeps the same corner;
   * text in `label` size, weight 400, `foreground`;
   * 8px between chips, across and down.
 * They are words, not controls. They are not links or buttons, not in the tab order, have no hover or pressed state, keep the default cursor, and do nothing when tapped, which is what tags do on this page today.
@@ -545,7 +546,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * A long tag wraps inside its chip, which grows taller. Each tag sets its own reading direction. At 200% text the chips grow with their text and wrap onto new lines.
 * A's render draws the chip text in `accent`. The spec uses `foreground`, because in this app `accent` text means a link or a button.
 * The edit sheet's tags (USE-50) are a different part. Each has a remove cross, so they are controls, not chips. They keep their look, with 10px corners and 48px crosses.
-* po111 chose the chips in USE-321. When USE-321 lands, it changes the two lines that say tags are never styled as controls (in [Accessibility checks](#accessibility-checks) and the item page's tags) to: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
+* po111 chose the chips in USE-321, and the lines that said tags are never styled as controls changed with it.
 
 **Skeleton row.** A 64px `sunken` square with 10px corners (was 56px) (built in USE-323). The bars are as today. Moment 9 adds a moving band (USE-312). The stand-in for the first date group's label is in A4 (USE-319).
 
@@ -652,13 +653,14 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * The icon is `aria-hidden`. TalkBack reads the line once, as today.
 * Results stay one ranked list, with no groups.
 
-**Item page** (USE-321, with the title's size built in USE-314).
+**Item page** (built in USE-321, with the title's size in USE-314).
 * The title is an `h1` in `heading`, now 24px, `foreground`. It is the largest and darkest thing on the page.
 * The link block:
-  * "Open link" (primary) and "Copy link" sit side by side, 16px under the address. "Copy link" becomes an outlined button, 3.25rem. Each takes half the column, 12px apart.
+  * "Open link" (primary) and "Copy link" sit side by side, 16px under the address. "Copy link" becomes an outlined button, 3.25rem. Each takes half the column, 12px apart. This holds at every width.
   * They stack, with "Copy link" full width 12px below a full-width "Open link", when either button's widest label doesn't fit its half on one line. For the first that is "Open link" with its icon, or the host that USE-57 puts on it. For the second it is "Couldn't copy". So the layout never changes when "Copy link" reads "Copied" or "Couldn't copy".
   * At 320px with 200% text they stack.
-  * USE-57's second part keeps its outlined "Open" and "Copy address", now 3.25rem.
+  * USE-57's second part has an outlined "Open" and an outlined "Copy address", both 3.25rem. They follow the same rule as the first pair, and each pair decides for itself. For this pair the widest labels are "Open" with its host and icon, and the wider of "Copy address" and "Couldn't copy".
+  * When an address can't be opened, its copy button stands alone, full width, 16px under the line that says so.
 * A link shows no picture. A's render 05 draws a large one, which the app doesn't have.
 * The section labels are in `label` (A3). Tags are chips (A3).
 * The image block's picture gets 10px corners and fades in (moment 8, USE-312).
@@ -819,7 +821,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 6 | USE-320, built | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
 | 7 | USE-323, built | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
-| 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
+| 9 | USE-321, built | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
 | 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
 | 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
 | 12 | USE-316, built | The empty home | A5's empty home | Yes | – |
@@ -2671,10 +2673,10 @@ For link items, in every status. It is where the owner sees where the link reall
 |---|---|
 | Host | Alone on a line, `body` (16px), weight 500, `foreground`. It is the host of the saved address as the browser's address parser reads it, never a guess from the text. The whole host is shown, every label of it, with `www.` and a port if the address has one. It is never shortened; it wraps and breaks anywhere. A host with letters outside ASCII is shown in its `xn--` form, so look-alike letters cannot pass for a known name |
 | Address | 4px below, `meta`, `muted`, plain text, wraps and breaks anywhere. It is not a link and not underlined. An address that can be opened is shown as the browser reads it, which is the address "Open link" leads to; one that cannot be opened is shown exactly as saved. Over 200 characters: the first 200, then "…", then the underlined text button "Show full address", which becomes "Show less" |
-| Open link | 16px below. A primary button, full width on a phone: "Open link" and a 16px external-link icon after the label. It is a link element: new tab, no opener, no referrer |
-| Copy link | 4px below. A text button in `accent`. Copies the address the address line shows, in full: for an address that can be opened, the one "Open link" leads to; otherwise the address exactly as saved. The label reads "Copied" for 2 seconds, then returns |
+| Open link | 16px below. A primary button, in the left half of the column beside "Copy link", 12px apart. When they don't fit, they stack at full width ([A5](#a5-screen-by-screen)): "Open link" and a 16px external-link icon after the label. It is a link element: new tab, no opener, no referrer |
+| Copy link | Beside "Open link", in the right half, or 12px below it when they stack. An outlined button, at least 3.25rem tall. Copies the address the address line shows, in full: for an address that can be opened, the one "Open link" leads to; otherwise the address exactly as saved. The label reads "Copied" for 2 seconds, then returns |
 
-An address that is not `http` or `https`, or that the parser cannot read: no host line and no "Open link" button. The address shows as text, and under it one line in `meta`, `muted` says it cannot be opened. "Copy link" stays. Not rendered.
+An address that is not `http` or `https`, or that the parser cannot read: no host line and no "Open link" button. The address shows as text, and under it one line in `meta`, `muted` says it cannot be opened. "Copy link" stands alone, outlined and full width, 16px below that line. Not rendered.
 
 The address line shows the host in the same form as the host line, including `xn--`. The two lines never show different spellings of one host.
 
@@ -2769,7 +2771,7 @@ A picture whose file won't open still turns the whole page into "This item can't
 |---|---|
 | Your note | `body` (16px), `foreground`. Line breaks kept |
 | Summary | `body`, `foreground`. 8px below, one line in `meta`, `muted`: the "written automatically" line |
-| Tags | `body-sm` (15px), `foreground`. Plain words separated by " · ", wrapping, with the row's wrap rule for the separator. In markup a list, so a screen reader says how many there are. They are not buttons, links, chips or pills, and nothing about them suggests they can be pressed |
+| Tags | Chips ([Tag chip](#a3-components)): `label` size, weight 400, `foreground`, on `accent-tint`, 8px apart across and down, wrapping onto new lines. In markup a list, so a screen reader says how many there are. Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap |
 | Text from the page, Text in the image | `body-sm`, `foreground`, line height 1.5. Line breaks kept. Not monospaced |
 
 Every block of saved text sets its own reading direction from its content, and long unbroken strings break instead of widening the page. All of it can be selected and copied.
@@ -2884,7 +2886,7 @@ The not-found page has no "Back", because it must look the same whether a missin
 
 ### Desktop
 
-Not rendered. From 768px the page sits in the same 640px centred column as home. "Open link" is as wide as its label, at least 12rem, left aligned. The picture box is at most 70% of the window height. The full-size view covers the whole window. Everything else is the same.
+Not rendered. From 768px the page sits in the same 640px centred column as home. "Open link" and "Copy link" each take half the column, as on a phone. The picture box is at most 70% of the window height. The full-size view covers the whole window. Everything else is the same.
 
 ### Do not approximate
 
@@ -6208,7 +6210,7 @@ Copy in the tables is exact. `{n}` is a number in digits, with a comma for thous
 - **One control for both, under the header, in every status.** "Edit title and tags" sits directly under the title and its metadata, so the way to fix a title is beside the title, and its words say the tags are fixed there too. It is there for ready, pending, failed and not-analyzed items alike: the owner may want to name an item the AI never read. Never on home rows or search rows: a row is one link (USE-32).
 - **A sheet, not editing in place.** The title is at the top of the page and the tags far below it. One sheet holds both, with "Save" at the bottom, in thumb reach. It is the house Sheet, as for saving and for tokens.
 - **The owner's words are marked by one quiet line.** "You edited the title and tags." in the header, like the token line "Added with …". Months later it says which words are the owner's, and why "Try again" did not change a title they wrote. "Written automatically. It may be wrong." stays under the summary only.
-- **Tags are plain words in the sheet, as on the page.** Only the small cross after each tag is a control. No chips and no pills anywhere.
+- **Tags are plain words in the sheet,** not the chips the page shows. Only the small cross after each tag is a control.
 - **Checked before sending, in plain words.** Checks run when a tag is added and when "Save" is pressed. Each message says exactly what is wrong: the empty title, the number of characters, or the one character a tag can't use. Never a list of allowed characters or ranges.
 - **Leaving without "Save" changes nothing and asks nothing.** "Cancel", the close button, Escape and a tap on the scrim close the sheet and drop the changes. What is lost is a few words; a "Discard changes?" question would add a step to every cancel.
 - **Nothing in the sheet mentions analysis, limits or credit.** One line says the opposite: changes are never sent to an AI provider.
@@ -6295,7 +6297,7 @@ Today the tags section shows on ready, analyzed items only. It now shows wheneve
 | Image | 1, 3, 5, 6, 7, 8 | 1, 2, 3, 5, 7 | 1, 2, 3, 5, 7 | 1, 3, 5, 7, 9 |
 | Note | 1, 5, 6, 7 | 1, 2, 5, 7 | 1, 2, 5, 7 | 1, 5, 7, 9 |
 
-"Delete item" (10) ends every column, as today. The tags section is as [Text sections](#text-sections) has it: plain words separated by " · ", a list named "Tags", nothing that looks pressable.
+"Delete item" (10) ends every column, as today. The tags section is as [Text sections](#text-sections) has it: chips, in a list named "Tags", and nothing that looks pressable.
 
 #### Words that change with the owner's title and tags
 
@@ -6556,7 +6558,7 @@ No other new components. The sheet is the Sheet; the add field is the Text field
 ### 11. Do not approximate
 
 - One control, "Edit title and tags", under the header, in every status of a loaded item, and nowhere else: not on rows, not in a menu.
-- Tags stay plain words on the page and in the sheet. Only the cross after a tag is a control, and its name is "Remove" and the tag.
+- Tags are chips on the page and plain words in the sheet. They are words, not controls, in both. Only the cross after a tag in the sheet is a control, and its name is "Remove" and the tag.
 - Tags turn lower case as they are added, before saving, and the helper says so first.
 - Enter in the title field never saves. Backspace never removes a tag.
 - Messages say exactly what is wrong, with the number or the character, and never list allowed characters or ranges.
@@ -6637,14 +6639,14 @@ In order, after the hidden `h2` "Link", in one column, left aligned:
 |---|---|
 | Saved host | As built: `body` weight 500, `foreground`, from the saved address's own parse |
 | Saved address | As built: 4px below, `meta`, `muted`, `dir="ltr"`, the 200-character collapse |
-| Open, saved | 16px below. The primary button, as built, but its visible label is "Open " and the saved host, then the 16px external-link icon. Full width on a phone |
-| Copy link | 4px below. Text button "Copy link", as built. Copies the saved address as the line shows it |
-| Lead-in | 20px below "Copy link". An `h3` in `label` (14px), weight 500, `muted`: "When Tuckaway read this link, it led to:" |
+| Open, saved | 16px below. The primary button, as built, but its visible label is "Open " and the saved host, then the 16px external-link icon. In the left half of the column beside "Copy link", or full width when they stack, as in the [Link block](#link-block) |
+| Copy link | Beside "Open", in the right half, or 12px below it when they stack. Outlined, as in the [Link block](#link-block). Copies the saved address as the line shows it |
+| Lead-in | 20px below the first pair of buttons. An `h3` in `label` (14px), weight 500, `muted`: "When Tuckaway read this link, it led to:" |
 | Final host | 8px below. `body` weight 500, `foreground`, from the final address's own parse: the whole host, `www.` and all, in its `xn--` form when it has letters outside ASCII, never shortened, wraps anywhere |
 | Final address | 4px below. `meta`, `muted`, `dir="ltr"`, wraps anywhere. Shown as the browser reads it, from the same parse as the final host. Over 200 characters it collapses as the saved one does, on its own |
 | Caveat | 8px below. `meta`, `muted`: "Opening the link yourself may lead somewhere else." |
-| Open, final | 16px below. Button, outlined: transparent, 1px `border-strong`, `accent` label in `body-sm` weight 500, 10px radius, at least 3.25rem (52px) tall and growing with its label. Visible label "Open " and the final host, then the 16px external-link icon. Full width on a phone. A link element: new tab, no opener, no referrer |
-| Copy address | 4px below. Text button "Copy address". Copies the final address in full, as its line shows it |
+| Open, final | 16px below. Button, outlined: transparent, 1px `border-strong`, `accent` label in `body-sm` weight 500, 10px radius, at least 3.25rem (52px) tall and growing with its label. Visible label "Open " and the final host, then the 16px external-link icon. In the left half beside "Copy address", or full width when they stack. This pair decides for itself, whatever the first pair does. A link element: new tab, no opener, no referrer |
+| Copy address | Beside "Open", in the right half, or 12px below it when they stack. Outlined, at least 3.25rem tall. Copies the final address in full, as its line shows it |
 
 Then the usual hairline and the next block.
 
@@ -6660,13 +6662,13 @@ When the two hosts are the same (a redirect from `http` to `https`, or to anothe
 | Same, or no final address (`finalUrl` is null) | The link block exactly as built in USE-21: no lead-in, no second host, the button reads "Open link", one "Copy link". Nothing says that there was no redirect |
 | Saved address long | It collapses as built. Its "Show full address" sits in its own line, before "Open" |
 | Final address long | It collapses on its own, with its own "Show full address" / "Show less", in its address line before the caveat. Opening one never opens the other |
-| Final address can't be opened (the page's link parse refuses it) | The lead-in, then no host line, the address exactly as stored as text, and under it in `meta`, `muted`: "This address can't be opened from here." No caveat line and no "Open" button. "Copy address" stays and copies the address as shown. The saved part is unchanged |
+| Final address can't be opened (the page's link parse refuses it) | The lead-in, then no host line, the address exactly as stored as text, and under it in `meta`, `muted`: "This address can't be opened from here." No caveat line and no "Open" button. "Copy address" stands alone, full width, 16px below that line, and copies the address as shown. The saved part is unchanged |
 | Saved address can't be opened, final can | The saved part as built for that case (text, "This address can't be opened from here.", "Copy link", no button). The final part as in the block above. Each part follows its own address |
 | Pending or failed, with a final address from an earlier read | The final part shows as in the block above. Its words are in the past tense, so they stay true while the link is read again. When a new read lands somewhere else, the page shows it after "Check now" or a reload, as for everything else on the page |
 | "Don't analyze" on | Usually no final address: a link saved with "Don't analyze" is never read, so the block is as built. If the item kept a final address from an earlier read, it shows as above: it is not AI output. The not-analyzed paragraph stays word for word; its "by its link" covers both addresses |
 | Copy done, copy failed | Each copy button on its own: "Copied" for 2 seconds, or "Couldn't copy" |
 | Phone at 320px, 200% text | Everything wraps. A 2,048-character address and a 253-character host scroll nothing sideways. Buttons grow taller |
-| Desktop, from 768px | Both "Open" buttons as wide as their labels, at least 12rem, left aligned, each under its own address. Never side by side |
+| Desktop, from 768px | As on a phone: each "Open" sits beside its own copy button, in halves of the column. The two "Open" buttons are never side by side |
 | Dark theme | The same tokens. The outlined button's border is `border-strong`, 4.7 to 1 |
 
 ### Copy
@@ -9141,7 +9143,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - A step that cannot create accounts says so to everyone, the same way, whatever address is typed.
 - Two buttons with the same visible label on one page ("Show all", "Try again") have different accessible names.
 - An accessible name that includes saved data is made of text nodes, visible or visually hidden, never of an attribute.
-- Words that are not controls, such as tags, are never styled as controls. po111 chose tag chips for USE-321 ([A3. Components](#a3-components), "Tag chip"). When USE-321 lands, this line becomes: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
+- Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap.
 - Search announces each settled result once through a polite status region: the number of matches, "No matches", or the failure. It never announces while typing and never reads the query back.
 - Content that is being replaced stays readable at full contrast until its replacement arrives; waiting is said in words ("Searching…"), not by dimming.
 - A secret shown on screen, such as a capture token, is never placed in a live region or a description, so it is not read out unasked.
