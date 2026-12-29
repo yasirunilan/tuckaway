@@ -384,7 +384,8 @@ describe.each(SWITCHES)('the "Don\'t analyze" switch %s (USE-311)', (_where, pag
     const tab = await onPage(false, percent);
     const measure = `finish();
       const input = document.getElementById(${JSON.stringify(id)});
-      const track = input.closest("label").querySelector("span[aria-hidden]");
+      // The row's own child: while a change saves, its words hold a hidden line too (USE-322).
+      const track = input.closest("label").querySelector(":scope > span[aria-hidden]");
       const t = track.getBoundingClientRect();
       const b = track.firstElementChild.getBoundingClientRect();
       return { checked: input.checked, left: b.left - t.left, right: t.right - b.right, track: [t.width, t.height], thumb: [b.width, b.height] };`;

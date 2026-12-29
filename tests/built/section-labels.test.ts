@@ -289,7 +289,7 @@ describe("Settings' section headings (USE-314)", () => {
           };
         });
       })()`)) as Record<string, unknown>[];
-      const words = ["New items", "Save from other apps", "Import", "Export", "Limits", "Capture tokens", "Sign-in", "Account"];
+      const words = ["What's sent to an AI provider", "Save from other apps", "Import", "Export", "Limits", "Capture tokens", "Sign-in", "Account"];
       expect({ label, sections }).toEqual({
         label,
         sections: words.map((words, n) => ({
@@ -306,7 +306,7 @@ describe("Settings' section headings (USE-314)", () => {
         })),
       });
     });
-    for (const words of ["New items", "Capture tokens"]) expect(await tab.accessibleName(`[...document.querySelectorAll("main h2")].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`)).toBe(words);
+    for (const words of ["What's sent to an AI provider", "Capture tokens"]) expect(await tab.accessibleName(`[...document.querySelectorAll("main h2")].find((one) => one.textContent.trim() === ${JSON.stringify(words)})`)).toBe(words);
   }, 60_000);
 });
 

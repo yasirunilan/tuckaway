@@ -81,7 +81,7 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
             typeof part === "string" ? (
               part
             ) : part.link === "skip-ai" ? (
-              // To Settings, with the "New items" heading at the top and focused.
+              // To Settings, with its "What's sent to an AI provider" heading at the top and focused.
               <Link key={index} href="/settings#new-items" prefetch={false} onNavigate={() => noteLeftBy("/settings#new-items")} className={TEXT_IN_LINE}>
                 Don&apos;t analyze new items
               </Link>

@@ -1,5 +1,6 @@
-// The "New items" section of the settings page as one value, changed by one
-// pure function. The wording is in docs/DESIGN.md, "Don't analyze by default".
+// The "What's sent to an AI provider" section of the settings page as one
+// value, changed by one pure function. The wording is in docs/DESIGN.md,
+// "Don't analyze by default".
 //
 // The rule that matters: the switch never shows a state the server does not
 // hold. While a change is on its way the switch shows where it was moved to,

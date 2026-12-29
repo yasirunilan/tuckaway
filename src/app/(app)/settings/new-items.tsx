@@ -3,8 +3,9 @@
 import { useEffect, useReducer, useRef } from "react";
 
 import { Button } from "@/components/button";
-import { Switch } from "@/components/switch";
+import { Switch, SwitchBlockLoading } from "@/components/switch";
 import { BUSY_SETTING_CHANGE_TEXT, BUSY_SETTING_LOAD_TEXT } from "@/lib/auth/busy-words";
+import { AI_NOTE_HEADING } from "@/lib/guide/ai-note";
 import { getSkipAiByDefault, setSkipAiByDefault } from "@/lib/settings/manage";
 import { changeFailedMessage, initialSkipAiSection, shownSkipAi, skipAiReducer, type SkipAiSection } from "@/lib/settings/screen";
 import { callServer } from "@/lib/tokens/call";
@@ -13,8 +14,10 @@ import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { ErrorLine, SignedOut } from "./messages";
 
-// The "New items" section: the owner's "Don't analyze new items" setting.
-// Wording and measurements in docs/DESIGN.md, "Don't analyze by default".
+// The "What's sent to an AI provider" section: the owner's "Don't analyze new
+// items" setting, on a block of its own (USE-322). Its ids and its fragment
+// keep the name it had before, "New items". Wording and measurements in
+// docs/DESIGN.md, "Don't analyze by default" and A5's "Settings".
 // The rules are in src/lib/settings/screen.ts; this draws them and makes the
 // calls. The server applies the stored setting to every save, so nothing else
 // depends on this page.
@@ -34,20 +37,25 @@ const SEARCH_SENT = "This doesn't cover searching: what you type in the search b
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /**
- * The section heading: the same style as every other on the page. Focused, without
- * an outline, after the guide's "Don't analyze new items" link (USE-107).
+ * The section heading: the same style as every other on the page, and the same
+ * words as the guide's AI note. Focused, without an outline, after that note's
+ * "Don't analyze new items" link (USE-107).
  */
 export function NewItemsHeading({ className }: { className: string }) {
   return (
     <h2 id="new-items-heading" tabIndex={-1} className={`outline-none ${className}`}>
-      New items
+      {AI_NOTE_HEADING}
     </h2>
   );
 }
 
-/** Stands in for the row while the setting is read: a `sunken` bar 56px tall. */
-export function SettingRowLoading() {
-  return <div aria-hidden="true" className="mx-4 mt-4 h-14 rounded-control bg-sunken md:mx-0" />;
+/** The setting's block with nothing in it, while the page or the setting is read. */
+export function SettingLoading() {
+  return (
+    <div className="mt-4 px-4 md:px-0">
+      <SwitchBlockLoading label={LABEL} helper={HELPER} note={NOTE} />
+    </div>
+  );
 }
 
 type NewItemsProps = {
@@ -116,7 +124,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
       <NewItemsHeading className={headingClassName} />
       {shown === null ? (
         section.load.busy ? (
-          <SettingRowLoading />
+          <SettingLoading />
         ) : (
           <div className="mt-4 px-4 md:px-0">
             <div role="alert">
@@ -144,9 +152,11 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
             label={LABEL}
             helper={HELPER}
             note={saving ? "Saving…" : NOTE}
+            noteInPlaceOf={saving ? NOTE : undefined}
             checked={shown}
             busy={saving}
             settingsRow
+            block
             onChange={(checked) => void change(checked)}
           />
           {/* Always present, so a failure is announced when it appears. */}

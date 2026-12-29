@@ -852,6 +852,7 @@ export function AnalyzeChoice({ setting, skipAi, onChange, count, children }: An
           noteDescribes
           checked={skipAi}
           settingsRow
+          block
           onChange={onChange}
         />
       </div>

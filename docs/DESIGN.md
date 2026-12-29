@@ -229,6 +229,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * moments 4 and 5 for every other sheet (USE-332);
   * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
+  * the "Don't analyze" block on all three switches, and the heading "What's sent to an AI provider" in Settings (USE-322);
   * moment 15: a waiting row on home fills in by itself (USE-336);
   * site tiles and 64px pictures (USE-323).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
@@ -498,7 +499,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * Why not `label`: Settings' paragraphs are `body-sm`, 15px, in `muted`. A 14px label in `muted` would be smaller than the text it heads. USE-296's improvement 3 allowed 14 to 28px, and A's render 09 draws these headings in the serif.
 * A 1px `border` hairline sits above each section except the first, 40px below the previous section's content. The heading sits 24px below the hairline, and the section's content starts 16px below the heading.
 * There is no hairline under a heading.
-* The first section sits 24px below the page heading, with no hairline above it. Once USE-322 is built, its heading is "What's sent to an AI provider", the owner's words (A8), in place of "New items", and the "Don't analyze new items" block sits under it (A5).
+* The first section sits 24px below the page heading, with no hairline above it. Its heading is "What's sent to an AI provider", the owner's words (A8), and the "Don't analyze new items" block sits under it (A5).
 * Side padding stays as today: 16px on a phone, none from 768px.
 
 **Buttons** (built in USE-320; presses built in USE-309).
@@ -525,11 +526,11 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 
 **Switch** (built in USE-311). Its sizes and colours stay. The thumb slides and the track's colour cross-fades (moment 12). Its 52 by 32px stays fixed at every text size.
 
-**"Don't analyze" block** (new; USE-322). Every "Don't analyze" switch row sits on a block. There are three: in the add sheet, in Settings ("Don't analyze new items") and on the import page.
+**"Don't analyze" block** (built in USE-322). Every "Don't analyze" switch row sits on a block. There are three: in the add sheet, in Settings ("Don't analyze new items") and on the import page.
 * The switch row sits on a `sunken` block with 10px corners and 16px padding on every side.
 * The block is the switch row: the whole block is the touch target, as the row is today. The label, the switch and the helper lines keep their places and styles inside the padding.
 * There is no pressed fill, because the switch's own slide shows the press.
-* The focus ring is the usual 2px `accent` outline with a 2px offset. It goes where today's goes, which is now around the block.
+* The focus ring is the usual 2px `accent` outline with a 2px offset, around the whole block. There is none on the switch's track. A switch with no block, such as the import page's "Also import the N that weren't in it", keeps the ring around its track.
 * For contrast on `sunken`, see A2. Each block's place and states are in A5: the add sheet, Settings and the import page.
 
 **Tag chip** (new; USE-321).
@@ -639,7 +640,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The sheet with its handle (A3).
 * Fields and the Save button with 10px corners. A's render draws Save as a pill; it isn't one.
 * The "Don't analyze" switch row sits in its block (A3), where the row is today: 16px below "Choose an image" or the picture, with Save 16px below the block. The label, the helper line and the switch keep their places inside it, and the helper line wraps inside the block at 320px with 200% text.
-* While "Saving…" shows, the block is `aria-disabled` with its switch and does nothing, as the row is today.
+* While "Saving…" shows, the switch is `aria-disabled` and pressing the block does nothing, as with the row before. The block looks the same.
 
 **Search.** The reason line is built in USE-317.
 * The pill, and the count line as a label (A3).
@@ -698,16 +699,16 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * This is the email step, the code step, [the authenticator app's step](#4-sign-in-the-app-code-step) and "Create an account". The tile and the wordmark don't move between the steps, as the wordmark and tagline don't today.
 * Fields and buttons have 10px corners (built in USE-320). A's render 07 draws the field square and the button as a pill.
 
-**Settings** (USE-322, with the headings built in USE-314).
+**Settings** (built in USE-322, with the headings in USE-314).
 * Top to bottom:
   1. The page heading "Settings", the `h1`.
-  2. 24px below, the block's heading, "What's sent to an AI provider" (the owner's words, A8), in `section`, an `h2`. It takes the place of "New items". The guide's AI note links to it, at `/settings#new-items`, as it links to "New items" today: the heading comes to the top and takes focus. The fragment stays `#new-items`.
+  2. 24px below, the block's heading, "What's sent to an AI provider" (the owner's words, A8), in `section`, an `h2`. It took the place of "New items" in USE-322. The guide's AI note links to it, at `/settings#new-items`: the heading comes to the top and takes focus. The fragment stays `#new-items`.
   3. 16px below the heading, the "Don't analyze new items" block (A3).
   4. The could-not-save error, 8px below the block, outside it, as today.
   5. The line about searching (USE-55), 8px below the block or the error, at the page's margin, as today.
   6. "Save from other apps", the next section, with the hairline above it (A3). So the block stands apart from every section below it.
-* While the page loads the setting, the block shows at its full size with nothing in it. When the setting couldn't be read, the could-not-load line and its outlined "Try again" take the block's place, as today, with no block.
-* Saving, saved and could-not-save are as today ([Don't analyze by default (USE-25)](#dont-analyze-by-default-use-25)), inside the block.
+* While the page loads the setting, the block shows with nothing in it, at the size it has with its words in it, so it doesn't change size when they arrive. When the setting couldn't be read, the could-not-load line and its outlined "Try again" take the block's place, as today, with no block.
+* Saving, saved and could-not-save are as today ([Don't analyze by default (USE-25)](#dont-analyze-by-default-use-25)), inside the block, with one difference: while "Saving…" shows in place of helper line 2, the block keeps the height it has with that line in it, so nothing below it moves.
 * Focus: when Settings opens, focus goes where it does today. TalkBack reads the block first, after the page heading.
 * At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
 
@@ -718,8 +719,8 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
 * Every other state keeps today's icon, colour and words, centred in the 40px box. "Saved" stays in `foreground`, though A's render 04 draws it in `accent`.
 
-**Import page** (USE-322).
-* The "Don't analyze" switch row sits in its block (A3), where the row is today. Its words, and its rule that it starts at the owner's setting, don't change.
+**Import page** (built in USE-322).
+* The "Don't analyze" switch row sits in its block (A3). The block's edges are where the row's were: 24px below what is above it, with the notes 16px below it. Its words, and its rule that it starts at the owner's setting, don't change.
 * Once the import starts, the switch becomes today's read-only note, which has no block: a block is only ever around a switch.
 * When the owner's setting couldn't be read, today's line and "Try again" take the block's place, with no block, as in Settings.
 
@@ -798,7 +799,7 @@ These hold from when each part is built. Their lasting rules are in [Accessibili
   1. The date group names: "Today", "Yesterday", "Earlier this week".
   2. How a month is written: "December" in the current year, and "December 2025" in an earlier year.
   3. The week starts on Monday, whatever the phone's region.
-  4. The heading of the "Don't analyze new items" block in Settings: "What's sent to an AI provider", the AI note's own line 1. It takes the place of "New items".
+  4. The heading of the "Don't analyze new items" block in Settings: "What's sent to an AI provider", the AI note's own line 1. It took the place of "New items" in USE-322.
   5. Dragging the add sheet down to close it: not now ([A10](#a10-open-points) point 7).
 * "2 days ago" (A4) was not asked: po111 accepted it as existing words (comment cea23986).
 * **Words in A's study renders are not proposals.** Stitch shortened some paragraphs, made up the numbers under Limits, and added a "Show all" under the page text. This file's copy tables are the text.
@@ -1135,7 +1136,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Search box.** A text field drawn as a full pill, 3.5rem (56px) tall, with a 20px magnifier icon on the left and, once it holds text, a round 48px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
-**Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
+**Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Each "Don't analyze" switch stands on a block, which is then the touch target (USE-322; [A3. Components](#a3-components)). Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
 **Item row.** Flat row, 16px side padding, 16px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. The hairline stops 16px short of each edge on a phone and at the row's own 12px padding from 768px, and there is none above a list's first row or below its last (USE-320). Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 64px square with 10px corners sits on the right, 12px from the text: an image's picture or its placeholder, or a link's site tile. A note has none. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
@@ -2054,7 +2055,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 | Not known | Yes | info | What you save and what you type in search are sent to an AI provider, so that your items can be described and found. If [Don't analyze new items] is on in Settings, what you save isn't sent, but what you type in search is still sent; the [privacy policy] names the providers. |
 | Not known | No | info | Unless [Don't analyze new items] is on in Settings, what you save is sent to an AI provider, so that it can be described and found by search. The [privacy policy] names the providers. |
 
-* **[Don't analyze new items]** links to Settings, with the "New items" heading at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. Once USE-322 is built, that heading is "What's sent to an AI provider" (A8), at the same `#new-items`. It sits in a line of text, so it is underlined, in `accent`.
+* **[Don't analyze new items]** links to Settings, with the "What's sent to an AI provider" heading (A8; "New items" before USE-322) at the top and focused (`tabindex="-1"`, no outline), as "See your capture tokens" does. The address is still `/settings#new-items`. It sits in a line of text, so it is underlined, in `accent`.
 * **[privacy policy]** goes to the deployment's privacy policy address (USE-99) in a new tab. Its name is "privacy policy", then " (opens in a new tab)" as visually hidden text. Underlined, in `accent`. When the deployment has no address, only the words that hold that link are left out; what is said about search always stays. Line 2 then ends at "in Settings." (Off), "by its link and your note." (On, search not sent), "to find items by meaning." (On, search sent), "is still sent." (Not known, search sent) or "found by search." (Not known, search not sent).
 * **"Search sends what is typed"** is the same test as the Settings line about searching (USE-55): an embedding model is set.
 * **The note never changes while the page is open.** If the setting is changed in another tab, it is right at the next load.
@@ -2104,7 +2105,7 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 * **A1.** Home already holds the setting (`skipAi`). It also needs whether search sends what is typed (as Settings has `searchSendsQueries`), and the privacy policy address. Both are deployment values with no per-user data.
 * **A2.** The Play listing address is a deployment value (USE-74). Without it, the "Install from Google Play" action is not drawn.
-* **A3.** Settings' "New items" heading takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does. USE-322 renames that heading "What's sent to an AI provider" (A8), and it keeps both.
+* **A3.** Settings' "What's sent to an AI provider" heading ("New items" before USE-322) takes `tabindex="-1"`, and the link that lands on it focuses it, as the "Capture tokens" heading does.
 * **A4.** Nothing new is stored, in the browser or on the server.
 * **A5.** The share page's privacy line (USE-22) is unchanged. A new account's first share, made straight after signing up through a share, is still told there, while the item is pending, before it is read.
 
@@ -2131,7 +2132,7 @@ Where the build settles something the design left open. Each needs the designer'
 
 Stitch: Settings - Tokens list, Settings - Tokens empty, Settings - Create token sheet, Settings - Token reveal, Settings - Leave without copying, and Settings - Revoke confirm. All are phone width, light theme. Dark theme and desktop are in words. Each sheet render shows one state; the other states of that sheet are in the tables below.
 
-The settings page is at `/settings`. It holds two sections: capture tokens, and account. USE-25 adds "New items" above them and USE-22 adds "Save from other apps"; the new order is under [Settings page order](#settings-page-order).
+The settings page is at `/settings`. It holds two sections: capture tokens, and account. USE-25 adds "What's sent to an AI provider" above them and USE-22 adds "Save from other apps"; the new order is under [Settings page order](#settings-page-order).
 
 ### Reaching settings
 
@@ -2199,7 +2200,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 |---|---|
 | Page heading | Settings |
 | Top bar action | Back |
-| Section label | Capture tokens |
+| Section heading (`h2`) | Capture tokens |
 | What a token is | A capture token lets a device, such as an iPhone Shortcut, save to Tuckaway without signing in. A token can add items and nothing else. It cannot read anything. |
 | Daily limit line | Items saved with a token count towards “New items today”, under Limits. |
 | Create button | Create a token |
@@ -2210,7 +2211,7 @@ No other new components. The sheets are the Sheet; the label field is the Text f
 | Row, never used | Never used |
 | Could not load | Couldn't load your tokens. Check your connection and try again. |
 | Could not load, button | Try again |
-| Section label | Account |
+| Section heading (`h2`) | Account |
 | Account line | Signed in as, then the address |
 | Account button | Sign out |
 
@@ -3343,7 +3344,7 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 
 | Order | Section (an `h2` in `section`) | Issue |
 |---|---|---|
-| 1 | New items | USE-25 |
+| 1 | What's sent to an AI provider | USE-25 |
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24, see [Screenshot import](#screenshot-import-use-24) |
 | 4 | Export | USE-46, see [Export](#export-use-46) |
@@ -3352,15 +3353,15 @@ Stitch: Settings - Privacy and install (switch on), and Home - Add sheet, don't 
 | 7 | Sign-in | USE-49, see [Authenticator app second step](#authenticator-app-second-step-use-49) |
 | 8 | Account | USE-17 |
 
-40px between sections, as between "Capture tokens" and "Account" today. "New items" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
+40px between sections, as between "Capture tokens" and "Account" today. "What's sent to an AI provider" sits 24px below the page heading, where "Capture tokens" sat. If USE-25 ships before USE-22, "Save from other apps" is simply absent.
 
 ### The setting
 
-The Switch component (Components) as a settings row: the whole row is the touch target, at least 56px tall, label left, switch right, helper text below the label. 16px below the section heading. No hairline under the row.
+The Switch component (Components) as a settings row, in the "Don't analyze" block since USE-322 ([A3. Components](#a3-components)). The whole block is the touch target, at least 56px tall, label left, switch right, helper text below the label. 16px below the section heading. No hairline under it. "The row" in the rest of this section is the block.
 
 | Element | Text |
 |---|---|
-| Section label | New items |
+| Section heading (`h2`) | What's sent to an AI provider |
 | Switch label | Don't analyze new items |
 | Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. |
 | Helper, line 2 (4px below) | Replaced in USE-54: see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54). Was "This changes only items you save from now on." |
@@ -3373,8 +3374,8 @@ The Switch component (Components) as a settings row: the whole row is the touch 
 
 - **Off by default.**
 - **The change is saved the moment the switch is pressed.** There is no Save button.
-- **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
-- **Loading.** The page arrives with the setting known. If it could not be read, a `sunken` bar 56px tall stands in for the row while loading, and the could-not-load line with an outlined "Try again" replaces it on failure. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
+- **The switch shows what the server holds, never a hope.** On press the thumb moves and the row is busy (`aria-busy`, line 2 reads "Saving…", further presses ignored). The block keeps its height meanwhile (USE-322). When the server confirms, line 2 returns and "Setting saved." is announced politely. If it fails, the thumb moves back, and the error shows 8px below the row with an error icon in `label` size, `danger`, announced as an alert. The error says which way the setting still is, so nobody believes their saves are private when they are not.
+- **Loading.** The page arrives with the setting known. While the page itself loads, and after "Try again", the block shows with nothing in it, at the size it has with its words in it (USE-322). If the setting could not be read, the could-not-load line with an outlined "Try again" shows in its place. The add sheet and the share page do not depend on this page: the server applies the stored setting to every save.
 - **Focus** stays on the switch throughout. The switch's accessible name is its label; its description is helper line 1. When "Try again" after "Couldn't load this setting." succeeds, focus moves to the switch that replaces it.
 - Turning it off shows nothing extra: line 2 already says only new items change.
 
@@ -3387,7 +3388,7 @@ The setting keeps items away from the AI provider, not searches. So an owner nev
 | Line about searching | This doesn't cover searching: what you type in the search box is sent to the AI provider to find items by meaning. |
 
 - **Shown only when the deployment has an embedding model set**, which is when search sends what is typed. With no embedding model, one set wrongly, `SEARCH_DAILY_EMBED_CAP=0` or `AI_DAILY_CEILING_PER_USER_USD=0`, search runs by keyword alone and the line is not shown: nothing typed leaves the app's own server then. The line stays while one user is held back for the day (their count cap or ceiling reached, or the account out of credit): it says how search normally works.
-- **Place:** a paragraph in the "New items" section, 8px below the row (below the could-not-save error when one shows), aligned with the row's text: 16px side margins on a phone, the column's edge from 768px. `meta`, `muted`, as the helper lines.
+- **Place:** a paragraph in the "What's sent to an AI provider" section, 8px below the block (below the could-not-save error when one shows), at the page's margin: 16px on a phone, the column's edge from 768px. So it starts 16px to the left of the words in the block. `meta`, `muted`, as the helper lines.
 - **Shown whatever the setting is:** on, off, while saving, and when the setting could not be read, because it is about search and not about the setting. It is not drawn while the page itself is still being read.
 - **Screen readers** reach it in reading order, after the row, as part of the section. It is not added to the switch's description and is not announced: it never changes while the page is open.
 - **320px and 200% text:** it wraps as the helper lines do; nothing beside it.
@@ -4864,7 +4865,7 @@ The settings page order becomes:
 
 | Order | Section | Issue |
 |---|---|---|
-| 1 | New items | USE-25 |
+| 1 | What's sent to an AI provider | USE-25 |
 | 2 | Save from other apps | USE-22 |
 | 3 | Import | USE-24 |
 | 4 | **Export** | USE-46 |
@@ -5319,13 +5320,13 @@ Copy in the tables is exact. The setting's name inside a sentence is in curly do
 | B. The button shown disabled, with the sentence under it | Not taken. A disabled control cannot be focused or explained, and looks like a fault |
 | C. The button as today; pressing it shows the refusal | Not taken. It offers a press that is known to fail. Used only when the setting could not be read (state 5) |
 
-### 1. Settings, the "New items" note
+### 1. Settings, the "What's sent to an AI provider" note
 
 Stitch: Settings - New items, covers waiting items. Layout, sizes and behaviour as [The setting](#the-setting) under USE-25; only helper line 2 changes.
 
 | Element | Text |
 |---|---|
-| Section label | New items (unchanged) |
+| Section heading (`h2`) | What's sent to an AI provider ("New items" before USE-322) |
 | Switch label | Don't analyze new items (unchanged) |
 | Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. (unchanged) |
 | Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused. (USE-61) |
@@ -5734,7 +5735,7 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 
 | Element | Text |
 |---|---|
-| Section label | Sign-in |
+| Section heading (`h2`) | Sign-in |
 | Line 1 | Authenticator app |
 | Line 2, off | Off |
 | Line 2, on | On since {date} |
@@ -5751,7 +5752,7 @@ It is the sixth section; "Account" becomes the seventh (see [Settings page order
 
 | State | What shows |
 |---|---|
-| Loading (the settings page is being read) | The section label, then a `sunken` bar 56px tall in place of the lines, as "New items" has. No paragraph and no button |
+| Loading (the settings page is being read) | The section heading, then a `sunken` bar 56px tall in place of the lines. No paragraph and no button |
 | Off | Stitch: Settings - Sign-in, authenticator app off |
 | On | Line 2 "On since {date}", the "on" paragraph, "Turn off", the new phone line and the disclosure |
 | Could not read whether it is on | In place of line 2, the paragraph and the button: the error line (16px error icon, `label`, `danger`) "Couldn't check whether the authenticator app is on. Check your connection and try again.", then an outlined "Try again" 12px below, as wide as its label, with the accessible name "Try again to check the authenticator app". Never drawn as Off |
@@ -6834,9 +6835,9 @@ While starting, the button reads "Starting…" for at least 600ms. It carries `a
 | 429 `analyze_limit` | The limit for sending items to be read has been reached for now. |
 | 500 `server_error` | Analyzing could not be started. Try again. |
 
-### D. Settings, "New items", helper line 2
+### D. Settings, "What's sent to an AI provider", helper line 2
 
-The rest of the section is unchanged. Line 2 is in [1. Settings, the "New items" note](#1-settings-the-new-items-note):
+The rest of the section is unchanged. Line 2 is in [1. Settings, the "What's sent to an AI provider" note](#1-settings-the-whats-sent-to-an-ai-provider-note):
 
 > Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused.
 
@@ -7054,11 +7055,11 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 
 ### 6. Settings: the "Limits" section
 
-**Place.** A new section, 5th: New items, Save from other apps, Import, Export, **Limits**, Capture tokens, Sign-in, Account. It is 40px above, as every section is. The rows use the summary-row component of "Continue your last import": label on the left, value on the right, and hairlines above, between and below, at every width.
+**Place.** A new section, 5th: What's sent to an AI provider, Save from other apps, Import, Export, **Limits**, Capture tokens, Sign-in, Account. It is 40px above, as every section is. The rows use the summary-row component of "Continue your last import": label on the left, value on the right, and hairlines above, between and below, at every width.
 
 | Element | Exact words | Follows |
 | -- | -- | -- |
-| Section label (`h2`) | Limits | |
+| Section heading (`h2`) | Limits | |
 | Paragraph, `body-sm` `muted`, 16px below | Every account on this Tuckaway has the same limits. | |
 | Row | Items · 312 of 500 | `items`, `items_max` |
 | Row | New items today · 12 of 50 | `items_today`, `items_per_day` |
@@ -8003,7 +8004,7 @@ The server functions `createToken`, `startSecondStep` and `deleteAccount` answer
 
 ### 7. Unchanged on purpose
 
-Sign-in, "Sign out" and "Sign out everywhere" (its paragraph's "a new code from your email" is true for this account's mailbox); the "New items", "Save from other apps", Import, Export and Limits sections; the token list's revoked rows; the add sheet, the share page and the item page.
+Sign-in, "Sign out" and "Sign out everywhere" (its paragraph's "a new code from your email" is true for this account's mailbox); the "What's sent to an AI provider", "Save from other apps", Import, Export and Limits sections; the token list's revoked rows; the add sheet, the share page and the item page.
 
 ### 8. Where the words go
 

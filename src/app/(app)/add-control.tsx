@@ -527,7 +527,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
         )}
       </div>
 
-      <div className="mt-2">
+      <div className="mt-4">
         <Switch
           id="save-skip-ai"
           label="Don't analyze"
@@ -541,6 +541,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
             setAttemptId(null);
           }}
           locked={busy}
+          block
         />
       </div>
 

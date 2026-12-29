@@ -43,20 +43,20 @@ import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
 import { ErrorLine, SignedOut } from "./messages";
-import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
+import { NewItems, NewItemsHeading, SettingLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
 import { SECTION, SECTION_HEADING } from "./section-styles";
 import { DeleteAccountBlock } from "./delete-account-block";
 import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
 
-// The settings page below the top bar: the "New items" section (./new-items.tsx),
-// "Save from other apps" (see ../install-guidance.tsx), the capture-token
-// section, the "Sign-in" section (./second-step.tsx, USE-49) and the account
-// section. The wording and measurements are in docs/DESIGN.md,
-// "Settings and capture tokens", and the footer's links in "Policy links
-// (USE-169)". The rules for the token section are in
-// src/lib/tokens/screen.ts; this draws them and makes the calls.
+// The settings page below the top bar: the "What's sent to an AI provider"
+// section (./new-items.tsx), "Save from other apps" (see
+// ../install-guidance.tsx), the capture-token section, the "Sign-in" section
+// (./second-step.tsx, USE-49) and the account section. The wording and
+// measurements are in docs/DESIGN.md, "Settings and capture tokens", and the
+// footer's links in "Policy links (USE-169)". The rules for the token section
+// are in src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
 // A label is text the owner typed, so it is drawn only as a text node inside
 // `bdi`, never in an attribute. A plain token is drawn only by the sheet, and
@@ -182,7 +182,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
       <PageHeading />
       <section aria-labelledby="new-items-heading" aria-busy="true" className="mt-6">
         <NewItemsHeading className={SECTION_HEADING} />
-        <SettingRowLoading />
+        <SettingLoading />
       </section>
       <InstallSection />
       <ImportSection unfinished={null} headingClassName={SECTION_HEADING} />
@@ -243,7 +243,7 @@ type SettingsScreenProps = {
   reviewAccount?: boolean;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
-  /** For tests: the "New items" section's state to start from. */
+  /** For tests: the "What's sent to an AI provider" section's state to start from. */
   skipAiState?: SkipAiSection;
   /** For tests: the "Sign out everywhere" sheet as it is drawn at a given moment. */
   everywhereState?: Parameters<typeof SignOutEverywhere>[0]["initial"];
