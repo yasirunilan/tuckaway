@@ -27,8 +27,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   on Save, where the sheet closing at the tap put it (USE-172); the same
 //   for a save answered busy (USE-162), with B6's words;
 // - the item page's picture fades in over 180ms when it arrives, and at 320px
-//   with 200% text its box keeps the 4:3 loading shape until then, takes
-//   the picture's shape in the frame its fade starts, and keeps it after;
+//   with 200% text the box of one whose shape isn't known yet is 4:3 until
+//   then, takes the picture's shape in the frame its fade starts, and keeps
+//   it after (the box of one tapped with its picture shown on its row:
+//   picture-shape.test.ts);
 // - with "Remove animations" on, the saved row's colour fade still plays,
 //   and everything else shows at once, with the bars still.
 // The page's animations play at a hundredth of their speed, from the page's
@@ -393,7 +395,7 @@ describe("a message appearing (USE-312)", () => {
 /** Goes from home to the picture's item page, as a tap on its row does, ending the change between pages at once, and reads the picture as it arrives. */
 async function pictureArriving(tab: ChromeTab): Promise<{ motion: Motion[]; opacity: string }> {
   await inPage(tab, `finishFirstLoad(); document.querySelector('main a[href="/items/${picture}"]').click(); return true;`);
-  await tab.waitFor(`(() => { ${PARTS} endChanges(); const image = document.querySelector('img[alt="Saved image"]'); return !!image && image.classList.contains("w-full"); })()`, "the picture to arrive");
+  await tab.waitFor(`(() => { ${PARTS} endChanges(); const image = document.querySelector('img[alt="Saved image"]'); return !!image && !image.classList.contains("opacity-0"); })()`, "the picture to arrive");
   return inPage(
     tab,
     `const image = document.querySelector('img[alt="Saved image"]');
@@ -431,10 +433,16 @@ describe("a picture arriving on the item page (USE-312)", () => {
     expect(await pictureArriving(tab)).toEqual({ motion: [], opacity: "1" });
   });
 
-  // The product owner's rule for this page until the picture's shape is known
-  // before it loads: its box changes size at most once, in the frame the
+  // The product owner's rule for a picture whose shape isn't known before it
+  // loads (USE-338): its box changes size at most once, in the frame the
   // picture starts to fade in, never in two steps and never after the fade.
-  it("at 320px with 200% text, its box keeps the 4:3 loading shape until the picture shows, takes the picture's shape once, in the frame its fade starts, and keeps it after the fade", async () => {
+  // Its row has no small copy, and so no shape to hand on: an item of its
+  // own, since the page makes the copy once it has shown the picture.
+  it("at 320px with 200% text, the box of a picture whose row shows none keeps the 4:3 loading shape until the picture shows, takes the picture's shape once, in the frame its fade starts, and keeps it after the fade", async () => {
+    const bare = randomUUID();
+    const original = `${user.id}/${bare}.png`;
+    expect((await admin.storage.from("items").upload(original, await sealImage(user.id, bare, PNG), { contentType: SEALED_LABEL })).error).toBeNull();
+    expect((await admin.from("items").insert({ id: bare, user_id: user.id, kind: "image", status: "ready", file_path: original, skip_ai: true })).error).toBeNull();
     const tab = await home();
     await tab.run(`(document.documentElement.style.fontSize = "200%", document.fonts.ready.then(() => true))`);
     // Every answer takes 400ms more, so the loading box is drawn for a number of frames before the picture arrives.
@@ -450,12 +458,12 @@ describe("a picture arriving on the item page (USE-312)", () => {
          const image = document.querySelector('main img[alt="Saved image"]');
          if (image) {
            const box = image.parentElement.getBoundingClientRect();
-           window.__frames.push({ width: box.width, height: box.height, shown: image.classList.contains("w-full"), fading: image.getAnimations().some((a) => a.transitionProperty === "opacity" && a.playState !== "finished") });
+           window.__frames.push({ width: box.width, height: box.height, shown: !image.classList.contains("opacity-0"), fading: image.getAnimations().some((a) => a.transitionProperty === "opacity" && a.playState !== "finished") });
          }
          window.__sampling = requestAnimationFrame(sample);
        };
        window.__sampling = requestAnimationFrame(sample);
-       document.querySelector('main a[href="/items/${picture}"]').click();
+       document.querySelector('main a[href="/items/${bare}"]').click();
        return true;`,
     );
     await tab.waitFor(`window.__frames.filter((frame) => frame.shown).length >= 10`, "ten frames of the picture fading in");

@@ -28,7 +28,7 @@ import {
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import type { WaitingItemWatch } from "@/lib/items/live";
-import { dropHandOff, goneFor, noteDeleted, noteGone, noteSeen, openedFromList, watchSeen } from "@/lib/items/opened";
+import { dropHandOff, goneFor, noteDeleted, noteGone, notePictureShape, noteSeen, openedFromList, pictureShapeFor, watchSeen } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -1555,6 +1555,12 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   // A press brought the picture: focus moves to "View full size" once it is drawn.
   const focusView = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  // The picture's shape, which its box is drawn in (USE-338): noted by the
+  // row tapped for it, or by this page the last time it showed the picture.
+  // Null after a reload, as on the server, until the picture arrives. Once
+  // there it stays: the row's small copy has rounded sides, so changing to
+  // the picture's exact shape could move what is below by a pixel.
+  const [shape, setShape] = useState(() => pictureShapeFor(id));
   // Whether the page is shown: false while the router keeps it, hidden.
   const pageShown = useRef(false);
   // The small copy has been tried on this page (USE-115).
@@ -1607,6 +1613,13 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     setPhase("loading");
   }
 
+  /** The picture is drawn from now on, in a box of its shape. */
+  function show({ naturalWidth, naturalHeight }: HTMLImageElement) {
+    notePictureShape(id, naturalWidth, naturalHeight);
+    setShape((known) => known ?? pictureShapeFor(id));
+    setPhase("shown");
+  }
+
   function failedToLoad() {
     if (askedAlone.current) {
       fail("failed");
@@ -1622,7 +1635,7 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     // and then no event arrives here.
     const element = image.current;
     if (!element?.complete) return;
-    if (element.naturalWidth > 0) setPhase("shown");
+    if (element.naturalWidth > 0) show(element);
     else failedToLoad();
     // Only for the state the page arrived in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1701,13 +1714,22 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   const kept = busy ? pressedUnder : null;
   // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
   const held = phase === "failed" ? overAllowance : null;
+  // From the first line that takes the picture's place until the picture
+  // shows, the box is never taller than 4:3, so that the line and "Try again"
+  // aren't pushed off the screen (USE-338).
+  const refused = !shown && (offered || phase === "signed_out");
+  const box = refused && shape && shape.height * 4 > shape.width * 3 ? { width: 4, height: 3 } : shape;
   return (
     <section className={BLOCK}>
       <h2 className="sr-only">Image</h2>
       {/* Sized in px and viewport units: the picture box does not grow with the text size. */}
-      <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
+      <div className={`relative overflow-hidden rounded-control bg-sunken text-muted ${box ? "" : "aspect-4/3"}`}>
+        {/* Its height comes from an empty svg of the picture's shape, at the column's width and at most 70% of the screen's height: the page's policy refuses a style attribute. */}
+        {box ? <svg aria-hidden="true" viewBox={`0 0 ${box.width} ${box.height}`} className="block h-auto max-h-[70vh] min-h-[120px] w-full" /> : null}
         {/* 24px, as the picture's own icon: on hold while the image allowance is reached (USE-166). */}
-        {shown ? null : held ? <PauseCircleIcon size={20} className="scale-[1.2]" /> : <ImageIcon size={20} className="scale-[1.2]" />}
+        {shown ? null : (
+          <span className="absolute inset-0 flex items-center justify-center">{held ? <PauseCircleIcon size={20} className="scale-[1.2]" /> : <ImageIcon size={20} className="scale-[1.2]" />}</span>
+        )}
         {link && (phase === "loading" || phase === "shown") ? (
           // No key: when the page is shown again, the same element takes the
           // new address and keeps the picture on screen while it does. A new
@@ -1723,23 +1745,23 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => {
+            onLoad={(event) => {
               setArrived(true);
-              setPhase("shown");
+              show(event.currentTarget);
             }}
             onError={failedToLoad}
-            // Whole and uncropped at the column's width, at most 70% of the
-            // screen's height. Arriving, it fades in from the loading state's
-            // nothing, at once with reduced motion.
-            className={shown ? `max-h-[70vh] min-h-[120px] w-full object-contain ${arrived ? PICTURE_FADE : ""}` : "absolute size-px opacity-0"}
+            // Whole and uncropped in its box. Arriving, it fades in from the
+            // loading state's nothing, at once with reduced motion.
+            className={`absolute inset-0 size-full object-contain ${shown ? (arrived ? PICTURE_FADE : "") : "opacity-0"}`}
           />
         ) : null}
       </div>
-      {shown ? (
-        <Button ref={viewButton} variant="text" onClick={viewFull} className="mt-1">
+      {/* While the page loads the picture by itself, the button's space is kept, so it moves nothing when it shows (USE-338): `invisible`, it can't be focused, pressed or read out. */}
+      {refused ? null : (
+        <Button ref={viewButton} variant="text" onClick={viewFull} className={shown ? "mt-1" : "invisible mt-1"}>
           View full size
         </Button>
-      ) : null}
+      )}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
         {kept ? (
