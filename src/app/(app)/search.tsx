@@ -311,14 +311,15 @@ export function SearchArea({ owner, now, timeZone, children, initial, kept, onKe
             // 13.5rem in `body-sm`, plus the box's 66px of padding and border
             // and 2px to spare. 13.5rem changes if the words do.
             // What is typed stays `body`, so phones don't zoom in on focus.
-            className={`min-h-[3.25rem] w-full rounded-control border border-border-strong bg-surface pl-[48px] text-body text-ellipsis text-foreground outline-none placeholder:text-body-sm placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] @max-[calc(13.5rem+68px)]:focus:placeholder:text-transparent ${hasText ? "pr-[48px] focus:pr-[47px]" : "pr-[16px] focus:pr-[15px]"}`}
+            className={`min-h-14 w-full rounded-full border border-border-strong bg-surface pl-[48px] text-body text-ellipsis text-foreground outline-none placeholder:text-body-sm placeholder:text-muted focus:border-2 focus:border-accent focus:pl-[47px] @max-[calc(13.5rem+68px)]:focus:placeholder:text-transparent ${hasText ? "pr-[52px] focus:pr-[51px]" : "pr-[16px] focus:pr-[15px]"}`}
           />
           {hasText ? (
+            // Round, so its pressed fill stays inside the pill's end.
             <button
               type="button"
               aria-label="Clear search"
               onClick={clearAndFocus}
-              className={`absolute top-1/2 right-[4px] flex size-[44px] -translate-y-1/2 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
+              className={`absolute top-1/2 right-[4px] flex size-[48px] -translate-y-1/2 items-center justify-center rounded-full text-muted ${PRESS} ${FOCUS}`}
             >
               <CloseIcon size={20} />
             </button>
@@ -410,16 +411,11 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
             <h2 className="font-serif text-heading font-medium">{failed.heading}</h2>
             <p className="mt-3 text-body-sm text-muted">{failed.paragraph}</p>
             <div className="mt-5 flex flex-col items-start gap-1">
-              {/* The outlined button, but as wide as its label and 44px tall, as the design gives it here. */}
+              {/* As wide as its label, as the design gives it here. */}
               {!failed.retry ? null : (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  disabled={pending !== null || search.state.slowed !== null}
-                  className={`min-h-11 rounded-control border border-border-strong px-4 text-body-sm font-medium text-accent disabled:text-muted ${PRESS} ${FOCUS}`}
-                >
+                <Button variant="outlined" onClick={onRetry} disabled={pending !== null || search.state.slowed !== null} className="w-auto!">
                   Try again
-                </button>
+                </Button>
               )}
               <Button variant="text" onClick={onClear}>
                 Clear search

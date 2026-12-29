@@ -97,8 +97,8 @@
   --text-display: 1.75rem;
   --text-display--line-height: 1.2;
 
-  --radius-control: 6px;
-  --radius-sheet: 12px;
+  --radius-control: 10px;
+  --radius-sheet: 20px;
 
   --ease-arrive: cubic-bezier(0.2, 0, 0, 1);
   --ease-leave: cubic-bezier(0.3, 0, 1, 1);
@@ -323,6 +323,23 @@
 @keyframes loading-band {
   to {
     translate: 250% 0;
+  }
+}
+
+/* A page or a sheet that scrolls to a control that takes focus stops 8px
+   past it, so the control's ring, drawn 4px outside it, isn't cut off at the
+   edge (USE-320). A row's link sets its own margins (src/app/(app)/whole-row.ts).
+   While the floating Save button shows, the room it needs below has the
+   ring's in it already. Nothing keeps room above, so the 8px stays there. */
+@layer base {
+  :where(button, a, summary, input, textarea) {
+    scroll-margin-block: 8px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  @media (width < 48rem) {
+    html[data-floating-save] :where(button, a, summary, input, textarea):not(dialog *) {
+      scroll-margin-bottom: 0;
+    }
   }
 }
 

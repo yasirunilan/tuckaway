@@ -31,6 +31,7 @@ import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 import { AskForItemFrame } from "./item-frame-ask";
 import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow, useRowHoldsFocus } from "./row-delete";
+import { ROW_SHAPE } from "./row-shape";
 import { useSave } from "./save-provider";
 import { shownSaveButton } from "./save-buttons";
 import { focusShowsWholeRow } from "./whole-row";
@@ -424,8 +425,6 @@ function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean)
 // on hover and press, outlined just inside its own edges when its link has
 // keyboard focus, and has its Delete after everything else in it
 // (`SwipeRow`, USE-214).
-const ROW = "relative flex min-h-16 gap-3 border-b border-border px-4 py-3.5 md:px-3";
-
 // A row that is focused itself, which only "Try again" does (USE-172).
 const ROW_FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
@@ -481,7 +480,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     // Its own page even while it uploads, as this row has always had.
     const page = itemPath(item.id);
     return (
-      <SwipeRow item={item} link={page !== null} className={`${ROW} items-center ${tintClass}`} attach={tintRow}>
+      <SwipeRow item={item} link={page !== null} className={`${ROW_SHAPE} items-center ${tintClass}`} attach={tintRow}>
         {unreadableText({ item, page, now, timeZone, opens })}
         {/* The kind's placeholder, never the picture. */}
         {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
@@ -513,7 +512,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     <SwipeRow
       item={item}
       link={href !== null}
-      className={`${ROW} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
+      className={`${ROW_SHAPE} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
       attach={rowRef}
       tabIndex={stored && !hasFocus ? undefined : -1}
       onFocus={(event) => {
@@ -668,9 +667,9 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
           Not saved
         </p>
         <p className="mt-0.5 text-meta text-foreground">{why.reason}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {why.retry ? (
-            <Button variant="outlined" onClick={tryAgain} aria-describedby={titleId} className="min-h-11! w-auto! text-label!">
+            <Button variant="outlined" onClick={tryAgain} aria-describedby={titleId} className="min-h-12! w-auto! text-label!">
               Try again
             </Button>
           ) : null}

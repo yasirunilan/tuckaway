@@ -336,7 +336,7 @@ describe("the item page, rendered", () => {
     expect(html).toContain("kept");
     // One "Try again" straight after the paragraph. Its name starts with the
     // visible words, then hidden text inside it: "Try again to read this page".
-    expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><\/div><button type="button" class="min-h-12 /);
+    expect(html).toMatch(/be read\. There is no summary[^<]*<\/p><\/div><button type="button" class="min-h-\[3\.25rem\] /);
     const object = { link: "page", image: "image", note: "note" }[kind];
     expect(html.match(new RegExp(`>Try again<span class="sr-only"> to read this ${object}</span></button>`, "g"))).toHaveLength(1);
     expect(html).not.toMatch(/Check now|Retry|won&#x27;t help|tried as often|Couldn&#x27;t start|Couldn&#x27;t read/);
@@ -887,7 +887,7 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
     );
     // The sentence and the link share one column after the icon, so the link lines up with the text at any size.
     expect(html).toContain(`<div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings"`);
-    expect(html).toMatch(/<a href="\/settings" class="mt-1 underline underline-offset-2 inline-flex items-center min-h-11 [^"]*text-accent[^"]*">Open Settings<\/a>/);
+    expect(html).toMatch(/<a href="\/settings" class="mt-1 underline underline-offset-2 inline-flex items-center -mx-2 min-h-12 min-w-12 [^"]*text-accent[^"]*">Open Settings<\/a>/);
     // "Not started." only after a press.
     expect(html).not.toContain("Not started.");
     expectOnlyOwnMarkup(html);
@@ -951,7 +951,7 @@ describe("Analyze this", () => {
     // The paragraph, the sending line 8px under it, the outlined button 16px under that, then the alert region.
     expect(html).toMatch(
       new RegExp(
-        `<section class="mt-5 border-t border-border pt-5"><p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><p class="mt-2 text-meta text-muted">${SENDS[kind]}</p><button type="button" class="min-h-12 [^"]*border-border-strong[^"]*text-accent[^"]* mt-4 w-auto! [^"]*">Analyze this<span class="sr-only"> ${word}</span></button><div role="alert" class="mt-2 empty:hidden"></div></section>`,
+        `<section class="mt-5 border-t border-border pt-5"><p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><p class="mt-2 text-meta text-muted">${SENDS[kind]}</p><button type="button" class="min-h-\\[3\\.25rem\\] [^"]*border-border-strong[^"]*text-accent[^"]* mt-4 w-auto! [^"]*">Analyze this<span class="sr-only"> ${word}</span></button><div role="alert" class="mt-2 empty:hidden"></div></section>`,
       ),
     );
     expect(html.match(/>Analyze this</g)).toHaveLength(1);

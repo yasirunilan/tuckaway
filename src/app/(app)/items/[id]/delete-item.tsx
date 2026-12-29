@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
-import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
+import { Button, TEXT_LINK } from "@/components/button";
+import { ClockIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
 import { BUSY_DELETE_ITEM_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
@@ -14,6 +14,7 @@ import type { SheetItem } from "@/lib/items/row-delete";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, usePageShown, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
+import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Delete item" at the end of the item page, and its one confirmation
 // (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast. A row's
@@ -316,14 +317,13 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         {shown ? (
-          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+          <div className={SHEET_BODY}>
+            <SheetHandle closes={!shown.busy} />
             <div className="flex items-center justify-between gap-3">
               <h2 id={ids.heading} className="font-serif text-heading font-medium">
                 Delete this item?
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={shown.busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-                <CloseIcon size={20} />
-              </button>
+              <SheetClose onClose={close} busy={shown.busy} />
             </div>
             {/* Which item: a text node, with its own reading direction, and not part of the description. */}
             <p className="mt-3 line-clamp-2 font-serif text-title font-medium wrap-anywhere">

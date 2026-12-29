@@ -25,7 +25,7 @@ const googleSans = Google_Sans({
 // overlay stays the pressed colour.
 const LOOK =
   `${PRESS} [--press-fill:#FFFFFF] dark:[--press-fill:#131314] ` +
-  "relative inline-flex min-h-12 max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-[11px] pl-[11px] text-left " +
+  "relative inline-flex min-h-[3.25rem] max-w-full items-center gap-2.5 rounded-[4px] border py-1 pr-[11px] pl-[11px] text-left " +
   "border-[#747775] bg-[#FFFFFF] text-[#1F1F1F] dark:border-[#8E918F] dark:bg-[#131314] dark:text-[#E3E3E3] " +
   "after:pointer-events-none after:absolute after:-inset-px after:rounded-[4px] " +
   "hover:after:bg-[#1F1F1F]/8 active:after:bg-[#1F1F1F]/8 dark:hover:after:bg-[#E3E3E3]/8 dark:active:after:bg-[#E3E3E3]/8";

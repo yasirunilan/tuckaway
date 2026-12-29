@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button, FOCUS, PRESS } from "@/components/button";
+import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { BUSY_TOKENS_TEXT } from "@/lib/auth/busy-words";
@@ -68,9 +68,6 @@ import { TokenSheet } from "./token-sheet";
  * owner's approved words. The sheet's refusal is in ./token-sheet.tsx.
  */
 export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared review account. With any other account, you can create them here.";
-
-/** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
-const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${PRESS} ${FOCUS}`;
 
 const never = () => () => {};
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
@@ -197,7 +194,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
           Loading your tokens…
         </p>
         <div aria-hidden="true">
-          <div className="mx-4 mt-4 h-12 rounded-control bg-sunken md:mx-0 md:w-48" />
+          <div className="mx-4 mt-4 h-[3.25rem] rounded-control bg-sunken md:mx-0 md:w-48" />
           <ul className="mt-6 divide-y divide-border border-t border-border">
             {[0, 1].map((row) => (
               <li key={row} className="flex min-h-16 items-center px-4 py-3.5 md:px-0">

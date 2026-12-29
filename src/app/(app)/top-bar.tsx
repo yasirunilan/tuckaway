@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { FOCUS, PRESS } from "@/components/button";
+import { TEXT_LINK_MUTED } from "@/components/button";
 import { ArrowLeftIcon } from "@/components/icons";
 
 import { TopBarSave } from "./add-control";
@@ -10,9 +10,9 @@ import { BackAction, HistoryBack, SettingsLink, WhenCurrent } from "./top-bar-ac
 import { Wordmark } from "./wordmark";
 
 /** The muted text button of the top bar, as a link: "Back" with its arrow. */
-const TOP_BAR_LINK = `inline-flex min-h-11 items-center gap-1.5 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`;
+const TOP_BAR_LINK = `gap-1.5 ${TEXT_LINK_MUTED}`;
 /** Home's "Settings": the same button, with its gear 8px before the word (USE-315). */
-const SETTINGS_LINK = `inline-flex min-h-11 items-center gap-2 rounded-control text-label font-medium text-muted ${PRESS} ${FOCUS}`;
+const SETTINGS_LINK = `gap-2 ${TEXT_LINK_MUTED}`;
 
 /**
  * The top bar: the wordmark, and on the right whatever the page puts there.
@@ -51,7 +51,8 @@ export function TopBar({ children }: { children?: ReactNode }) {
 export function HomeTopBar() {
   return (
     <TopBar>
-      <div className="flex items-center gap-2">
+      {/* 16px, so the pressed fill and the focus ring of "Settings", which reach past its label, stay clear of Save. */}
+      <div className="flex items-center gap-4">
         <TopBarSave />
         <SettingsLink className={SETTINGS_LINK} />
       </div>

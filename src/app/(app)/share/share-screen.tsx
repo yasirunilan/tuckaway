@@ -283,7 +283,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status key={phase.name} icon={<CheckIcon size={24} />} circled>Saved</Status>
           {title("Saved to Tuckaway")}
-          <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
+          <ul className="mt-6 -mx-4 md:-mx-3">
             {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
             <ImagesPaused value={phase.imageWaitsUntil !== null}>
               <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
