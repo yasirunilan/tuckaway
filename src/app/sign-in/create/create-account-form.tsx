@@ -165,8 +165,11 @@ export function CreateAccountForm({
   const signIn = signInPathFor(safeNextPath(next));
 
   // An error moves focus to what it is about: the field first, when both are
-  // wrong. A refusal is no verdict on either: focus stays on "Send code".
-  useEffect(() => {
+  // wrong. A refusal is no verdict on either: focus stays on "Send code". In
+  // the task that draws the answer: the closed and full views take the form's
+  // button with them, and so does the code step's going when "Send a new code"
+  // doesn't get through (USE-399).
+  useLayoutEffect(() => {
     if (state.view === "form" && state.emailError) emailField.current?.focus();
     else if (state.view === "form" && state.agreeError) agreeBox.current?.focus();
     else if (state.view === "closed" || state.view === "full") closedHeading.current?.focus();

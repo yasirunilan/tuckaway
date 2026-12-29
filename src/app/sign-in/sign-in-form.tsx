@@ -127,8 +127,10 @@ export function SignInForm({
   const accountLine = signUps ? <AccountLine words="New to Tuckaway?" link="Create an account" href={signUpPathFor(safeNextPath(next))} /> : null;
 
   // An error puts the cursor back in the field it is about. A refusal is no
-  // verdict on the address: focus stays on the button that was pressed.
-  useEffect(() => {
+  // verdict on the address: focus stays on the button that was pressed. In the
+  // task that draws the answer: when "Send a new code" doesn't get through, the
+  // code step goes and takes the pressed button with it (USE-399).
+  useLayoutEffect(() => {
     if (request.step === "email" && request.error) emailField.current?.focus();
   }, [request]);
   // After "Use a different account" or "Start again" the email field takes
