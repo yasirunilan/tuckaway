@@ -26,6 +26,7 @@
   --disabled: #e4ddd1;
   --scrim: rgb(31 27 22 / 0.4);
   --accent-tint: #e4eee9;
+  --tile: #ede6da;
   --motion-fast: 100ms;
   --motion-base: 180ms;
   --motion-sheet-in: 240ms;
@@ -50,6 +51,7 @@
     --disabled: #3a342d;
     --scrim: rgb(0 0 0 / 0.6);
     --accent-tint: #24352f;
+    --tile: #2e2924;
   }
 }
 
@@ -69,6 +71,7 @@
   --color-disabled: var(--disabled);
   --color-scrim: var(--scrim);
   --color-accent-tint: var(--accent-tint);
+  --color-tile: var(--tile);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);

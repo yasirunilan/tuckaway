@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, GlobeIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
 import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
 import {
   clearDeletedNotice,
@@ -23,6 +23,7 @@ import {
   type SeenRow,
 } from "@/lib/items/opened";
 import { clearSeqNow, endedSeqNow, lastSent, subscribeSpell } from "@/lib/auth/busy-spell";
+import { siteCharacter } from "@/lib/items/site-tile";
 import { isStored, rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { midSentence, relativeTime } from "@/lib/items/time";
 import { notSavedView } from "@/lib/save/not-saved";
@@ -263,6 +264,28 @@ const failedNow = (was: Failed | null): Failed => ({ at: lastSent(), tried: was 
 const none = () => 0;
 const notListening = () => () => {};
 
+/**
+ * A link's site tile (USE-323; docs/DESIGN.md, A3 "Site tile"): its site's
+ * first letter or digit, or a globe. It is drawn from the saved address alone,
+ * so nothing is loaded for it, and it is there from the row's first paint in
+ * every status. Decoration: the metadata already names the site. Its size and
+ * its letter's are in px, so neither grows with the text size.
+ */
+function SiteTile({ site }: { site: string | null }) {
+  const character = siteCharacter(site);
+  return (
+    <span aria-hidden="true" className="flex size-[64px] shrink-0 items-center justify-center rounded-control bg-tile text-muted">
+      {character === null ? <GlobeIcon size={20} /> : <span className="font-serif text-[24px] leading-none font-medium">{character}</span>}
+    </span>
+  );
+}
+
+/** What stands at the end of a row: an image's picture, a link's site tile, and nothing for a note. */
+function RowPicture({ item }: { item: ListItem }) {
+  if (item.kind === "note") return null;
+  return item.kind === "link" ? <SiteTile site={item.site} /> : <Thumbnail item={item} />;
+}
+
 function Thumbnail({ item }: { item: ListItem }) {
   const [failed, setFailed] = useState<Failed | null>(null);
   // A failed picture doesn't say why, so each one tries once more at the
@@ -282,9 +305,9 @@ function Thumbnail({ item }: { item: ListItem }) {
   // While the image allowance is reached (USE-166), a picture's placeholder
   // reads "on hold", not "missing". The picture is still asked for, and one
   // the browser already holds is drawn over it. A row with no picture to ask
-  // for keeps its kind's icon.
-  const onHold = useContext(ImagesPaused) && item.kind === "image" && item.thumbUrl !== null;
-  const Icon = onHold ? PauseCircleIcon : KIND_ICON[item.kind];
+  // for keeps the image icon.
+  const onHold = useContext(ImagesPaused) && item.thumbUrl !== null;
+  const Icon = onHold ? PauseCircleIcon : ImageIcon;
 
   useEffect(() => {
     // The server-drawn picture can fail before the page's script is running,
@@ -306,7 +329,7 @@ function Thumbnail({ item }: { item: ListItem }) {
 
   return (
     // Sized in px: a thumbnail does not grow with the text size.
-    <span className="relative flex size-[56px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
+    <span className="relative flex size-[64px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
       <Icon size={20} />
       {item.thumbUrl && !broken ? (
         // Not next/image: that would pull a private picture through the app
@@ -482,8 +505,8 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     return (
       <SwipeRow item={item} link={page !== null} className={`${ROW_SHAPE} items-center ${tintClass}`} attach={tintRow}>
         {unreadableText({ item, page, now, timeZone, opens })}
-        {/* The kind's placeholder, never the picture. */}
-        {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
+        {/* An image's placeholder, never the picture, and a link's globe, never its site's letter. */}
+        <RowPicture item={{ ...item, thumbUrl: null, site: null }} />
       </SwipeRow>
     );
   }
@@ -605,7 +628,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
           ) : null}
         </div>
       )}
-      {item.kind === "note" ? null : <Thumbnail item={item} />}
+      <RowPicture item={item} />
     </SwipeRow>
   );
 }

@@ -478,7 +478,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
           <div className="flex items-center gap-3">
             {/* A local preview of the file about to be uploaded; nothing is fetched. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image.previewUrl} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+            <img src={image.previewUrl} alt="" className="size-[64px] shrink-0 rounded-control bg-sunken object-cover" />
             <div className="min-w-0 flex-1">
               <p className="text-body-sm">1 image chosen</p>
               <p className="text-meta text-muted">Made smaller and location removed before upload.</p>

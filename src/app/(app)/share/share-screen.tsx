@@ -434,9 +434,9 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
       <div className="flex items-center gap-3">
         {preview ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+          <img src={preview} alt="" className="size-[64px] shrink-0 rounded-control bg-sunken object-cover" />
         ) : (
-          <span className="size-[56px] shrink-0 rounded-control bg-sunken" />
+          <span className="size-[64px] shrink-0 rounded-control bg-sunken" />
         )}
         <p className="text-body-sm">1 image</p>
       </div>

@@ -9,5 +9,5 @@
 // pixel, so no row changes height when one is added or taken away below it.
 // It lies under the row's link and under a swiped Delete.
 export const ROW_SHAPE =
-  "relative flex min-h-16 gap-3 px-4 pt-3.5 pb-[calc(0.875rem+1px)] md:px-3 " +
+  "relative flex min-h-16 gap-3 px-4 pt-4 pb-[calc(1rem+1px)] md:px-3 " +
   "after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:border-b after:border-border last:after:hidden md:after:inset-x-3";
