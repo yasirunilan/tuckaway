@@ -28,6 +28,15 @@ export function heldRefusal(owner: string, now: number): SlowDown | null {
   return held.slowDown;
 }
 
+/**
+ * The latest refusal if it came at `since` or later, even one that has ended,
+ * or null. For home made again (USE-326): one that came while home was away
+ * hasn't been shown, and a home the router kept shows it on return too.
+ */
+export function refusalSince(owner: string, since: number): SlowDown | null {
+  return held && held.owner === owner && held.slowDown.at >= since ? held.slowDown : null;
+}
+
 /** Forget every refusal: for tests, which share one module. */
 export function forgetRefusals(): void {
   held = null;
