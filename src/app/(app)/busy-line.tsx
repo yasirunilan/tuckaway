@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { ClockIcon } from "@/components/icons";
 
 type Props = {
@@ -22,7 +23,9 @@ type Props = {
 export function BusyLine({ children, className = "", ref, tabIndex }: Props) {
   return (
     <p ref={ref} tabIndex={tabIndex} data-fade-in className={`flex items-start gap-2 text-label text-pending ${tabIndex === undefined ? "" : "outline-none"} ${className}`}>
-      <ClockIcon className="mt-0.5" />
+      <BesideLine>
+        <ClockIcon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );

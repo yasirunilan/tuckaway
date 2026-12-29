@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
+import { BesideLine } from "@/components/beside-line";
 import { ErrorIcon } from "@/components/icons";
 import { SESSION_ENDED_COOKIE } from "@/lib/auth/ended-marker";
 import { GOOGLE_NOTICES } from "@/lib/auth/google";
@@ -28,7 +29,7 @@ describe("the sign-in page after the app signed out a stopped account", () => {
     expect(status.textContent).toBe(`${GOOGLE_NOTICES.stopped.first}${GOOGLE_NOTICES.stopped.second}`);
     expect(status.textContent).toBe("This account can't sign in.If you think this is a mistake, ask whoever runs this Tuckaway.");
     expect(status.querySelector(".text-danger")).not.toBeNull();
-    expect(status.innerHTML).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+    expect(status.innerHTML).toContain(renderToStaticMarkup(createElement(BesideLine, { text: "label" }, createElement(ErrorIcon))));
     expect(document.activeElement).toBe(document.body);
   });
 });

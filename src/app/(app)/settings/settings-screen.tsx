@@ -2,6 +2,7 @@
 
 import { useCallback, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
@@ -446,7 +447,9 @@ function Settings({
           ) : limit ? (
             // Focus comes here when a sheet closes, in place of the button it replaced.
             <p id="token-limit" tabIndex={-1} data-fade-in className="mt-4 flex items-start gap-2 text-body-sm outline-none">
-              <InfoIcon className="mt-1" />
+              <BesideLine>
+                <InfoIcon />
+              </BesideLine>
               <span>You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another.</span>
             </p>
           ) : (
@@ -604,8 +607,7 @@ function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummar
         <p className="mt-1 overflow-hidden text-meta text-muted">
           <span className="-ml-4 flex flex-wrap items-center">
             {revoked ? (
-              <MetaPart>
-                <BlockedIcon />
+              <MetaPart icon={<BlockedIcon />}>
                 <span>
                   Revoked <time dateTime={token.revokedAt ?? undefined}>{day(token.revokedAt ?? "", timeZone)}</time>
                 </span>

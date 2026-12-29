@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon } from "@/components/icons";
 import type { PlayTestLinks } from "@/lib/android/play-test";
@@ -722,14 +723,18 @@ function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["mo
     // Tuckaway is busy (USE-162): a notice, never red, and the button stays where focus is.
     return (
       <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-        <ClockIcon className="mt-0.5" />
+        <BesideLine>
+          <ClockIcon />
+        </BesideLine>
         <span>Couldn&apos;t load more. {BUSY_MORE_TEXT}</span>
       </p>
     );
   }
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{answer === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
     </p>
   );

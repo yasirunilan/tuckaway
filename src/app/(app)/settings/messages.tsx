@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { TEXT_LINK } from "@/components/button";
 import { ErrorIcon, InfoIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -8,7 +9,9 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 export function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );
@@ -22,7 +25,9 @@ export function ErrorLine({ children }: { children: ReactNode }) {
 export function InfoLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-      <InfoIcon className="mt-0.5" />
+      <BesideLine>
+        <InfoIcon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );

@@ -2,6 +2,7 @@
 
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PauseCircleIcon } from "@/components/icons";
 import type { StartNote } from "@/lib/budget/notice";
@@ -33,7 +34,7 @@ export function StatusLine({ icon, tone = "foreground", children }: { icon: Reac
   const colour = tone === "danger" ? "text-danger" : tone === "pending" ? "text-pending" : "text-foreground";
   return (
     <p data-fade-in className={`mt-6 flex items-start gap-2 text-label font-medium ${colour}`}>
-      <span className="mt-px">{icon}</span>
+      <BesideLine>{icon}</BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -115,7 +116,7 @@ export function Counts({ counts, className = "mt-3", rows = false }: { counts: C
 export function Note({ icon, children, tone = "muted", className = "", id }: { icon: ReactNode; children: ReactNode; tone?: "muted" | "pending"; className?: string; id?: string }) {
   return (
     <p id={id} data-fade-in className={`flex items-start gap-2 text-meta ${tone === "pending" ? "text-pending" : "text-muted"} ${className}`}>
-      <span className="mt-px">{icon}</span>
+      <BesideLine>{icon}</BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -186,7 +187,9 @@ export function AnalyzeNote({ skipAi, stopped = false, interrupted = false, coun
 export function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -228,7 +231,9 @@ export function FailureList({ id, label, rows, showAllName }: { id: string; labe
               <bdi>{displayName(row.name)}</bdi>
             </p>
             <p data-fade-in className="mt-1 flex items-start gap-1.5 text-meta text-danger">
-              <ErrorIcon className="mt-px" />
+              <BesideLine>
+                <ErrorIcon />
+              </BesideLine>
               <span>{REASON_TEXT[row.reason]}</span>
             </p>
           </li>
@@ -390,7 +395,9 @@ export function allowanceHold(dataBudget: DataBudget | null | undefined, aiPause
 export function AllowanceNotice({ lines, className = "" }: { lines: NoticeLines; className?: string }) {
   return (
     <div data-fade-in className={`flex items-start gap-2 ${className}`}>
-      <PauseCircleIcon size={20} className="text-pending" />
+      <BesideLine text="label">
+        <PauseCircleIcon size={20} className="text-pending" />
+      </BesideLine>
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{lines.line1}</p>
         <p className="mt-1 text-meta text-muted">{lines.line2}</p>

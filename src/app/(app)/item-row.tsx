@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, GlobeIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
 import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
@@ -259,7 +260,9 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
       </p>
       {notice ? (
         <p ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${className}`}>
-          <CheckCircleIcon className="mt-0.5" />
+          <BesideLine>
+            <CheckCircleIcon />
+          </BesideLine>
           <span>Item deleted.</span>
         </p>
       ) : null}
@@ -379,15 +382,16 @@ const PICTURE_ARRIVAL = { drawn: "", waiting: "opacity-0", arriving: PICTURE_FAD
  * One part of the metadata line. Each part carries the " · " that comes
  * before it inside its own left padding, and the line is pulled left by the
  * same amount and clipped. So the dot of whichever part starts a line falls
- * outside the line, and no line can start or end with a separator. `top`:
- * its icon and dot sit on its first line when its words wrap.
+ * outside the line, and no line can start or end with a separator. Its icon
+ * and dot stay on its first line when its words wrap.
  */
-export function MetaPart({ className = "", top = false, children }: { className?: string; top?: boolean; children: ReactNode }) {
+export function MetaPart({ icon, className = "", children }: { icon?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <span className={`relative flex max-w-full min-w-0 ${top ? "items-start" : "items-center"} gap-1.5 pl-4 ${className}`}>
+    <span className={`relative flex max-w-full min-w-0 items-start gap-1.5 pl-4 ${className}`}>
       <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
         ·
       </span>
+      {icon ? <BesideLine>{icon}</BesideLine> : null}
       {children}
     </span>
   );
@@ -591,14 +595,12 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
           </p>
           <p className="mt-1 overflow-hidden text-meta text-muted">
             <span className="-ml-4 flex flex-wrap items-center">
-              <MetaPart>
-                <Icon />
+              <MetaPart icon={<Icon />}>
                 <bdi className="truncate">{view.source}</bdi>
               </MetaPart>
               {tone === "saving" ? (
                 // No time: nothing is saved yet.
-                <MetaPart className="text-pending">
-                  <SavingIcon />
+                <MetaPart icon={<SavingIcon />} className="text-pending">
                   {view.status?.text}
                 </MetaPart>
               ) : saidSaved ? (
@@ -620,22 +622,15 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
                 </MetaPart>
               ) : null}
               {tone === "pending" ? (
-                <MetaPart className="text-pending">
-                  {imageHeld ? <ClockIcon /> : <WaitingIcon />}
+                <MetaPart icon={imageHeld ? <ClockIcon /> : <WaitingIcon />} className="text-pending">
                   {view.status?.text}
                 </MetaPart>
               ) : null}
               {tone === "calm" ? (
-                <MetaPart top>
-                  <InfoIcon className="mt-px" />
-                  <span>{view.status?.text}</span>
-                </MetaPart>
+                <MetaPart icon={<InfoIcon />}>{view.status?.text}</MetaPart>
               ) : null}
               {item.notAnalyzed ? (
-                <MetaPart>
-                  <EyeOffIcon />
-                  Not analyzed
-                </MetaPart>
+                <MetaPart icon={<EyeOffIcon />}>Not analyzed</MetaPart>
               ) : null}
             </span>
           </p>
@@ -646,7 +641,9 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
               screen reader. */}
           {reason ? (
             <p className="relative mt-1 pl-[calc(16px_+_0.375rem)] text-meta wrap-anywhere text-muted">
-              <SearchIcon className="absolute top-[calc((1lh_-_16px)/2)] left-0" />
+              <BesideLine className="absolute top-0 left-0">
+                <SearchIcon />
+              </BesideLine>
               {reason}
             </p>
           ) : null}
@@ -709,9 +706,11 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
       </p>
       {/* Fades in as the row turns, as a message does; the title doesn't (look A's moment 14). */}
       <div data-fade-in>
-        <p className={`mt-1 flex items-center gap-1.5 text-meta font-medium ${why.icon === "error" ? "text-danger" : "text-foreground"}`}>
-          {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : why.icon === "clock" ? <ClockIcon className="text-pending" /> : <InfoIcon />}
-          Not saved
+        <p className={`mt-1 flex items-start gap-1.5 text-meta font-medium ${why.icon === "error" ? "text-danger" : "text-foreground"}`}>
+          <BesideLine>
+            {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : why.icon === "clock" ? <ClockIcon className="text-pending" /> : <InfoIcon />}
+          </BesideLine>
+          <span>Not saved</span>
         </p>
         <p className="mt-0.5 text-meta text-foreground">{why.reason}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -771,10 +770,7 @@ function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps,
       </p>
       <p className="mt-1 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {kindLabel}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{kindLabel}</MetaPart>
           {time ? (
             <MetaPart>
               <time dateTime={item.createdAt}>{time}</time>

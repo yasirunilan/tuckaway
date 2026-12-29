@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { KeptMessage, KeptSize } from "@/components/kept-message";
@@ -124,11 +125,11 @@ export function SpaceNoteLine({ note }: { note: NonNullable<FitNow["space"]> }) 
 
 /** The note before starting when not every image fits (docs/DESIGN.md, "Limits", section 4). Exported for tests. */
 export function FitNoteLine({ note }: { note: NonNullable<FitNow["note"]> }) {
-  const icon = note.icon === "pause" ? <PauseCircleIcon className={note.blocking ? "mt-0.5 text-pending" : "text-pending"} /> : <InfoIcon className={note.blocking ? "mt-0.5" : undefined} />;
+  const icon = note.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : <InfoIcon />;
   if (note.blocking) {
     return (
       <p id={FIT_NOTE_ID} className="flex items-start gap-2 text-label text-foreground">
-        {icon}
+        <BesideLine>{icon}</BesideLine>
         <span>{note.text}</span>
       </p>
     );
@@ -769,7 +770,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 function GaveWayNote({ line }: { line: GaveWayLine }) {
   return (
     <p data-fade-in className="mt-4 flex items-start gap-2 text-label text-foreground">
-      <InfoIcon className="mt-0.5" />
+      <BesideLine>
+        <InfoIcon />
+      </BesideLine>
       <span>{gaveWayText(line)}</span>
     </p>
   );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, type ComponentType, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { FOCUS, PRESS } from "@/components/button";
 import { EyeOffIcon, ImagesIcon, InfoIcon, KeyIcon, PhoneIcon, PlusIcon, ShareIcon } from "@/components/icons";
 import { AI_NOTE_HEADING, aiNote, type AiNoteFacts } from "@/lib/guide/ai-note";
@@ -73,8 +74,9 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   const Icon = note.icon === "eye-off" ? EyeOffIcon : InfoIcon;
   return (
     <div className="mt-5 flex items-start gap-[8px] rounded-control bg-accent-tint p-[16px]">
-      {/* Centred on line 1's first line at any text size: `text-label` gives the icon that line's height. */}
-      <Icon className="mt-[calc((1lh_-_16px)/2)] text-label text-accent" />
+      <BesideLine text="label">
+        <Icon className="text-accent" />
+      </BesideLine>
       <div className="min-w-0">
         <Level className="text-label font-medium text-foreground">{AI_NOTE_HEADING}</Level>
         <p className="mt-1 text-body-sm text-muted">
@@ -110,9 +112,10 @@ type RowProps = { icon: ComponentType<{ size?: 22; className?: string }>; level:
  */
 function Row({ icon: Icon, level: Level, heading, headingRef, children }: RowProps) {
   return (
-    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
-      {/* Top-aligned with the heading's first line. */}
-      <Icon size={22} className="mt-px text-muted" />
+    <li className="@container flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
+      <BesideLine text="body" className="@max-[calc(102px+8.25rem)]:min-h-0 @max-[calc(102px+8.25rem)]:pt-px">
+        <Icon size={22} className="text-muted" />
+      </BesideLine>
       <div className="min-w-0 flex-1 basis-[calc(80px+7.5rem)]">
         <Level ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={`text-body font-medium text-foreground${headingRef ? " outline-none" : ""}`}>
           {heading}

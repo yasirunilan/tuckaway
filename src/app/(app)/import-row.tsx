@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { BesideLine } from "@/components/beside-line";
 import { ImagesIcon } from "@/components/icons";
 import { rowEstimate } from "@/lib/budget/notice";
 import type { ImportBacklog } from "@/lib/import/backlog";
@@ -54,12 +55,12 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
         </p>
         <p className="mt-1 flex items-start gap-1.5 text-meta text-pending">
           {/* Icons keep their size and sit on the first line, however the words wrap. */}
-          <span className="mt-px shrink-0">
+          <BesideLine>
             {/* Under "imports" only this row stops: other rows keep their spinner. */}
             <ReadingPaused value={paused}>
               <WaitingIcon />
             </ReadingPaused>
-          </span>
+          </BesideLine>
           <span>
             {n(read)} of {n(backlog.total)} read · {importedWhen(backlog.latest, now, timeZone)}
           </span>

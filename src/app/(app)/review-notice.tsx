@@ -1,3 +1,4 @@
+import { BesideLine } from "@/components/beside-line";
 import { InfoIcon } from "@/components/icons";
 
 // Home's notice for the shared review account (USE-110, docs/DESIGN.md
@@ -16,7 +17,9 @@ export const REVIEW_NOTICE = {
 export function ReviewNotice({ className = "" }: { className?: string }) {
   return (
     <div data-fade-in className={`flex items-start gap-2 ${className}`}>
-      <InfoIcon size={20} className="text-muted" />
+      <BesideLine text="label">
+        <InfoIcon size={20} className="text-muted" />
+      </BesideLine>
       <div className="min-w-0">
         <p className="text-label font-medium text-foreground">{REVIEW_NOTICE.line1}</p>
         <p className="mt-1 text-meta text-muted">{REVIEW_NOTICE.line2}</p>

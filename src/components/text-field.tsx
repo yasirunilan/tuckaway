@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 
+import { BesideLine } from "./beside-line";
 import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
 import { KeptSpace, useKept } from "./kept-message";
 import { LateAlert } from "./late-alert";
@@ -79,7 +80,9 @@ function FieldMessage({ look, text }: FieldMessageProps) {
   const tone = { refused: "text-danger", notice: "text-pending", info: "text-foreground" }[look];
   return (
     <p data-fade-in className={`flex items-start gap-2 text-label ${tone}`}>
-      <Icon className="mt-0.5" />
+      <BesideLine>
+        <Icon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{withAddressBreaks(text)}</span>
     </p>
   );

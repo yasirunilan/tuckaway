@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
 import { KeptMessage } from "@/components/kept-message";
@@ -61,7 +62,9 @@ const PRIVACY = "Changes you make here are never sent to an AI provider.";
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -292,7 +295,9 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   return (
     <>
       <button ref={opener} type="button" onClick={openIt} className={`-mx-2 mt-1 inline-flex min-h-12 items-start gap-1.5 rounded-control px-2 py-[calc((3rem-1lh)/2)] text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
-        <PencilIcon className="mt-0.5" />
+        <BesideLine>
+          <PencilIcon />
+        </BesideLine>
         <span>Edit title and tags</span>
       </button>
 
@@ -471,7 +476,9 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             </fieldset>
 
             <p className="mt-4 flex items-start gap-2 text-meta text-muted">
-              <PadlockIcon className="mt-px" />
+              <BesideLine>
+                <PadlockIcon />
+              </BesideLine>
               <span>{PRIVACY}</span>
             </p>
 

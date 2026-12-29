@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, DownloadIcon, InfoIcon, KeyIcon, ListIcon, PhoneIcon, WarningIcon } from "@/components/icons";
 import { KeptMessage, KeptSize } from "@/components/kept-message";
@@ -317,7 +318,9 @@ function DeleteAccount({
             <KeptMessage waiting={sending} shown={signInWait}>
               {() => (
                 <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-                  <InfoIcon className="mt-0.5" />
+                  <BesideLine>
+                    <InfoIcon />
+                  </BesideLine>
                   <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
                 </p>
               )}
@@ -416,7 +419,9 @@ function DeleteAccount({
           </div>
         ) : null}
         <p className="mt-4 flex items-start gap-2 text-body-sm font-medium">
-          <WarningIcon size={20} />
+          <BesideLine>
+            <WarningIcon size={20} />
+          </BesideLine>
           <span>{WARNING_LINE}</span>
         </p>
       </Fragment>
@@ -500,12 +505,12 @@ function WhatGoes({ items, backups }: { items: number | null; backups: boolean }
 
       <p className={`mt-8 ${SECTION_LABEL}`}>What is deleted</p>
       <ul className="mt-2 space-y-3 text-body-sm">
-        <Line icon={<ListIcon className="mt-0.5" />}>{itemsLine(items)}</Line>
-        <Line icon={<KeyIcon className="mt-0.5" />}>{TOKENS_LINE}</Line>
-        <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>
-        <Line icon={<ClockIcon className="mt-0.5" />}>{WHEN_LINE}</Line>
-        <Line icon={<InfoIcon className="mt-0.5" />}>{AI_LINE}</Line>
-        {backups ? <Line icon={<ClockIcon className="mt-0.5" />}>{BACKUPS_LINE}</Line> : null}
+        <Line icon={<ListIcon />}>{itemsLine(items)}</Line>
+        <Line icon={<KeyIcon />}>{TOKENS_LINE}</Line>
+        <Line icon={<PhoneIcon />}>{SIGN_IN_LINE}</Line>
+        <Line icon={<ClockIcon />}>{WHEN_LINE}</Line>
+        <Line icon={<InfoIcon />}>{AI_LINE}</Line>
+        {backups ? <Line icon={<ClockIcon />}>{BACKUPS_LINE}</Line> : null}
       </ul>
     </>
   );
@@ -514,7 +519,7 @@ function WhatGoes({ items, backups }: { items: number | null; backups: boolean }
 function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
     <li className="flex items-start gap-2">
-      {icon}
+      <BesideLine>{icon}</BesideLine>
       <span>{children}</span>
     </li>
   );

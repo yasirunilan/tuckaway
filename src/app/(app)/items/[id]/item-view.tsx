@@ -3,6 +3,7 @@
 import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { PICTURE_FADE } from "@/components/motion";
@@ -96,7 +97,9 @@ type Settle = (refusal: Refusal) => "signed_out" | "session_busy" | "failed" | n
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -566,10 +569,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
       <ItemHeading ref={title} kind={item.kind} words={detailTitle(item)} focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {KIND_WORD[item.kind]}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{KIND_WORD[item.kind]}</MetaPart>
           {saved ? (
             <MetaPart>
               <span>
@@ -581,10 +581,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
             </MetaPart>
           ) : null}
           {item.skipAi && item.status === "ready" ? (
-            <MetaPart>
-              <EyeOffIcon />
-              Not analyzed
-            </MetaPart>
+            <MetaPart icon={<EyeOffIcon />}>Not analyzed</MetaPart>
           ) : null}
         </span>
       </p>
@@ -619,10 +616,7 @@ function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadin
       <ItemHeading ref={ref} kind={item.kind} words={UNREADABLE_TITLE} unreadable focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {KIND_WORD[item.kind]}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{KIND_WORD[item.kind]}</MetaPart>
           {saved ? (
             <MetaPart>
               <span>
@@ -649,22 +643,26 @@ function StatusWords({ tone, still = false, children }: { tone: "pending" | "cal
   if (tone === "calm") {
     return (
       <p className="flex items-start gap-1.5 text-label font-medium text-foreground">
-        <InfoIcon className="mt-0.5" />
+        <BesideLine>
+          <InfoIcon />
+        </BesideLine>
         <span>{children}</span>
       </p>
     );
   }
   return (
-    <p className="flex items-center gap-1.5 text-label font-medium text-pending">
-      {still ? (
-        <ClockIcon />
-      ) : (
-        <>
-          <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-          <ClockIcon className="hidden motion-reduce:block" />
-        </>
-      )}
-      {children}
+    <p className="flex items-start gap-1.5 text-label font-medium text-pending">
+      <BesideLine>
+        {still ? (
+          <ClockIcon />
+        ) : (
+          <>
+            <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+            <ClockIcon className="hidden motion-reduce:block" />
+          </>
+        )}
+      </BesideLine>
+      <span>{children}</span>
     </p>
   );
 }
@@ -677,7 +675,9 @@ function StatusWords({ tone, still = false, children }: { tone: "pending" | "cal
 function AllowanceNotice({ line1, line2 }: { line1: string; line2: string }) {
   return (
     <div className="mt-2 flex items-start gap-2">
-      <PauseCircleIcon size={20} className="shrink-0 text-pending" />
+      <BesideLine text="label">
+        <PauseCircleIcon size={20} className="text-pending" />
+      </BesideLine>
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{line1}</p>
         <p className="mt-1 text-meta text-muted">{line2}</p>
@@ -694,7 +694,9 @@ function AllowanceNotice({ line1, line2 }: { line1: string; line2: string }) {
 function AllowanceBeforePress({ children }: { children: string }) {
   return (
     <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -939,7 +941,9 @@ const ANALYZE_PAUSED = "Analyzing is paused while “Don't analyze new items” 
 function Paused({ sentence, refused, ref }: { sentence: string; refused: boolean; ref: Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} tabIndex={-1} className="mt-4 flex items-start gap-2 outline-none">
-      <EyeOffIcon className="mt-0.5 shrink-0 text-muted" />
+      <BesideLine text="body-sm">
+        <EyeOffIcon className="text-muted" />
+      </BesideLine>
       {/* One column after the icon, so the link lines up with the sentence at any text size. */}
       <div>
         <p className="text-body-sm text-muted">{refused ? `Not started. ${sentence}` : sentence}</p>
@@ -1037,7 +1041,9 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
         <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
           {/* About the item, which is saved: calm, not an error (USE-207). */}
           <p className="flex items-start gap-2 text-body-sm text-muted">
-            <InfoIcon className="mt-1" />
+            <BesideLine>
+              <InfoIcon />
+            </BesideLine>
             <span>{CANNOT_RETRY}</span>
           </p>
         </div>
@@ -1062,7 +1068,9 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
             {phase === "retry_limit" ? (
               // A wait with a known end, as the Limits lines: the pause circle in `pending`, never red (USE-207).
               <p className="flex items-start gap-2 text-label text-foreground">
-                <PauseCircleIcon className="mt-0.5 text-pending" />
+                <BesideLine>
+                  <PauseCircleIcon className="text-pending" />
+                </BesideLine>
                 <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>
               </p>
             ) : null}
@@ -1506,7 +1514,9 @@ function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: 
   const line = useLineFocus(takeFocus);
   return (
     <p ref={line} tabIndex={takeFocus ? -1 : undefined} className="flex items-start gap-2 text-label text-foreground outline-none">
-      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );

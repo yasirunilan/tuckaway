@@ -1,5 +1,6 @@
 "use client";
 
+import { BesideLine } from "@/components/beside-line";
 import { ErrorIcon, PauseCircleIcon } from "@/components/icons";
 import type { SlowDown } from "@/lib/limits/slow-down";
 
@@ -36,14 +37,18 @@ export function SlowDownLine({ slowDown, children, takeFocus = false, asWait = f
   if (!slowDown.forTheDay && !asWait) {
     return (
       <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-        <ErrorIcon className="mt-0.5" />
+        <BesideLine>
+          <ErrorIcon />
+        </BesideLine>
         <span>{children}</span>
       </p>
     );
   }
   return (
     <p ref={line} tabIndex={focus ? -1 : undefined} data-fade-in className="flex items-start gap-2 text-label text-foreground outline-none">
-      <PauseCircleIcon className="mt-0.5 text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
