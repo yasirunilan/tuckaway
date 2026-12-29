@@ -3157,7 +3157,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Status line | 48px below the top bar, and 40px tall in every state that has one (USE-325). A 20px icon centred in a 40px box, 12px gap, words in `label` weight 500. Colour per state below. Icon and words both carry the state |
 | Heading | 8px below. `heading` (Newsreader 24px, 500), `foreground`. The page's `h1`. At 320px and 200% text "Tuckaway?" is 6px wider than the column, so on a phone the heading may use 0.5rem of the page's right margin |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
-| Item block (saved) | 24px below. Hairline, one item row, hairline. The row is home's item row, with no side padding |
+| Item block (saved) | 24px below. One item row, with no hairline above or below it (USE-320). The row is home's item row, with no side padding |
 | "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `label` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
