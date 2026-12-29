@@ -531,19 +531,37 @@ It is off until you set the code. Anyone who has the code can see everything in 
 5. **Make the code.** On your own computer, run `pnpm review-code:new`. It prints the code once and keeps it nowhere: put it in your password manager at once. Never paste it into Linear, GitHub, a chat or an agent session.
 6. **Set it on Vercel.** For Production, set `REVIEW_ACCOUNT_EMAIL` to the review address, as a plain setting, and `REVIEW_ACCOUNT_CODE` to the code, as a Sensitive one. Redeploy. A code that isn't exactly 24 digits, or an address that isn't one, stops the deployment with a message that names the setting.
 7. **Check it** on your phone: health check 48.
-8. **Tell Google.** In Play Console, open App content, then "Sign-in details" (older screens call it "App access"). Choose "Start declaration", then "+ Add new instructions".
-   - The username is the review address. The password is the review code.
-   - Put the text below in "Any other instructions", the field for one-time passwords and multi-factor sign-in. It must be in English.
+8. **Tell Google.** In Play Console, open App content, then "Sign-in details" (older screens call it "App access"), and press "Add details". The "Add sign in details" window opens. These are its names as seen on 28 December 2026. Google's help page still shows older ones, so go by the form if they differ.
+
+   | Field | What to put in | Limit |
+   | --- | --- | --- |
+   | Name (required) | A name for this set, such as "Review account" | 60 characters |
+   | Username | The review address | 100 characters |
+   | Password | The review code | 100 characters |
+   | Any other information required to access your app | Text 1, below, in English | 500 characters |
+
+   - Play won't save the details until you tick the checkbox that says they give "full access to all the features and content". Three features are off for this account: capture tokens, the authenticator app and account deletion. The owner decided on 29 December 2026 to keep the tick, with the three exceptions written in the text below it. If you run your own copy, that statement to Google is yours to make.
    - In Test and release, Testing, Pre-launch report, Settings, leave "Test account credentials" at "Don't provide", and add no deep links or Robo script. The pre-launch report can't be turned off, and after each upload it may try the details above on several phones. Google says it can't type them into a web-based sign-in such as Tuckaway's.
 
-   > Tuckaway has no passwords: people sign in with a code sent by email. This one review account also accepts the fixed access code given as the password, so you don't need its mailbox. 1) Open the app, type the username (an email address) on the sign-in screen, and tap "Send code". If a security check appears, complete it. 2) On the next screen, type the password (24 digits) into the "10-digit code" box instead of an emailed code, and tap "Sign in". This is a shared review account with sample items only. So that it keeps working for every review, three features are turned off for it: capture tokens, the authenticator app and account deletion. Every other account has all three in Settings, where this account shows a line in place of each. How to delete any account is also explained on the deletion page linked from this app's Data safety section.
+   Text 1 (498 characters). On your own copy, put your app's address in the last sentence. If that takes the text over 500 characters, shorten another sentence:
 
-**Before every "Send for review".** Sign in to the review account and check that its sample items are still there, and still made up. Add them back if a reviewer or Play's robot changed them, then sign out.
+   ```text
+   No mailbox is needed: this review account accepts a fixed code. 1) Type the username on the sign-in screen and tap "Send code". Complete the security check if one appears. 2) Type the password (24 digits) in the "10-digit code" box and tap "Sign in". Sample items only. To keep this shared account working, capture tokens, the authenticator app and account deletion are off for it. Every other account has them in Settings. Once signed in, see what deletion does: app.usetuckaway.com/delete-account
+   ```
+
+**Before every "Send for review".** Sign in to the review account and check that its sample items are still there, and still made up. Add them back if a reviewer or Play's robot changed them, then sign out. While text 2 (below) is in use, also check that sign-ups are open and a place is free ("Opening and closing sign-ups"). If sign-ups close, put text 1 back.
+
+**To change the sign-in details in Play Console.** These are the names as seen on 29 December 2026.
+1. Open App content, then the "Actioned" tab. At the sign-in details, press "Manage".
+2. On the page "Sign in details", press the pencil on the row to change. A panel opens at the side.
+3. Make the change, then press "Add" in the panel. That only puts it into the page: nothing is saved yet.
+4. Press "Save" on the page. If you stop before this, the old details stay in place.
+5. A box asks "Go to Publishing overview?". Press "Not now", unless you mean to send the app to Google for review.
 
 **To change the code.** Google may reject an app whose sign-in details are out of date, so do these steps in one sitting, and not while a release is in review.
 1. Make a new one (step 5).
 2. Replace `REVIEW_ACCOUNT_CODE` on Vercel and redeploy.
-3. Update the password in Play Console: App content, "Sign-in details", "Manage", then "Save".
+3. Update the password in Play Console, up to "Save" on the page ("To change the sign-in details in Play Console", above).
 4. If the old code may have been seen, also run `select private.end_review_sessions();` in the SQL Editor. It signs out everything signed in to the review account, with the old code or any other way.
 
 **To turn it off at once.** Run `select * from private.stop_account('<review address>');`. It ends the account's sessions and refuses every sign-in to it, the review code included ("Stopping an account"). To allow it again, run `select private.restart_account('<review address>');`, then sign in to it and turn "Don't analyze new items" back off in its Settings, because stopping turns it on. Google needs the sign-in whenever it reviews, so allow it again before you send a release for review.
@@ -554,10 +572,30 @@ It is off until you set the code. Anyone who has the code can see everything in 
 1. Check the security check on "Send code" first: on a phone, in a private tab, type the review address and tap "Send code". If the check doesn't pass there, see "The security check (USE-103)".
 2. Look in Vercel's logs for `"event":"review_sign_in"` lines at the time of their try. `over_limit` means the review sign-ins were used up: the minute's 2, or the store of 30, which gets one back every 2 hours 24 minutes. To refill the store at once, run `update private.review_account set sign_ins = 0;` in the SQL Editor. `stopped` means the account is stopped (above). `not_review` means the address on Vercel isn't the marked account's: mark it again (step 4). `failed` or `busy` is the sign-in service: try again in a few minutes, and tell the team if it stays. No line at all means what was typed didn't match the settings.
 3. Check that the code on Vercel and the password in Play Console are the same.
-4. Save the details again: App content, "Sign-in details", "Manage", "Save".
+4. Save the details again, up to "Save" on the page ("To change the sign-in details in Play Console", above).
 5. Send the release again from Publishing overview, with "Send for review".
 
-**If Google says some features can't be tried.** Capture tokens, the authenticator app and account deletion are turned off for the review account, and the instructions say why. If Google ever rejects the app for it, open sign-ups ("Opening and closing sign-ups"), check that a place is free, and add to the instructions: "You can also create your own account, with an email address you can read, to try all three. You can delete it in Settings." Keep that sentence only while sign-ups stay open and a place stays free.
+**If Google says some features can't be tried.** Capture tokens, the authenticator app and account deletion are off for the review account, so that one visitor can't lock out the next, and text 1 says so. They stay off. How a reviewer can try them depends on whether sign-ups are open. Don't open sign-ups only to answer a rejection.
+
+*Sign-ups open: the reviewer makes their own account.* Put text 2 in place of text 1 ("To change the sign-in details in Play Console", above). Do it before the first "Send for review" after sign-ups open, without waiting for a rejection. Text 2 (468 characters):
+
+```text
+Tuckaway has no passwords. This shared account takes the fixed 24-digit code given as the password. 1) Type the username, tap "Send code", and complete the security check if one appears. 2) Type the 24 digits in the "10-digit code" box, tap "Sign in". Capture tokens, the authenticator app and account deletion are off here, so one visitor can't lock out the next. To try all three in Settings, sign out and tap "Create an account", with an email address you can read.
+```
+
+*Sign-ups closed: a second account, made for one review.* Do this only after Google has rejected the app because some features can't be tried. It is an ordinary account with a mailbox of its own, and Google gets the password to that mailbox. Google may still not accept it, because it asks for details that need no emailed code.
+1. Make a new mailbox that is used for nothing else, at an ordinary mail provider. Don't make it at the app's own domain: whoever holds it could send mail in the app's name.
+2. In a private window on another network, check that the mailbox opens with only its password. If the provider asks for a code from a phone, use another provider.
+3. Make the account with `pnpm owner:create <its address>`, sign in to it, and add a few made-up items. It takes one of the 30 places. Never mark it as the review account.
+4. In Play Console, add a second set of details and keep the review account's as the first. The username is the new address, and the password is the mailbox's. Put in text 3, with the address of the provider's mail page in place of `<mail page>`. It has 454 characters without the address, so there is room for an address of up to 46. Then send the release for review.
+5. Before every "Send for review" while that set is there, check that the account still exists and has no authenticator app. `pnpm owner:create` makes it again, and `private.remove_authenticator` takes the app off ("If you lose your authenticator app").
+6. After the review, take the set out of Play Console, delete the account if it is still there, and close the mailbox.
+
+Text 3:
+
+```text
+For trying capture tokens, the authenticator app and account deletion, all in Settings. 1) Type the username, tap "Send code", and complete the security check if one appears. 2) Read the 10-digit code in this address's mailbox at <mail page>, with the password given here. 3) Type it in, tap "Sign in". This account is made for one review. If it is gone, or asks for a code from an app, an earlier visitor used these features. The first set of details always works.
+```
 
 **What it uses.** Each review sign-in makes a one-time sign-in that Supabase records like a sign-in email, although none is sent, so it counts toward the month's 2,400 ("Sign-in emails"), and it uses one code check from the app's shared allowance (threat 146). Review sign-ins are limited to 2 a minute, from a store of 30 that refills by one every 2 hours 24 minutes (10 a day): at most 40 in a day and about 330 in a 30-day month. Each "Send code" before it sends a real code email to the review address, as for anyone. The code itself is only in your password manager, on Vercel and in Play Console: the app only compares it with what is typed, and never logs or shows it (threats 196 and 260 to 263).
 
@@ -1155,6 +1193,7 @@ Once sign-ups are open, people make their own account on the sign-in page. That 
 
 - your own account (step A8);
 - the review account ("Google Play's review sign-in (USE-110)");
+- a second account made for one review, while sign-ups are closed ("If Google says some features can't be tried", in the same section);
 - someone you know and invite before sign-ups open;
 - someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
 
