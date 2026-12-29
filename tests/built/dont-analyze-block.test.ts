@@ -230,6 +230,74 @@ describe.each(PLACES)("the \"Don't analyze\" block $where (USE-322)", (place) =>
     }
   }, 60_000);
 
+  // At this size the block is taller than the screen in Settings.
+  it("has its switch and its ring's sides on the screen when Tab or Shift+Tab comes to it at 320 by 640px and 200% text, and turns once at each press down it", async () => {
+    const tab = await at(place);
+    await drawnIn(tab, "light", 200);
+    const block = `document.getElementById("${id}").closest("label")`;
+    if (place.path === "/") {
+      // The sheet's Save comes after the switch once there is something to save.
+      await tab.run(`(document.getElementById("${id}").closest("dialog").querySelector("textarea").focus(), true)`);
+      await tab.send("Input.insertText", { text: "A note" });
+    }
+    for (const [key, from, modifiers] of [
+      ["Tab", -1, 0],
+      ["Shift+Tab", 1, 8],
+    ] as const) {
+      const beside = await tab.run(`(() => {
+        const input = document.getElementById("${id}");
+        const all = [...(input.closest("dialog") ?? document).querySelectorAll("button, a[href], summary, input:not([type=hidden]), textarea, [tabindex='0']")].filter((one) => one.checkVisibility({ visibilityProperty: true }) && !one.disabled && one.tabIndex >= 0);
+        const next = all[all.indexOf(input) + ${from}];
+        next?.focus();
+        next?.scrollIntoView({ block: "center", behavior: "instant" });
+        return next !== undefined && document.activeElement === next;
+      })()`);
+      expect({ key, beside }).toEqual({ key, beside: true });
+      for (const type of ["rawKeyDown", "keyUp"]) await tab.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers });
+      await tab.waitFor(`document.activeElement?.id === "${id}"`, `${key} did not come to the switch`);
+      await tab.run("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))");
+      const track = (await tab.run(`(({ top, bottom }) => ({ top, bottom }))(${block}.querySelector(":scope > span[aria-hidden]").getBoundingClientRect())`)) as { top: number; bottom: number };
+      expect({ key, ...track, shows: track.top >= -0.5 && track.bottom <= 640.5 }).toEqual({ key, ...track, shows: true });
+      // The ring's sides are 4px outside the block, and nothing up to the page cuts them off.
+      const sides = await tab.run(`(() => {
+        const box = ${block}.getBoundingClientRect();
+        let [left, right] = [0, document.documentElement.clientWidth];
+        for (let part = ${block}.parentElement; part && part !== document.body; part = part.parentElement) {
+          if (getComputedStyle(part).overflowX === "visible") continue;
+          const edge = part.getBoundingClientRect();
+          [left, right] = [Math.max(left, edge.left), Math.min(right, edge.right)];
+        }
+        return { ring: getComputedStyle(${block}).outlineStyle, left: box.left - 4 >= left - 0.5, right: box.right + 4 <= right + 0.5 };
+      })()`);
+      expect({ key, sides }).toEqual({ key, sides: { ring: "solid", left: true, right: true } });
+    }
+    // How often the switch turned: a press on the label also presses the checkbox, which must not count twice.
+    await tab.run(`(window.turns = 0, document.getElementById("${id}").addEventListener("change", () => window.turns++), true)`);
+    let on = (await tab.run(`document.getElementById("${id}").checked`)) as boolean;
+    let turns = 0;
+    for (const how of ["tapped", "clicked"] as const) {
+      await tab.emulate({ touch: how === "tapped", reducedMotion: true });
+      for (const down of [0.02, 0.25, 0.5, 0.75, 0.98]) {
+        const { x, y } = (await tab.run(`(() => {
+          const line = () => { const box = ${block}.getBoundingClientRect(); return box.top + box.height * ${down}; };
+          let part = ${block}.parentElement;
+          while (part !== document.body && !["auto", "scroll"].includes(getComputedStyle(part).overflowY)) part = part.parentElement;
+          (part === document.body ? document.scrollingElement : part).scrollBy({ top: line() - 320, behavior: "instant" });
+          const box = ${block}.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: line() };
+        })()`)) as { x: number; y: number };
+        if (how === "tapped") await tab.touch([{ x, y }]);
+        else for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        on = !on;
+        turns++;
+        const where = `${how} ${down * 100}% of the way down`;
+        await tab.waitFor(`window.turns >= ${turns} && ${block}.getAttribute("aria-busy") !== "true"`, `${where}: the switch did not turn`);
+        await tab.run("new Promise((done) => setTimeout(() => done(true), 100))");
+        expect({ where, turns: await tab.run("window.turns"), on: await tab.run(`document.getElementById("${id}").checked`) }).toEqual({ where, turns, on });
+      }
+    }
+  }, 60_000);
+
   it.each(["tapped", "clicked"] as const)("turns its switch when it is %s anywhere: a corner, the words, the space between and the switch itself", async (how) => {
     const tab = await at(place);
     if (how === "clicked") await tab.emulate({ touch: false, reducedMotion: true });

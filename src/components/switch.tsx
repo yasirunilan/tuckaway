@@ -60,8 +60,11 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
   // One ring: around the block when there is one, or else around the track.
   const place = block ? `relative ${BLOCK} outline-accent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2` : "py-2";
   // On a block the checkbox covers all of it, undrawn, so a page that scrolls
-  // to the checkbox when it takes focus shows the whole ring (USE-320).
-  const box = block ? "absolute inset-0 size-full cursor-pointer opacity-0" : "peer sr-only";
+  // to the checkbox when it takes focus shows the whole ring (USE-320). On a
+  // block taller than the screen it stops at the screen's height, less the 8px
+  // the page keeps above and below a control: Shift+Tab would otherwise show
+  // the block's end, with the switch off the screen above.
+  const box = block ? "absolute inset-0 size-full max-h-[calc(100dvh-16px)] cursor-pointer opacity-0" : "peer sr-only";
   const ring = block ? "" : "outline-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2";
   return (
     <label htmlFor={id} aria-busy={busy || undefined} className={`${ROW} cursor-pointer ${place} ${settingsRow ? SETTINGS_ROW : "items-center"}`}>

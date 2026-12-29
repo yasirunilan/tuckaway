@@ -20,8 +20,9 @@ describe("the switch", () => {
     // The block's padding is in place of the row's own.
     expect(row(html)).not.toContain("py-2");
     expect(track(html).filter((name) => name.includes("outline"))).toEqual([]);
-    // The checkbox covers the block, so a page that scrolls to it shows the ring whole.
-    expect(html).toMatch(/<input [^>]*class="absolute inset-0 size-full cursor-pointer opacity-0"/);
+    // The checkbox covers the block, so a page that scrolls to it shows the ring whole, but is never taller than the screen.
+    expect(html).toContain('class="absolute inset-0 size-full max-h-[calc(100dvh-16px)] cursor-pointer opacity-0"');
+    expect(html.match(/<input [^>]*>/)![0]).toContain("max-h-");
     expect(row(html)).toContain("relative");
   });
 
