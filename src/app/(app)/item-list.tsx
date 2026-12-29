@@ -15,7 +15,7 @@ import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import { arrivalsOf, sameIds } from "@/lib/items/arrivals";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
-import { keepHome, keptHome, noteHomeSearch, type Around } from "@/lib/items/kept-home";
+import { keepHome, keptHome, noteHomeLeft, noteHomeSearch, type Around } from "@/lib/items/kept-home";
 import { appendPage, listFor, rowsOf, setMore, startList, turnAway, withFirstPage, type ListState } from "@/lib/items/list-state";
 import { clearDeletedNotice, deletedNoticeFor, itemPath, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
@@ -367,6 +367,7 @@ function LoadedList({
   // once the router has let this one go. A layout effect, never during render.
   useLayoutEffect(() => keepHome(owner, list, older, around), [owner, list, older, around]);
   const keepSearch = useCallback((next: KeptSearch) => noteHomeSearch(owner, next), [owner]);
+  const leaveSearch = useCallback((at: number) => noteHomeLeft(owner, at), [owner]);
   // Home's one polite status region, outside the list, so it outlasts the
   // list drawn again or search results in its place (USE-336). It waits while
   // a sheet is open over home, which makes the rest of home inert.
@@ -560,6 +561,7 @@ function LoadedList({
           initial={search}
           kept={kept?.search ?? undefined}
           onKeep={keepSearch}
+          onLeave={leaveSearch}
           notice={notice}
           // After the notices, before "Recent" (USE-174).
           invitation={invitationLinks ? <PlayTestInvitation owner={owner} links={invitationLinks} current={playTest} afterNotice={notice !== null} /> : null}

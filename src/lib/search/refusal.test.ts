@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { forgetRefusals, heldRefusal, noteRefusal } from "./refusal";
+import { forgetRefusals, heldRefusal, noteRefusal, refusalSince } from "./refusal";
 
 const ALICE = "11111111-1111-4111-8111-111111111111";
 const BOB = "22222222-2222-4222-8222-222222222222";
@@ -21,6 +21,14 @@ describe("the refusal kept for the page (USE-116)", () => {
   it("holds a day's refusal until the page is loaded again", () => {
     noteRefusal(ALICE, day);
     expect(heldRefusal(ALICE, AT + 48 * 3_600_000)).toEqual(day);
+  });
+
+  it("hands back one that came since a time, ended or not, to its owner only (USE-326)", () => {
+    expect(refusalSince(ALICE, 0)).toBeNull();
+    noteRefusal(ALICE, minute(30));
+    expect(refusalSince(ALICE, AT)).toEqual(minute(30));
+    expect(refusalSince(ALICE, AT + 1)).toBeNull();
+    expect(refusalSince(BOB, AT)).toBeNull();
   });
 
   it("keeps the one that ends later, and the latest account's", () => {

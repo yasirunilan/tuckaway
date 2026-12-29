@@ -1615,7 +1615,7 @@ describe("home that the router has let go of, made again by Back", () => {
     const network = server(firstPage(pageOf([3, 2, 1])));
     const start = { initial: { items: [item(3, { status: "pending", title: "Not read yet" }), item(2), item(1)], nextCursor: null } };
     const view = render(home("visible", start));
-    noteSeen(OWNER, item(3).id, { ...READY, status: "pending", title: "Not read yet" });
+    act(() => noteSeen(OWNER, item(3).id, { ...READY, status: "pending", title: "Not read yet" }));
     await leave(view, start);
     await back(view, start);
     await network.answer();
@@ -1643,6 +1643,8 @@ describe("home that the router has let go of, made again by Back, with a search"
   const best = (count: number) => Array.from({ length: count }, (_unused, n) => found(count - n));
   const named = (items: SearchItem[]) => items.map(({ title }) => title);
   const matches = (items: SearchItem[], more = false) => Response.json({ items, more, owner: OWNER });
+  /** Search's refusal, for `wait` seconds. */
+  const turnedAway = (wait: number) => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
   const searched = (text: string, view: SearchState["view"], change: Partial<SearchState> = {}): SearchState => ({ ...startSearch(OWNER), text, view, ...change });
   const resultsFor = (query: string, items: SearchItem[], more = false): SearchState["view"] => ({ kind: "results", query, items, more });
 
@@ -1789,6 +1791,69 @@ describe("home that the router has let go of, made again by Back, with a search"
       expect(requests.searches()).toBe(1);
       await flush(10 * SEARCH_PAUSE_MS);
       expect(requests.searches()).toBe(1);
+    });
+
+    // USE-326: the refusal goes to a home that isn't on screen, and is over before the person is back.
+    it.each<[string, { letGo?: "before the refusal" | "after it" }]>([
+      ["kept home", {}],
+      ["home let go of after the refusal came", { letGo: "after it" }],
+      ["home let go of before it came", { letGo: "before the refusal" }],
+    ])("a minute's refusal that came and ended while home was away: it shows, and one search follows after 400 ms (%s)", async (_name, { letGo }) => {
+      const requests = network();
+      const view = render(home("visible", { ...PROPS, search: searched("cat", resultsFor("cat", best(3))) }));
+      await flush();
+      fireEvent.change(box(), { target: { value: "cats" } });
+      await flush(SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(1);
+      replaceAddress("/settings");
+      view.rerender(home("hidden", PROPS));
+      await flush();
+      if (letGo === "before the refusal") view.rerender(gone());
+      await requests.answer("/api/search", turnedAway(30));
+      if (letGo === "after it") view.rerender(gone());
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(1);
+
+      replaceAddress("/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      view.rerender(home("visible", PROPS));
+      await flush();
+      const refusal = () => {
+        expect(box().value).toBe("cats");
+        expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+        expect(titles()).toEqual([]);
+        expect(screen.queryByText("3 matches")).toBeNull();
+      };
+      refusal();
+      await flush(SEARCH_PAUSE_MS - 1);
+      expect(requests.searches()).toBe(1);
+      await flush(1);
+      expect(requests.searches()).toBe(2);
+      refusal();
+      await requests.answer("/api/search", matches(best(2)));
+      expect(titles()).toEqual(named(best(2)));
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(2);
+    });
+
+    it("a minute's refusal that ended before home was left: it doesn't come back, and nothing is sent", async () => {
+      const requests = network();
+      const view = render(home("visible", PROPS));
+      await flush();
+      fireEvent.change(box(), { target: { value: "cats" } });
+      await flush(SEARCH_PAUSE_MS);
+      await requests.answer("/api/search", turnedAway(30));
+      expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+      await flush(30_000);
+      await flush(SEARCH_PAUSE_MS);
+      await requests.answer("/api/search", matches(best(3)));
+      expect(requests.searches()).toBe(2);
+
+      await awayAndBack(view);
+      expect(screen.getByText("3 matches")).toBeTruthy();
+      expect(titles()).toEqual(named(best(3)));
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(2);
     });
 
     it("the day's refusal: nothing, however long", async () => {
