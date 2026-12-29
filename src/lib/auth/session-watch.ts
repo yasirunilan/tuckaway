@@ -72,7 +72,9 @@ export async function sessionVerdict(fetcher: Fetcher, owner: string): Promise<S
 export type SessionVerifier = {
   /** Ask the server now, or once more after the question already on its way. */
   verify(): Promise<void>;
-  /** Stop: no further check starts and `onChanged` is not called. */
+  /** The answer on its way, if there is one, no longer counts: ask once more after it. */
+  outdate(): void;
+  /** Stop: no further check starts, and neither `onChanged` nor `onSettled` is called. */
   stop(): void;
 };
 
@@ -82,8 +84,11 @@ export type SessionVerifier = {
  * for its answer is not dropped: one more check runs after it, because the
  * answer on its way may have been given before the change it is asked about.
  * Any number of requests in that time make one more check, not several.
+ *
+ * `onSettled` is called when every request has its answer and none of them
+ * says the session changed: `same`, or `unknown`.
  */
-export function sessionVerifier(check: () => Promise<SessionAnswer>, onChanged: (answer: "changed" | "ended") => void): SessionVerifier {
+export function sessionVerifier(check: () => Promise<SessionAnswer>, onChanged: (answer: "changed" | "ended") => void, onSettled: (answer: "same" | "unknown") => void = () => {}): SessionVerifier {
   let checking = false;
   let again = false;
   let stopped = false;
@@ -95,10 +100,11 @@ export function sessionVerifier(check: () => Promise<SessionAnswer>, onChanged: 
       return;
     }
     checking = true;
+    let result: SessionAnswer;
     try {
       do {
         again = false;
-        const result = await check();
+        result = await check();
         if (stopped) return;
         if (result === "changed" || result === "ended") {
           stopped = true;
@@ -109,10 +115,15 @@ export function sessionVerifier(check: () => Promise<SessionAnswer>, onChanged: 
     } finally {
       checking = false;
     }
+    onSettled(result);
   }
 
   return {
     verify,
+    outdate() {
+      // With none on its way this says nothing: a check starts with it unset.
+      again = true;
+    },
     stop() {
       stopped = true;
     },
@@ -143,6 +154,26 @@ export function checkWhileVisible(verify: () => void, isVisible: () => boolean, 
     if (isVisible()) verify();
   }, VISIBLE_CHECK_MS);
   return () => timers.clearInterval(timer);
+}
+
+// Export and import stop by rules of their own, and a share page that loads
+// again could offer one account's share to the next (USE-333).
+const LEFT_ALONE = new Set(["/export", "/import", "/share"]);
+
+/** Whether the page at `pathname` checks its session here, and loads again when it changed. */
+export function isWatched(pathname: string): boolean {
+  return !LEFT_ALONE.has(pathname);
+}
+
+/**
+ * What has become of a page since it began to load: whether it has ever been
+ * on the screen, and whether it has ever been behind. `now` is the document's
+ * `visibilityState`, and `earlier` the browser's record of it since the start
+ * (its "visibility-state" performance entries), empty where it keeps none.
+ */
+export function seenSoFar(now: string, earlier: readonly { name: string }[]): { shown: boolean; behind: boolean } {
+  const all = [now, ...earlier.map((entry) => entry.name)];
+  return { shown: all.includes("visible"), behind: all.includes("hidden") };
 }
 
 /** Tell the other tabs of this browser that the session may have changed. Says nothing else. */

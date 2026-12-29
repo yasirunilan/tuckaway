@@ -13,7 +13,6 @@ import { HomeHeading } from "./item-row";
 import { ListSkeleton } from "./list-skeleton";
 import { PageChange } from "./page-change";
 import { RowsArrive } from "./rows-arrive";
-import { SessionWatch } from "./session-watch";
 import { HomeTopBar } from "./top-bar";
 
 export default function Home() {
@@ -60,8 +59,6 @@ async function SavedItems() {
   const guide = { skipAi: first.skipAi?.skipAiByDefault ?? null, searchSendsQueries: searchSendsQueries(), privacyUrl: readPolicyLinks().privacyUrl };
   return (
     <>
-      {/* Loads the page again if the session stops being this account's. */}
-      <SessionWatch owner={first.owner} />
       {/* Another account's import records on this device go (threat 106). */}
       <ImportRecordGuard owner={first.owner} />
       {first.page ? (
