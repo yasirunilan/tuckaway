@@ -70,7 +70,7 @@ function thumbWith(html: string, marker: string): string {
   const row = rowWith(html, marker);
   // The thumbnail only: the row's Delete comes after it (USE-214).
   const end = row.indexOf("<button");
-  return row.slice(row.indexOf("size-[56px]"), end === -1 ? undefined : end);
+  return row.slice(row.indexOf("size-[64px]"), end === -1 ? undefined : end);
 }
 
 /** The markup of the row whose `<li>` holds `marker`. */
@@ -152,13 +152,14 @@ describe("home's rows while the image allowance is reached", () => {
     expect(row).not.toContain("text-danger");
   });
 
-  it("keeps the image icon before it is reached, and the link icon on a link always", () => {
+  it("keeps the image icon before it is reached, and a link its site tile always", () => {
     const picture = image();
     expect(thumbWith(draw([picture], open), picture.thumbUrl!)).toContain(IMAGE);
     expect(thumbWith(draw([picture], null), picture.thumbUrl!)).toContain(IMAGE);
     expect(thumbWith(draw([picture], open), picture.thumbUrl!)).not.toContain(PAUSE);
     const html = draw([link()], reached);
     expect(html.slice(html.indexOf(">Recent<"))).not.toContain(PAUSE);
+    expect(html).toContain("bg-tile");
   });
 
   it("stops a waiting image's spinner with the still clock, and leaves links and notes spinning", () => {

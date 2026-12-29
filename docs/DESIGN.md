@@ -230,7 +230,8 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
   * the "Don't analyze" block on all three switches, and the heading "What's sent to an AI provider" in Settings (USE-322);
-  * moment 15: a waiting row on home fills in by itself (USE-336).
+  * moment 15: a waiting row on home fills in by itself (USE-336);
+  * site tiles and 64px pictures (USE-323).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
 * Where this section and another disagree about a part that isn't built yet, this section is the plan and the other is the app.
 
@@ -242,7 +243,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 1. Motion that confirms each tap, and page changes that fade (A6). USE-309 to USE-312, USE-318. A tapped item opens at once with its title (S3, and A5's first frame). USE-313.
 2. Labels in sentence case instead of 12px capitals, larger titles and headings, and serif section headings in Settings (A2, A3). USE-314.
 3. One family of shapes and sizes: 10px corners, pills for the search box and the Save button, a handle on the sheet, and nothing tappable under 48px (A2, A3). Built in USE-320.
-4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). USE-323.
+4. A site tile, the site's first letter on a soft square, instead of a grey box with a link icon, and 64px pictures (A3). Built in USE-323.
 5. Home in date groups instead of one "Recent" list (A4). USE-319. This needs new words (A8).
 6. The app icon tile beside the wordmark in the top bar and above the sign-in form, and a gear before "Settings" (A3, A5). USE-315.
 7. Single screens (A5):
@@ -264,11 +265,11 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 
 ### A2. Tokens
 
-**Colour, added.** Built with the first issue that uses each one: `accent-tint` with USE-312 (moment 6), now built, and `tile` with USE-323.
+**Colour, added.** Built with the first issue that uses each one: `accent-tint` with USE-312 (moment 6) and `tile` with USE-323. Both are built.
 
 | Token | Use | Light | Dark |
 |---|---|---|---|
-| `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
+| `tile` | A link's site tile (built in USE-323) | `#EDE6DA` | `#2E2924` |
 | `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
 
 In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
@@ -318,7 +319,7 @@ Every text in a tinted row stays above 4.5 to 1 for the whole of its fade: the t
 
 Rows and dividers stay square. A part that this file gives its own radius keeps it, such as the progress bar, the checkbox and "Continue with Google".
 
-**Sizes.** Built in USE-320, except the row and its picture, which USE-323 builds.
+**Sizes.** Built in USE-320, and the row and its picture in USE-323.
 
 | What | Before | Refined |
 |---|---|---|
@@ -329,7 +330,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | Outlined button inside a row | 44px | **3rem** |
 | Text buttons, including the top bar's actions | At least 44px | At least **3rem** tall and **48px** wide. The pressed fill reaches **8px** past the label and icon on each side, without moving them |
 | Icon buttons: the sheet's and the full-size view's close, search's clear, the edit sheet's tag crosses, the trash icon that a mouse shows on a row | 44px square | **48px** square, at every text size. Search's clear is a circle |
-| Item row (USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
+| Item row (built in USE-323) | 14px top and bottom padding, 56px picture | **16px** padding, **64px** picture |
 | Switch row | At least 56px | Unchanged |
 
 **Nothing tappable is under 48px**, except a link inside a sentence, as today (WCAG 2.5.8 exempts inline links). Heights in rem grow with the text size, as today. Icons, pictures, tiles, the logo mark and the switch stay in px.
@@ -404,7 +405,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | A row arriving (moment 6) | USE-312 | The same tint fade, because it moves nothing |
 | Pictures fading in (moment 8) | USE-312 | They show at once |
 | Messages fading in (moment 14) | USE-312 | They show at once |
-| Pictures at 64px, and the site tile | USE-323 | Nothing moves: a tile is there from the first paint |
+| Pictures at 64px, and the site tile | Built in USE-323 | Nothing moves: a tile is there from the first paint |
 | The tag chip | USE-321 | Nothing moves |
 | The Save pill's shape | Built in USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
@@ -437,10 +438,10 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * On home's first load it is stood in for by a 3.5rem `sunken` pill.
 
 **Item row.**
-* 16px top and bottom padding (was 14px), and 16px side padding, as today (USE-323).
+* 16px top and bottom padding (was 14px), and 16px side padding, as today (built in USE-323).
 * Hairlines between rows stop 16px short of each edge on a phone. From 768px they stop at the row's own 12px padding, so they line up with the text. There is no hairline above a list's first row or below its last (built in USE-320).
 * The title is in `title`, now 18px (built in USE-314).
-* On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (USE-323):
+* On the right, 12px from the text, a 64px square with 10px corners (was 56px with 6px corners) (built in USE-323):
   * an image: its small copy (USE-115) or the placeholder, as today;
   * a link: its site tile (below);
   * a note: nothing, as today.
@@ -448,11 +449,11 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The small copy is about 400px on its longest side. On a 3× screen the 64px box takes 192 device pixels, so a very tall screenshot cropped to the square can look slightly soft. This is accepted.
 * Pressed: moment 2. Built in USE-309.
 
-**Site tile** (new; links only; USE-323).
+**Site tile** (links only; built in USE-323).
 * A 64px square with 10px corners and a `tile` fill.
 * In its centre, one character in Newsreader 24px, weight 500, `muted`, line height 1. It is worked out from the saved address, never from the title or anything fetched:
   1. Take the host that the row's metadata shows (`siteName`: the host as the address parser prints it, in ASCII and lower case, without a leading "www.").
-  2. If there is no host, show the fallback.
+  2. If there is no host, show the fallback. A link that can't be shown ([USE-136](#this-item-cant-be-read-use-136)) always gets it, because its row never names the site.
   3. If the host's first label starts with "xn--", show the fallback. That is a name with letters outside a to z, held in its encoded form, whose first letter would be "X" for every such site.
   4. If the host's first character is a letter from a to z, show it as a capital, A to Z. If it is a digit, show the digit.
   5. Anything else, such as the "[" of an IPv6 address or a "-", shows the fallback.
@@ -477,7 +478,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * It shows wherever a link's row has a picture box: home's list, in its date groups (USE-319) and before them; "Added in this visit"; search results; and the share page's saved row. Not on the item page, where a link shows no picture; not in the edit sheet; not on the import page.
 * Link thumbnails are not built. If they are built later, the tile is their placeholder, and their USE-148 cover uses `tile`, not `sunken`.
 
-**Thumbnail placeholder** (images; USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image becomes 64px with 10px corners too.
+**Thumbnail placeholder** (images; built in USE-323). 64px square, 10px corners, `sunken`, with the 20px image icon in `muted`. The USE-148 cover, the pause circle (USE-166) and the other rules stay. The share page's 56px preview of a shared image and the add sheet's preview of a chosen one become 64px with 10px corners too.
 
 **Labels** (the `caps` style is gone; built in USE-314).
 * Every 12px capital label becomes `label` (Geist 14px, weight 500) in `muted`, sentence case, with no letter spacing.
@@ -545,7 +546,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 * The edit sheet's tags (USE-50) are a different part. Each has a remove cross, so they are controls, not chips. They keep their look, with 10px corners and 48px crosses.
 * po111 chose the chips in USE-321. When USE-321 lands, it changes the two lines that say tags are never styled as controls (in [Accessibility checks](#accessibility-checks) and the item page's tags) to: "Tags are words, not controls: no accent colour, no border, no hover or pressed state, not in the tab order, and nothing happens on a tap."
 
-**Skeleton row.** A 64px `sunken` square with 10px corners (was 56px) (USE-323). The bars are as today. Moment 9 adds a moving band (USE-312). The stand-in for the first date group's label is in A4 (USE-319).
+**Skeleton row.** A 64px `sunken` square with 10px corners (was 56px) (built in USE-323). The bars are as today. Moment 9 adds a moving band (USE-312). The stand-in for the first date group's label is in A4 (USE-319).
 
 ### A4. Home in date groups
 
@@ -620,7 +621,7 @@ Wherever this file says "Recent" or "the recent list", it means home's list, gro
 The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this section differ, this section wins.
 
 **Home.**
-* The top bar with its tile and gear (USE-315), the search pill (built in USE-320), and the rows with their tiles and 64px pictures (USE-323).
+* The top bar with its tile and gear (USE-315), the search pill (built in USE-320), and the rows with their tiles and 64px pictures (built in USE-323).
 * The date groups (A4, USE-319). "Recent" goes.
 * "Show more" as a 3.25rem outlined button, and the Save button as a pill (built in USE-320).
 
@@ -712,7 +713,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * At 320px with 200% text the label and helper lines wrap inside the block, and the switch moves above the label when the text column would be narrower than 160px, as today.
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
-* Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (USE-323), the press on its row and buttons (built in USE-309) and the new corners (built in USE-320).
+* Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (built in USE-323), the press on its row and buttons (built in USE-309) and the new corners (built in USE-320).
 * **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
 * The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
@@ -766,7 +767,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 
 **Smoothness that isn't animation.**
 * **S1. Back keeps home's place and focus** (USE-154, USE-188). Moment 1 must keep it exactly, so Back doesn't play the forward change in reverse. A step back through history is drawn at once, which is what lets Chrome put home back where it was, and the old page isn't held on screen. Playing Back in reverse would need its own plan, built on the Navigation API; none is planned. USE-310.
-* **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. USE-312 and USE-323.
+* **S2. Fixed boxes.** Pictures and tiles keep their 64px box. The item page's picture box keeps its loading shape until the picture arrives, as today. Built in USE-312 and USE-323.
 * **S3. A tapped item opens at once with its title.** A tap on a row, on home or in search, opens the item page at the tap with the title the page will give it, from the row this tab already drew. The rest of the page fills in when the server answers, as today, and the answer always wins. An answer that comes while the page is still fading in (moment 1) fills in the rest as the fade ends, never part-way through it, and the title shows throughout. So the rest of the page shows when its answer is in or when the fade ends, whichever is later. A tap or key that ends the fade early ends the wait with it. With reduced motion there is no fade to wait for. A row whose item page this tab still keeps, such as one left by Back, opens that kept page itself at the tap, as Forward does: whole, with no first frame, and with its sheet if one was kept. Its answer then updates it in place, by the same rule, and the answer always wins, with one exception (USE-201). An answer asked before one of the page's own replies came in, such as the reply to a save, doesn't replace that reply. An answer asked after that reply wins as before. The earlier answer still wins when it says the item is gone, that the item isn't this account's, or that the session has ended. Nothing is read for a row before its tap: a scroll, a swipe or a long-press that starts on a row reads nothing. The item page's empty frame holds nothing of any item or account, and asking for it reads no item and counts nothing. It may load before a tap, at most once every 5 minutes, at 2 requests each time, and never once per row, so the first frame keeps working for the whole visit. A5's "Item page, first frame" has the spec. dev207's check of the empty frame passed (dc039c9d). USE-313 (rewritten by po111 on 25 December 2026, from arch207's plan 2df44f05 and its correction fa87df24).
 * **S4. No white flash in dark.** The page declares `color-scheme: light dark` in its head, through Next's viewport `colorScheme`, so the browser's own canvas is dark before the styles load. The theme colour already matches. In dark, no frame of a page change is lighter than both of its pages, beyond 2 levels of rounding. USE-310.
 * **S5. Chrome's tap box stays off everywhere.** The app's base styles (Tailwind's) already turn it off for the whole page, with `-webkit-tap-highlight-color: transparent` on `html`, so no control shows it, today or after USE-309. Rows and buttons show moments 2 and 3 instead. Every other control keeps what it shows today: a field shows its focus ring when tapped, and a link inside a sentence shows nothing extra on a press. A press of their own for those links may come in a later issue. USE-309.
@@ -815,7 +816,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 4 | USE-312, built | Rows, pictures and notices fade in | Moments 6, 8, 9 and 14, S2; `accent-tint` | No | – |
 | 5 | USE-314, built | Sentence-case labels; larger titles and headings | A2's type; A3's labels and Settings headings | No | – |
 | 6 | USE-320, built | One shape family; the Save pill | A2's shape and sizes; A3's search box, hairlines, buttons, Save button, sheet and handle | No | USE-309, USE-311 |
-| 7 | USE-323 | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
+| 7 | USE-323, built | Site tiles; 64px pictures | A3's item row, site tile, placeholder, skeleton square; `tile` | Yes | USE-312, USE-320 |
 | 8 | USE-319 | Home in date groups | A4 | Yes. The owner's words are in A8 | USE-314, USE-193, USE-249; USE-330 (the time-zone cookie) and USE-329 (its privacy page words) |
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
 | 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
@@ -1137,13 +1138,13 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 
 **Switch.** Track 52 by 32px, fully rounded. The 24px thumb sits 4px inside the track on every side, at every text size, so it slides 20px. Off: `border-strong` track, white thumb on the left. On: `accent` track, thumb on the right with a check mark inside it. The thumb slides between them and the track's colour fades, over 180ms (USE-311; [Spacing, shape and motion](#spacing-shape-and-motion)). The whole row is the touch target and is at least 56px tall. Each "Don't analyze" switch stands on a block, which is then the touch target (USE-322; [A3. Components](#a3-components)). Label in `body` weight 500, helper text below in `meta`. The track and thumb keep these sizes at every text size; only the label and helper text grow.
 
-**Item row.** Flat row, 16px side padding, 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. The hairline stops 16px short of each edge on a phone and at the row's own 12px padding from 768px, and there is none above a list's first row or below its last (USE-320). Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 56px thumbnail with 10px radius sits on the right, 12px from the text, when the item has one or is waiting for one. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
+**Item row.** Flat row, 16px side padding, 16px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. The hairline stops 16px short of each edge on a phone and at the row's own 12px padding from 768px, and there is none above a list's first row or below its last (USE-320). Title on the first line in `title`, at most two lines, then an ellipsis. Metadata line below in `meta`: kind icon, then text parts separated by " · ". When the metadata line wraps, no line starts or ends with the " · " separator. A 64px square with 10px corners sits on the right, 12px from the text: an image's picture or its placeholder, or a link's site tile. A note has none. In search results a row can carry one more line under the metadata, the reason it matched, in `meta` and `muted`. See [Search](#search-use-20).
 
 Every row is a link to its item. The link is the title, and its hit area is stretched over the whole row, so the row itself is the target. The title is not underlined. Hover with a mouse and pressed: the row fills with `sunken`. With a mouse, the fill fades in and out over 100ms. Pressed, the fill shows at once and fades out over 100ms after release (**Press**, above). Keyboard focus: the 2px `accent` outline drawn just inside the row's edges. There is no chevron. A screen reader hears the kind and the title as the link's name, then the metadata and the status. A row that is still saving, or that isn't saved, is not a link (USE-172; until then, the row of an image still uploading). Every row that is a link also has its Delete, right after the link and hidden until it is revealed: by a swipe toward the row's start or by keyboard focus on a touch screen, and by the pointer over the row or by keyboard focus with a mouse. See [Delete from a row (USE-214)](#delete-from-a-row-use-214). Text in a row cannot be selected by dragging: the row is one link, so a drag on it drags the link, and on a phone it scrolls, or reveals the row's Delete when it goes sideways toward the row's start. Nothing is added to change that either way. To copy a title, a note or an address, open the item: everything there can be selected, and "Copy link" copies the address. Search result rows behave the same. (Designer's decision, USE-32.)
 
 | Kind | Title | Metadata when ready | Right side |
 |---|---|---|---|
-| Link | Page title, or the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, or the link without `https://` when there is no title | link icon, site name, time | Thumbnail, or placeholder with link icon |
+| Link | Page title, or the title its sharing app sent where [Decisions (USE-207)](#decisions-use-207) allows it, or the link without `https://` when there is no title | link icon, site name, time | Site tile |
 | Image | Title, or "Image" when there is none | image icon, "Image", time | Thumbnail of the image, or placeholder with image icon |
 | Note | Title, or the first words of the note | note icon, "Note", time | Nothing. Text uses the full width |
 
@@ -1162,7 +1163,7 @@ Titles, notes and links are plain text. Nothing saved is rendered as markup.
 
 A pending or failed item with no title shows its raw link or note as the title. A pending title is in `muted`; a failed one is in `foreground`. A row that is saving or isn't saved has a `muted` title too (USE-172).
 
-**Thumbnail placeholder.** 56px square, 10px radius, `sunken` fill, the kind icon centred in `muted`. Shown while an image is loading, when it fails to load, and when the item has no image.
+**Thumbnail placeholder** (images only). 64px square, 10px radius, `sunken` fill, the 20px image icon centred in `muted`. Shown while an image is loading, when it fails to load, and when an image item has no picture to show. A link has a site tile instead: see "Site tile" in [A3](#a3-components).
 
 * **A picture that failed never shows the browser's broken-image icon,** not even before the page's script runs (USE-148). The server draws home's thumbnails, so one can fail before the script is running, for example on a quick 429 from the image route. Until now the browser then drew its broken-image icon and a grey border over the placeholder until the script removed the picture. That lasted 55 to 94 ms with Chrome's processor slowed 4×, and lasts longer while the script is still downloading.
   * The picture's `::after` is a plain `sunken` layer over the whole picture, set in CSS alone: `content: ""`, `position: absolute`, `inset: 0`, `background: var(--sunken)`.
@@ -1174,7 +1175,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 20px top radius, 1px `border` top line, 16px side padding, 32px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 48px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it. On a phone a handle, 32 by 4px, fully rounded, in `border-strong`, sits centred 12px below the top edge of a sheet that a tap on the scrim closes. It is decoration, `aria-hidden`. A sheet that is never closed that way, such as the token reveal, has no handle and 20px top padding. While a sheet works and can't be closed, only its handle goes (USE-320, [A3](#a3-components)).
 
-**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 56px square. No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 64px square. No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
@@ -1899,7 +1900,7 @@ The Save button opens a sheet. Focus goes to the text field.
 | Error, file is not a usable image | That file can't be saved as an image. Choose a different one. |
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
-- **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 56px preview. One image per save.
+- **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 64px preview. One image per save.
 - **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
   - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
   - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
@@ -2158,7 +2159,7 @@ Hairlines start and end where they do on home, so the two pages line up.
 
 ### New components
 
-**Token row.** A flat row with the measurements of an item row: 14px top and bottom padding, at least 64px tall, 1px `border` hairline between rows. Text on the left, one action on the right, 12px between them, the action centred on the row's height.
+**Token row.** A flat row like an item row, with its own padding: 14px at the top and bottom, at least 64px tall, 1px `border` hairline between rows. Text on the left, one action on the right, 12px between them, the action centred on the row's height.
 
 - Line 1: the label, Geist `body` weight 500, colour `foreground`. At most two lines, then an ellipsis. Plain text.
 - Line 2: `meta`, colour `muted`, parts separated by " · ". It wraps onto a second line when it does not fit; it is never cut.
@@ -3080,7 +3081,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 ### Sizes, text size and themes
 
 - Every target is at least 48px: the clear button is 48 by 48px inside the box, text buttons are 48px tall.
-- At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 48 by 48px, and the space kept for them stays 48px on the left and 52px on the right, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 56px.
+- At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 48 by 48px, and the space kept for them stays 48px on the left and 52px on the right, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 64px.
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
 - Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
@@ -3159,7 +3160,7 @@ One page, phone first. It is a page of the signed-in app, so it uses the app's t
 | Heading | 8px below. `heading` (Newsreader 24px, 500), `foreground`. The page's `h1`. At 320px and 200% text "Tuckaway?" is 6px wider than the column, so on a phone the heading may use 0.5rem of the page's right margin |
 | Paragraph | 12px below, only in states that have one. `body-sm`, `muted` |
 | Item block (saved) | 24px below. One item row, with no hairline above or below it (USE-320). The row is home's item row, with no side padding |
-| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `label` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 56px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
+| "What was shared" block (the states that list it) | 24px below. Hairline, section label "What was shared" in `label` `muted`, 8px, the content, hairline. A link or text: the plain text, `body-sm` `foreground`, wrapping anywhere, at most 6 lines then an ellipsis. An image: a 64px preview (the phone's own copy, never fetched) with "1 image" beside it, 12px gap |
 | Privacy line (saved) | 16px below the item block. 16px icon, 8px gap, `meta` `muted` |
 | Primary button | 24px below. Full width, only in states that offer one |
 | Outlined button | 12px below the primary, or 32px below the privacy line. Full width, 52px |
@@ -3246,7 +3247,7 @@ All paragraphs are in the States table, word for word.
 - **Phone.** As above. Buttons sit in the page flow, not pinned to the bottom, so the keyboard and the system bars never cover them.
 - **Desktop.** The page is reached mostly by a share on Android, but it must still work in a desktop browser: from 768px it sits in home's 640px centred column, its content flush with the column edges and the wordmark, as on the item and not-found pages. Buttons stay full width of the column.
 - **320px wide.** Nothing scrolls sideways. A 2,048-character address with no spaces wraps anywhere in "What was shared" and stops at 6 lines.
-- **200% text.** The heading and paragraph wrap. The status line stays one line, 40px tall, and its icon keeps its size (USE-325). Buttons grow taller with their labels. The row's thumbnail and preview stay 56px. The privacy line wraps under its icon's indent.
+- **200% text.** The heading and paragraph wrap. The status line stays one line, 40px tall, and its icon keeps its size (USE-325). Buttons grow taller with their labels. The row's thumbnail and preview stay 64px. The privacy line wraps under its icon's indent.
 - **Dark theme.** Tokens only; nothing special.
 
 ### Install guidance
@@ -3725,11 +3726,11 @@ Variants considered (Stitch: Home - Importing, folded; Home - Importing, every r
 
 | Part | Spec |
 |---|---|
-| Geometry | The item row's: 16px side padding, 14px top and bottom, at least 64px, hairline below |
+| Geometry | The item row's: 16px side padding, 16px top and bottom, at least 64px, hairline below |
 | Line 1 | "Reading 292 imported images", Geist `body` weight 500, `foreground` (app text, so not the serif) |
 | Line 2 | spinner (clock icon with reduced motion), then "96 of 388 read · Imported today" in `meta`, `pending`. The time follows home's wording ("Imported 2 hours ago", "Imported yesterday", "Imported 3 Dec") |
 | Line 3 (USE-56) | When reading the waiting images is expected to go past today: "The rest may take about 2 days", in `meta`, `muted`. See [11 and 12. Home, the import row](#11-and-12-home-the-import-row) |
-| Right | 56px `sunken` square, 10px radius, 20px stacked-images icon in `muted` |
+| Right | 64px `sunken` square, 10px radius, 20px stacked-images icon in `muted` |
 | Target | The whole row is a link to `/import`, as item rows are. Accessible name: line 1; then line 2 is read |
 | Position | Always the first row under "Recent" while any imported image waits to be read |
 | Counts | From the server, when home loads: images waiting, and the total of the imports they belong to. Home does not refresh it on its own: waiting rows fill in by themselves since USE-336, but this row's counts don't |
@@ -7175,7 +7176,7 @@ There is no Stitch render: the spec is complete in words, from the tokens under 
 |---|---|
 | First line | "This item can't be shown" in `body-sm` (Geist 15px), weight 500, `muted`, where the title would be. It is the row's link, as a title is. Never cut at two lines: the words wrap whole |
 | Metadata line | As on every row, `meta`, `muted`: the kind icon and the kind word ("Link", "Image" or "Note"; for a link, never the site), " · ", the time. Nothing else |
-| Right side | Links and images: the thumbnail placeholder (56px, `sunken`, the kind icon in `muted`), never a picture. Notes: nothing |
+| Right side | An image: the thumbnail placeholder (64px, `sunken`, the image icon in `muted`), never a picture. A link: the site tile's fallback, the globe. A note: nothing |
 | Search reason line | None, whatever matched |
 | Hover, press, focus | As on every row: the `sunken` fill, and the 2px `accent` outline just inside the row |
 
@@ -7237,7 +7238,7 @@ Each item in this state is a record in `items.json` with `unreadable: true` (the
 
 - **390px.** The row's words fit on one line beside the thumbnail. The paragraph runs to two or three lines, and "Delete item" is in the first screen.
 - **320px.** The row's words still fit on one line at the default text size. Nothing scrolls sideways.
-- **200% text.** The row's words wrap to two or three lines and the row grows; the thumbnail stays 56px; the metadata wraps by the row's rule for " · ". The `h1` and the paragraph wrap; "Delete item" grows with its label; icons keep their size.
+- **200% text.** The row's words wrap to two or three lines and the row grows; the thumbnail stays 64px; the metadata wraps by the row's rule for " · ". The `h1` and the paragraph wrap; "Delete item" grows with its label; icons keep their size.
 - **Desktop.** From 768px, the 640px column, as for home and the item page. Rows have 12px side padding inside it.
 - **Dark theme.** Tokens only: `muted` `#A99F92` and `foreground` `#EFE9E0` on `background` `#1A1714`, the hover fill `sunken` `#2E2924`, `danger` `#F2A69E`.
 
@@ -7318,8 +7319,8 @@ Shown when `reached` is true. It is not shown while loading, in the empty state,
 
 | Part | While `reached` is true |
 |---|---|
-| Image row's placeholder | The built [Thumbnail placeholder](#components): 56px, `sunken`, 10px radius. The centred icon is a **20px pause-circle in `muted`** instead of the image icon. The picture is still requested as today, and a picture the browser already holds is drawn over the placeholder, as today. A picture that is refused leaves the placeholder showing. It never shows the browser's broken-image icon (USE-130's rule stands) |
-| Link row's placeholder | Unchanged: the link icon. Links are not affected |
+| Image row's placeholder | The built [Thumbnail placeholder](#components): 64px, `sunken`, 10px radius. The centred icon is a **20px pause-circle in `muted`** instead of the image icon. The picture is still requested as today, and a picture the browser already holds is drawn over the placeholder, as today. A picture that is refused leaves the placeholder showing. It never shows the browser's broken-image icon (USE-130's rule stands) |
+| Link row's site tile | Unchanged. Links are not affected |
 | Pending image row | The **still clock** in place of the spinner, with "Reading this image…" unchanged, as under the AI pauses (USE-38) |
 | Pending link and note rows | Unchanged: the spinner. They are still read |
 | Import row (plan state 9) | Line 2's icon is the still clock. **Line 3 ("The rest may take about 2 days") is left out**, because the wait is set by the allowance, not by that estimate |
@@ -7555,8 +7556,8 @@ One thing: **an image row with no small copy shows the placeholder and asks for 
 
 | State | Shows | Notes |
 | -- | -- | -- |
-| The small copy is loading, or not yet near the screen | The placeholder: a 56px square, 10px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
-| The small copy is shown | The small copy, filling the 56px square, cropped from the centre (`object-cover`) | It looks as today. A copy about 400px on its longest side is sharp on a 3× screen (168 device pixels needed) for shapes up to about 2.4 to 1. Phone screenshots, at about 2.2 to 1, are sharp. A longer panorama is a little soft in the crop, which is fine at 56px |
+| The small copy is loading, or not yet near the screen | The placeholder: a 64px square, 10px radius, `sunken` fill, with the 20px image icon in `muted`, centred | Unchanged from today. The copy draws over the placeholder when it arrives: no fade, no spinner, no shimmer. `loading="lazy"` as today |
+| The small copy is shown | The small copy, filling the 64px square, cropped from the centre (`object-cover`) | A copy about 400px on its longest side is sharp on a 3× screen (192 device pixels needed) for shapes up to about 2 to 1. A phone screenshot, at about 2.2 to 1, or a longer panorama is a little soft in the crop, which is accepted (USE-323) |
 | No small copy yet | The placeholder with the image icon. **Nothing is asked for, and never the full file** | An image saved before this change, until it gets a copy, and a capture-token save until its copy is made. Once the copy exists, it shows from the next load of home or search. No live update, no words, no "processing" mark |
 | A small copy that can't be shown | The placeholder with the image icon, as for any picture that fails to load | A copy that won't decrypt, isn't in the account's own folder, is missing, or is refused. Never another account's picture, never the browser's broken-image icon. The row's words don't change (next section) |
 | The image allowance is reached (USE-166) | As USE-166 says: where there is a small copy to ask for, the pause-circle in `muted`; where there is none, the image icon ("nothing on hold") | Small copies count toward the allowance (architect note 1) |
@@ -7566,7 +7567,7 @@ One thing: **an image row with no small copy shows the placeholder and asks for 
 * Rows and pages:
   * A just-saved row: it uses the device's own preview, and nothing is fetched.
   * The share page's row.
-  * Link rows: the link icon.
+  * Link rows: the site tile.
   * Note rows: no thumbnail.
   * The item page: the full picture, as in USE-130.
   * Export: the originals only. Small copies are not exported.
@@ -7575,7 +7576,7 @@ One thing: **an image row with no small copy shows the placeholder and asks for 
   * Row names stay the same, and nothing is announced.
 * Themes and text size:
   * The dark theme: tokens only, `#2E2924` with `#A99F92`, 5.5 to 1.
-  * 200% text: thumbnails stay 56px.
+  * 200% text: thumbnails stay 64px.
 
 ### "This item can't be read" and a small copy
 
@@ -8170,7 +8171,7 @@ The order is unchanged: Read, Waiting, Not read. The label doesn't change with t
 
 * **412px.** The row's metadata takes two lines: the site and "Saved …", then "Page couldn't be read". On the item page the status block and "Open link" fit in the first screen. On the import page the line under the counts takes two lines.
 * **320px and 360px, default text.** With a long site name the metadata takes three lines, one part per line, each part whole.
-* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 56px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label. On the import page the line under the counts wraps to four lines.
+* **320px, 200% text.** Nothing scrolls sideways. The site is truncated, as today. "Saved 2 hours ago" and "Page couldn't be read" each wrap inside their own part, with the info icon 16px and top-aligned with the first line; the thumbnail stays 64px and the row grows. On the item page the heading wraps to as many lines as it needs, the status line wraps with its icon on the first line, and "Try again" grows with its label. On the import page the line under the counts wraps to four lines.
 * **Desktop.** From 768px wide, the 640px column, as today.
 * **Dark.** Tokens only.
 
@@ -8458,7 +8459,7 @@ The plan is arch110's comment 9aeccb59 on USE-172 (22 December 2026). It builds 
 
 ### 11. Phone, 320px, 200% text, desktop and dark
 
-* At 320px and at 200% text, the metadata wraps between its parts, never inside "Saved just now" and never between an icon and its words. A "Not saved" row's reason wraps freely and its buttons wrap to two lines; thumbnails stay 56px.
+* At 320px and at 200% text, the metadata wraps between its parts, never inside "Saved just now" and never between an icon and its words. A "Not saved" row's reason wraps freely and its buttons wrap to two lines; thumbnails stay 64px.
 * From 768px the rows sit in the 640px column with 12px side padding, as every row; buttons keep their own width.
 * Dark: the same tokens. `danger` `#F2A69E` and `pending` `#E0B565` on `#1A1714` are 9.1 and 9.3 to 1.
 
@@ -8858,7 +8859,7 @@ It builds on USE-172's design for live refresh: section 5, "Changing by itself w
   * A failed row keeps its title, so a fade would make unchanged words flicker.
   * Moment 6's tint means "new here", and this row isn't new.
   * Line 3 asks for the row exactly as a ready or failed row is today.
-* **The picture stays as it was.** An answer never adds or changes a picture (the plan). A waiting image row normally shows its picture already, and keeps it. One first drawn without its picture gets it on the next load, as today. A link row keeps its kind's placeholder in its fixed 56px box, as every link row on home does. A row that turns "can't be shown" shows its kind's placeholder, as that state always does.
+* **The picture stays as it was.** An answer never adds or changes a picture (the plan). A waiting image row normally shows its picture already, and keeps it. One first drawn without its picture gets it on the next load, as today. A link row keeps its site tile in its fixed 64px box. A row that turns "can't be shown" shows the image placeholder or, for a link, the globe tile, as that state always does.
 * **Height.** A row can grow or shrink by a line, for example when a long address becomes a short title, or at 200% text by more. The new height is drawn at once and moves only what is below the row, at once. A6 animates no layout.
 * **Place.** The row keeps its place, which is by save time. **Home never adds, removes or reorders a row by itself.** Rows saved elsewhere, rows deleted elsewhere and imported images read meanwhile join or go when home is next read, as today (USE-154). The import row and its counts don't change by themselves (out of scope).
 * **Everything else stays as it was:**

@@ -66,7 +66,7 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
         </p>
         {days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{rowEstimate(days)}</p> : null}
       </div>
-      <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
+      <span className="flex size-[64px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
         <ImagesIcon size={20} />
       </span>
       {/* Not an item, so no Delete: its space, so the thumbnails line up (USE-214). */}
