@@ -19,7 +19,7 @@ export type Control = {
   cut: number;
   /** What cut it, or an empty string. */
   by: string;
-  /** What a press on its middle reaches instead of it, or an empty string. */
+  /** What a press on its middle reaches instead of it, or an empty string: where focus leaves it, and in the middle of the screen. */
   under: string;
 };
 
@@ -32,12 +32,22 @@ export const CONTROLS = `(() => {
     return style.outlineStyle === "none" || parseFloat(style.outlineWidth) === 0 ? null : parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
   };
   const controls = [...(sheet ?? document).querySelectorAll("button, a[href], summary, input:not([type=hidden], [type=file]), textarea")].filter((control) => shows(control) && !control.disabled);
-  return controls.map((control) => {
+  // What a press on the middle of a control reaches: an empty string for the control or its label, null when the middle is off the screen.
+  const press = (control, target) => {
+    // A link in a sentence can wrap, so its first line is pressed.
+    const pressed = target === control && getComputedStyle(control).display === "inline" ? control.getClientRects()[0] : target.getBoundingClientRect();
+    const reached = document.elementFromPoint(pressed.left + pressed.width / 2, pressed.top + pressed.height / 2);
+    if (reached === null) return null;
+    return control.contains(reached) || (target.matches("label") && target.contains(reached)) ? "" : reached.tagName.toLowerCase() + " " + reached.textContent.trim().slice(0, 40);
+  };
+  const targets = [];
+  const seen = controls.map((control) => {
     // With nothing focused, as the control shows by itself: the floating Save is hidden while a row's Delete has the focus.
     document.activeElement?.blur();
     const label = control.matches("[type=checkbox]") ? control.closest("label") ?? document.querySelector('label[for="' + control.id + '"]') : null;
     const row = control.matches("li a") && getComputedStyle(control, "::after").position === "absolute" ? control.closest("li") : null;
-    const target = (label ?? row ?? control).getBoundingClientRect();
+    targets.push(label ?? row ?? control);
+    const target = targets.at(-1).getBoundingClientRect();
     const own = getComputedStyle(control);
     control.focus({ focusVisible: true });
     // The ring is on the control, on its row, on what is drawn for it (the switch), or inside it (a swiped Delete).
@@ -60,10 +70,6 @@ export const CONTROLS = `(() => {
         against({ left: edge.left + part.clientLeft, top: edge.top + part.clientTop, right: edge.left + part.clientLeft + part.clientWidth, bottom: edge.top + part.clientTop + part.clientHeight }, part.tagName.toLowerCase() + "." + part.className.slice(0, 40));
       }
     }
-    // A link in a sentence can wrap, so its first line is pressed.
-    const pressed = (own.display === "inline" && !row ? control.getClientRects()[0] : (label ?? row ?? control).getBoundingClientRect());
-    const reached = document.elementFromPoint(pressed.left + pressed.width / 2, pressed.top + pressed.height / 2);
-    const answers = reached !== null && [control, label].some((one) => one?.contains(reached));
     return {
       name: (control.getAttribute("aria-label") || control.textContent || control.id || control.tagName).trim().slice(0, 40),
       width: Math.round(target.width * 10) / 10,
@@ -73,7 +79,16 @@ export const CONTROLS = `(() => {
       ring: drawn !== undefined || control.matches("input, textarea"),
       cut: Math.round(cut * 10) / 10,
       by,
-      under: answers ? "" : reached === null ? "nothing" : reached.tagName.toLowerCase() + " " + reached.textContent.trim().slice(0, 40),
+      under: press(control, targets.at(-1)) ?? "",
     };
   });
+  // Focus brings only a checkbox's box into view, and the middle of a tall label can stay below the screen. So each is
+  // pressed again in the middle of the screen, after all the rings: this scrolling would change where focus puts them.
+  controls.forEach((control, at) => {
+    document.activeElement?.blur();
+    control.focus({ focusVisible: true });
+    targets[at].scrollIntoView({ block: "center", behavior: "instant" });
+    seen[at].under ||= press(control, targets[at]) ?? "nothing";
+  });
+  return seen;
 })()`;

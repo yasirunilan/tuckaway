@@ -116,7 +116,8 @@ async function controlsHold(tab: ChromeTab, at: string, atLeast: number) {
   expect({ at, small: controls.filter((one) => !one.inSentence && (one.height < 47.9 || one.width < 47.9)) }).toEqual({ at, small: [] });
   // Chrome scrolls by whole pixels, so an edge can be up to half of one out. A row taller than the screen can't show whole.
   expect({ at, cut: controls.filter((one) => one.height + 16 <= HEIGHT && (!one.ring || one.cut > 0.5)) }).toEqual({ at, cut: [] });
-  expect({ at, covered: controls.filter((one) => one.height + 16 <= HEIGHT && one.under !== "") }).toEqual({ at, covered: [] });
+  const covered = controls.filter((one) => one.height + 16 <= HEIGHT && one.under !== "").map((one) => `"${one.name}": a press on its middle finds ${one.under}`);
+  expect(covered, `${at}: ${covered.join("; ")}`).toEqual([]);
   const sideways = await tab.run(`[document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll("dialog:modal")].map((sheet) => sheet.scrollWidth - sheet.clientWidth)]`);
   expect({ at, sideways: (sideways as number[]).filter((by) => by > 0) }).toEqual({ at, sideways: [] });
 }
