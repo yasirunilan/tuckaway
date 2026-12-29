@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
@@ -40,9 +40,10 @@ import { LimitsLoading, LimitsSection } from "./limits-section";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
-import { ErrorLine, SignedOut } from "./messages";
+import { ErrorLine, SignedOutLine, SignInAgain } from "./messages";
 import { NewItems, NewItemsHeading, SettingLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
 import { SECTION, SECTION_HEADING } from "./section-styles";
@@ -89,7 +90,7 @@ function PageHeading() {
 function Intro() {
   return (
     <>
-      {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet. */}
+      {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet, and on the review account after "Try again" (USE-250). */}
       <h2 id="tokens-heading" tabIndex={-1} className={`outline-none ${SECTION_HEADING}`}>
         Capture tokens
       </h2>
@@ -300,6 +301,9 @@ function Settings({
   const [second, actSecond] = useReducer(secondStepReducer, secondStepState ?? initialSecondStepScreen(secondStep));
   const timeZone = useTimeZone();
   const dialog = useRef<HTMLDialogElement>(null);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(screen);
 
   // Next.js keeps a page the person has left, hidden, and can show it again
   // on Back, Forward or a link, with its state as it was. This runs as the
@@ -402,10 +406,20 @@ function Settings({
     act({ type: "revoke_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
+  /** To what the answer drew in place of "Try again" (USE-250); another failure leaves it there, with focus on it. */
+  function focusTokens(tokens: TokenSummary[] | null) {
+    if (tokens === null) return signInAgain.current?.focus();
+    const first = document.getElementById(tokens.length > 0 ? `token-row-${orderTokens(tokens)[0].id}` : "tokens-none");
+    if (first) first.focus();
+    // The review account has no line for no tokens.
+    else document.getElementById("tokens-heading")?.focus({ preventScroll: true });
+  }
+
   async function reload() {
     if (screen.load.busy) return;
     act({ type: "reload_start" });
     const result = await callServer(() => listTokens(owner), fetcher, owner);
+    handOver(tryAgain.current, () => focusTokens(result.ok ? result.tokens : null));
     if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
     if (changed(result.error)) return;
     act({ type: "reload_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
@@ -439,7 +453,7 @@ function Settings({
             </Button>
           )}
         </div>
-        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} reviewAccount={reviewAccount} />
+        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} tryAgainRef={tryAgain} signInAgainRef={signInAgain} reviewAccount={reviewAccount} />
       </section>
 
       <SecondStep
@@ -509,26 +523,31 @@ type TokenListProps = {
   timeZone: string | undefined;
   act(action: TokenScreenAction): void;
   onReload(): void;
+  /** For where focus goes when an answer takes "Try again" away (USE-250). */
+  tryAgainRef: RefObject<HTMLButtonElement | null>;
+  signInAgainRef: RefObject<HTMLAnchorElement | null>;
   /** The shared review account (USE-110): its line says tokens are off, so no empty text asks it to create one. */
   reviewAccount?: boolean;
 };
 
-function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount = false }: TokenListProps) {
+function TokenList({ screen, serverNow, timeZone, act, onReload, tryAgainRef, signInAgainRef, reviewAccount = false }: TokenListProps) {
   const { tokens, load } = screen;
   if (tokens === null) {
     return (
       <div className="mt-6 px-4 md:px-0">
         <div role="alert">
           {load.error === "signed_out" ? (
-            <SignedOut />
+            <SignedOutLine />
           ) : load.error === "session_busy" ? (
             <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine>
           ) : (
             <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>
           )}
         </div>
-        {load.error === "signed_out" ? null : (
-          <Button variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+        {load.error === "signed_out" ? (
+          <SignInAgain ref={signInAgainRef} />
+        ) : (
+          <Button ref={tryAgainRef} variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
             Try again
           </Button>
         )}
@@ -537,7 +556,11 @@ function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount =
   }
   if (tokens.length === 0) {
     if (reviewAccount) return null;
-    return <p className="mt-4 px-4 text-body-sm text-muted md:px-0">No tokens yet. Create one for each device, so you can revoke one without affecting the others.</p>;
+    return (
+      <p id="tokens-none" tabIndex={-1} className="mt-4 px-4 text-body-sm text-muted outline-none md:px-0">
+        No tokens yet. Create one for each device, so you can revoke one without affecting the others.
+      </p>
+    );
   }
   return (
     <ul className="mt-6 divide-y divide-border border-t border-border">
@@ -567,7 +590,7 @@ function LastUsed({ token, serverNow, timeZone }: { token: TokenSummary; serverN
 function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummary; serverNow: number; timeZone: string | undefined; onRevoke(): void }) {
   const revoked = token.revokedAt !== null;
   return (
-    // Focus comes to the row itself after it is revoked: its "Revoke" is gone.
+    // Focus comes to the row itself after it is revoked: its "Revoke" is gone. To the first row also when "Try again" read the tokens (USE-250).
     <li id={`token-row-${token.id}`} tabIndex={-1} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 outline-accent focus:outline-2 focus:-outline-offset-2 md:px-0 md:focus:outline-offset-2">
       {/* Narrower than about 320px, at a large text size, "Revoke" drops below the text. */}
       <div className="min-w-0 flex-1 basis-48">

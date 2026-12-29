@@ -46,10 +46,11 @@ import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
 import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
-import { ErrorLine, InfoLine, SignedOut } from "./messages";
+import { ErrorLine, InfoLine, SignedOutLine, SignInAgain } from "./messages";
 import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
 
@@ -191,6 +192,10 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const dialog = useRef<HTMLDialogElement>(null);
   const hidden = useRef(false);
   const requests = useRef(0);
+  const sectionHeading = useRef<HTMLHeadingElement>(null);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(screen);
   // The setup request the sheet waits for, as the value last drawn says.
   const pending = useRef(screen.pending);
   useEffect(() => {
@@ -394,6 +399,13 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     if (screen.section.kind !== "unknown" || screen.section.busy) return;
     act({ type: "reload_start" });
     const result = await call(() => readSecondStep(owner));
+    // Another failure leaves "Try again" there, with focus on it (USE-250).
+    handOver(tryAgain.current, () => {
+      const next = result.ok ? document.getElementById(FOCUS_IDS.opener) : signInAgain.current;
+      if (next) next.focus();
+      // The review account has no "Turn on".
+      else if (result.ok) sectionHeading.current?.focus({ preventScroll: true });
+    });
     if (result.ok) return act({ type: "reloaded", status: result.status });
     if (result.error === "account_changed") return changed(null);
     act({ type: "reload_failed", signedOut: result.error === "signed_out", ...(result.error === "session_busy" ? { sessionBusy: true as const } : {}) });
@@ -407,8 +419,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const alert = sheet.step === "confirm" || sheet.step === "ended";
   return (
     <section aria-labelledby="sign-in-heading" className={SECTION}>
-      {/* Focused, without an outline, after "Sign in again" brings the owner back here. */}
-      <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
+      {/* Focused, without an outline, after "Sign in again" brings the owner back here, and on the review account after "Try again" (USE-250). */}
+      <h2 ref={sectionHeading} id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in
       </h2>
       <div className="px-4 md:px-0">
@@ -417,15 +429,17 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
           <div className="mt-1">
             <div role="alert">
               {section.signedOut ? (
-                <SignedOut />
+                <SignedOutLine />
               ) : section.sessionBusy ? (
                 <BusyLine>{BUSY_SECOND_STEP_TEXT}</BusyLine>
               ) : (
                 <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>
               )}
             </div>
-            {section.signedOut ? null : (
-              <Button variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+            {section.signedOut ? (
+              <SignInAgain ref={signInAgain} />
+            ) : (
+              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
                 Try again<span className="sr-only"> to check the authenticator app</span>
               </Button>
             )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type Ref } from "react";
 
 import { Button } from "@/components/button";
 import { BUSY_LIMITS_TEXT } from "@/lib/auth/busy-words";
@@ -16,8 +16,9 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import { AllowanceNotice } from "../allowance-notice";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
-import { ErrorLine, SignedOut } from "./messages";
+import { ErrorLine, SignedOutLine, SignInAgain } from "./messages";
 import { SettingsReadingNotice } from "./reading-notice";
 import { SECTION } from "./section-styles";
 
@@ -55,6 +56,10 @@ export function LimitsSection({
   const { dispatch: tell } = useSave();
   const [limits, setLimits] = useState(initial);
   const [load, setLoad] = useState<Load>({ busy: false, error: null });
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const firstRow = useRef<HTMLDivElement>(null);
+  const handOver = useFocusHandOver(load);
   // The server's render leaves out the time; the browser adds it in its own time zone.
   const clock = usePauseClock(serverNow);
 
@@ -62,6 +67,8 @@ export function LimitsSection({
     if (load.busy) return;
     setLoad({ busy: true, error: null });
     const result = await callServer(() => getMyLimits(owner), fetcher, owner);
+    // Another failure leaves "Try again" there, with focus on it.
+    handOver(tryAgain.current, () => (firstRow.current ?? signInAgain.current)?.focus());
     if (result.ok) {
       setLimits(result.value);
       setLoad({ busy: false, error: null });
@@ -80,7 +87,7 @@ export function LimitsSection({
       <p className="mt-4 px-4 text-body-sm text-muted md:px-0">{LIMITS_INTRO}</p>
       {limits ? (
         <>
-          <LimitRows limits={limits} dataBudget={dataBudget} />
+          <LimitRows limits={limits} dataBudget={dataBudget} firstRow={firstRow} />
           <p className="mt-3 px-4 text-meta text-muted md:px-0">
             {DAILY_COUNT_LINE}
             {clock.inBrowser ? dailyCountRestarts(limits.resetsAt, clock.now) : null}
@@ -93,10 +100,12 @@ export function LimitsSection({
       ) : (
         <div className="mt-4 px-4 md:px-0">
           <div role="alert">
-            {load.error === "signed_out" ? <SignedOut /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
+            {load.error === "signed_out" ? <SignedOutLine /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
           </div>
-          {load.error === "signed_out" ? null : (
-            <Button variant="outlined" onClick={() => void reload()} aria-disabled={load.busy || undefined} className="mt-3 w-auto! px-5 aria-disabled:text-muted">
+          {load.error === "signed_out" ? (
+            <SignInAgain ref={signInAgain} />
+          ) : (
+            <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={load.busy || undefined} className="mt-3 w-auto! px-5 aria-disabled:text-muted">
               {load.busy ? "Loading…" : "Try again"}
             </Button>
           )}
@@ -112,18 +121,20 @@ export function LimitsSection({
 /**
  * The rows: a `dl`, not live. A screen reader hears "Items, Full: 500 of
  * 500", or "Image allowance, Reached: about 302 MB of 300 MB". The image
- * allowance's row comes last, only when it could be read. Exported for tests.
+ * allowance's row comes last, only when it could be read. The first row takes
+ * focus, without an outline, from the "Try again" that it replaces (USE-250).
+ * Exported for tests.
  */
-export function LimitRows({ limits, dataBudget = null }: { limits: MyLimits; dataBudget?: DataBudget | null }) {
+export function LimitRows({ limits, dataBudget = null, firstRow }: { limits: MyLimits; dataBudget?: DataBudget | null; firstRow?: Ref<HTMLDivElement> }) {
   const rows = limitRows(limits);
   if (dataBudget) rows.push({ label: ALLOWANCE_LABEL, value: allowanceValue(dataBudget.usedBytes, dataBudget.budgetBytes, dataBudget.reached) });
   return (
     <dl className="mt-4 divide-y divide-border border-y border-border">
-      {rows.map((row) => (
+      {rows.map((row, index) => (
         // When the label and the value don't fit on one line (320px with
         // 200% text), the value drops below the label, left aligned: the
         // export's summary-row rule (USE-166).
-        <div key={row.label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3 md:px-0">
+        <div key={row.label} ref={index === 0 ? firstRow : undefined} tabIndex={index === 0 ? -1 : undefined} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3 outline-none md:px-0">
           <dt className="text-body-sm text-muted">{row.label}</dt>
           <dd className="font-sans text-body font-medium text-foreground tabular-nums">{row.value}</dd>
         </div>
