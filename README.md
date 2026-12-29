@@ -6,7 +6,13 @@ Tuckaway is a private, open-source app for the things you want to keep: links, s
 
 ## Status
 
-Early development. The foundations are built: the data model with per-user access rules, the tests that prove users cannot reach each other's data, the AI adapter, and sign-in. Saving works: a capture endpoint for a signed-in session or a capture token, a background worker that describes notes, links and images, a home screen that lists what is saved, adds to it and searches it, a page for one saved item where its title and tags can be corrected, and a settings page that creates and revokes capture tokens. AI spending stops at a daily ceiling for each account (Phase 2, USE-38) and at one for the whole deployment, every account together (USE-100): $0.10 and $1.00 a UTC day by default (see "The daily AI ceiling"). Someone who knows the owner's address cannot keep the owner from signing in by asking for codes (Phase 2; the hosted settings are in "On a hosted Supabase project"). The app installs from Chrome and appears in Android's share sheet (checked in desktop Chrome only; the phone check is on the post-deploy list). Deploying on free plans (Vercel Hobby and Supabase Free) is written down below and the code for it is in place, but it has not yet been tried on a live address. Checked once against a live model (Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway, 5 December 2026) on a local database. That check found that a long page in a script such as Sinhala and a screenshot full of text lost their descriptions, and that some billed tokens were not counted. The fixes were checked once against the same live model on the same day: the long Sinhala page ended ready with a title, summary, tags, page text and a vector from one describe and one embed request (5.1 s), the text-dense screenshot ended ready with a real description and about 12,700 characters of its text from one cut request that was kept (14.3 s, against 43 s and the placeholder title before), the gateway accepted the setting that switches reasoning off and reported 0 reasoning tokens on the 2 requests where that was recorded, the model kept the field order in the 2 replies whose key order was recorded, and the app's token counters equalled the gateway's numbers exactly (compared in total for the first of two runs and request by request for the second). Still unverified: an embedding refused by a live model and the shorter second embed request, the short second describe request, a hosted database, any other provider or model, a provider that answers "too many requests", and memory during a real call. The describe request was checked again with the same model and gateway on 7 December 2026, after saved content was kept apart from the app's instructions (USE-40), for $0.0119530 over two runs. Titles and summaries came in the item's own language, Sinhala included, with every tag in English, and none of six made-up hostile items was obeyed. Stored images now lose their location, time and device details in the background, whatever saved them, and an export holds clean copies only (USE-58). Each account now gets its own content key the first time it saves, stored only wrapped with a main key that the database never sees (USE-134). Since USE-137 every new item's link, note and description, and the owner's own title and tags for it, are stored encrypted with that key, whichever way the item was saved. Since USE-140 so is every new saved image, and the person who saved it sees it as before, through the app. Since USE-139 each item's search-by-meaning vector is stored scrambled with that key, and search scrambles its query the same way, so it finds the same items as before. That makes the vectors hard to undo without the key, but not proof against a statistical attack, and is weaker than encryption: it still shows which of one account's items are alike. From the push of USE-143's migration on, no readable copy of saved content is left in the database's tables or storage: the readable columns and the database's word index are gone, and the image bucket takes only encrypted files. Before that push the owner deletes the items saved before encryption was complete, and the migration refuses to run while any readable value is left (see "USE-143" under "Upgrade notes" for the steps and for when it reached the hosted project). Daily encrypted backups to a Backblaze B2 bucket are built (USE-47) and start once the owner sets them up (see "Backups (USE-47)"); a restore of made-up data into an empty local project was drilled on 18 December 2026. `docs/ARCHITECTURE.md` has the exact state.
+Tuckaway works, and the project's own copy is live on the free plans of Vercel and Supabase.
+
+- **What it does.** You save links, notes and screenshots in the app, from Android's share sheet, by importing many screenshots at once, or from a script with a capture token. In the background, the app sends each one to an AI provider, unless you mark it "Don't analyze", and gets back a title, a summary and tags ("Where saved content goes"). One search box finds it again, by its words and by its meaning. You can export everything, and delete an item or your whole account. What you save is stored encrypted, but the app's own server can open it, so this is not end-to-end encryption.
+- **Who can use it.** Anyone with an account, within the limits each account has. People can make their own account only while whoever runs the copy has sign-ups open, and a new copy starts with them closed ("Opening and closing sign-ups"). You can also run a copy of your own ("Deploying on free plans").
+- **Not checked yet.** Using it on an iPhone, and the Android steps listed as open under "Phones". Any AI provider or model other than Claude Haiku 5.5 and text-embedding-3-small through Vercel AI Gateway. Restoring a live copy's backup: so far only made-up data has been restored. The security has been reviewed by the author only.
+
+`docs/ARCHITECTURE.md` and `docs/THREAT_MODEL.md` have the details.
 
 ## Principles
 
@@ -289,7 +295,7 @@ Each request, both steps of an image included, counts against the account's capt
 
 ## Android app (Play Store)
 
-Planned (USE-74). The app from Google Play is a Trusted Web Activity: a small Android app, made with [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), that opens this deployment's address in the phone's Chrome with no address bar. The web app stays the only code. Web changes reach the Play app as soon as they are deployed; the Android app is rebuilt only when the wrapper itself changes.
+The project's own Android app is in a closed test on Google Play, and has no public listing yet (USE-74, USE-112). It is a Trusted Web Activity: a small Android app, made with [Bubblewrap](https://github.com/GoogleChromeLabs/bubblewrap), that opens this deployment's address in the phone's Chrome with no address bar. The web app stays the only code. Web changes reach the Play app as soon as they are deployed; the Android app is rebuilt only when the wrapper itself changes.
 
 The app is tied to one deployment's address and one package name. If you deploy your own copy, build your own app with your own package name and key, or leave `ANDROID_APP_PACKAGE` and `ANDROID_APP_SHA256` blank.
 
@@ -339,7 +345,7 @@ Google Play shows each app's Data safety answers on its store listing. They are 
 
 The owner decided the two open questions on 20 December 2026 (USE-111, comment 1a12932b): Cloudflare's bot check is listed as sharing "Device or other IDs" (decision 179), and saved links are listed as "Web browsing history" (decision 180).
 
-**When.** Internal testing (steps 5 to 7) needs no Data safety form: Google exempts apps that are only on internal testing. The closed-test release needs it, and Google reviews that release only once the form is submitted, so USE-112's closed test waits for it. You can fill the form in and save it as a draft at any time. Press "Save" on the form's last page only on a day when every check under "Submitting the Data safety form" passes, and do the checks again if you send the changes for review on a later day. One of them is that the privacy policy and the deletion page say what these answers say (USE-206).
+**When.** Internal testing (steps 5 to 7) needs no Data safety form: Google exempts apps that are only on internal testing. The closed-test release needs it, and Google reviews that release only once the form is submitted. For the project's own app, it was submitted with the closed test on 29 December 2026. You can fill the form in and save it as a draft at any time. Press "Save" on the form's last page only on a day when every check under "Submitting the Data safety form" passes, and do the checks again if you send the changes for review on a later day. One of them is that the privacy policy and the deletion page say what these answers say (USE-206).
 
 **How to read the tables.** Each row is an answer in Play Console's form (App content > Data safety), with what it rests on. The ids in the `PSL_…` form are the question and data type ids from Google's sample CSV, linked from Google's help under "Import or export your form responses"; QA matches the exported CSV with them. That sample is older than the 2023 deletion questions, and uses two old names: "Personal identifiers" is now "User IDs", and "Page views and taps in app" is now "App interactions". A purpose is ticked only where the owner uses the data for it. Google's pages quoted here were read on 20 December 2026: [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469), [account deletion](https://support.google.com/googleplay/android-developer/answer/13327111), and automatic protection ([10183279](https://support.google.com/googleplay/android-developer/answer/10183279), [15621622](https://support.google.com/googleplay/android-developer/answer/15621622)). Cloudflare's words come from its Turnstile Privacy Addendum, updated 18 June 2025, and the privacy policy's from its version of 29 December 2026.
 
@@ -1196,10 +1202,10 @@ Once sign-ups are open, people make their own account on the sign-in page. That 
 - your own account (step A8);
 - the review account ("Google Play's review sign-in (USE-110)");
 - a second account made for one review, while sign-ups are closed ("If Google says some features can't be tried", in the same section);
-- someone you know and invite before sign-ups open;
+- someone you know and invite before sign-ups open, such as a tester in the Play closed test (USE-112);
 - someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
 
-The Play closed test doesn't need it: testers use the account they already have (USE-112).
+A tester who already has an account uses that one. Once sign-ups are open, a new tester makes their own account on the sign-in page.
 
 1. **Check for a place.** In the SQL Editor:
    ```sql
@@ -2173,7 +2179,7 @@ Do these after the first deployment and after any change to the settings. Use on
 
 ### Phones
 
-- **Android** (USE-22, checked so far in desktop Chrome only). On the deployed address in Chrome, then record each result in USE-22:
+- **Android** (USE-22, USE-74, USE-212). Run these steps on the deployed address, in the app installed from Chrome or from Google Play:
   1. Chrome offers to install; the app opens from the home screen in its own window, with its name and icon.
   2. Tuckaway is in the share sheet for a link (from Chrome and from another app), plain text (a notes app) and a screenshot (Photos). Each saves with no typing and no tap after choosing Tuckaway, says "Saved", and the item is in the list next time.
   3. Which fields Chrome fills for a link share (`url` or `text`).
@@ -2182,7 +2188,21 @@ Do these after the first deployment and after any change to the settings. Use on
   6. Signed out, a share leads to sign-in and nothing is saved until then.
   7. Sharing two pictures at once is refused.
   8. What Back does after "Saved".
-- **The Android app from Google Play** (USE-74, planned): its phone checks are listed in USE-74; see "Android app (Play Store)".
+
+  Where they were run on the project's own copy, and what is still open:
+
+  | Step | The app from Google Play, on a phone (Android 17, 21 December 2026) | A copy installed from Chrome, on an emulator (Android 17, Chrome 145, 28 December 2026) |
+  |---|---|---|
+  | 1 | Passed: its own window, no address bar, the right icon | Passed: installed from Chrome's menu, its own window, no address bar. Open: its name and icon on the home screen |
+  | 2 | Passed: a link from Chrome, text from a notes app, a screenshot from the gallery. Open: a link from another app | Passed: a link from Chrome, a screenshot from the Files app. Open: a link from another app, and text |
+  | 3 | See below | Open |
+  | 4 | Passed | Passed |
+  | 5 | Passed | Open |
+  | 6 | Passed | Open |
+  | 7 | Passed | Open |
+  | 8 | Back goes to the list | Open |
+
+  Step 3 was recorded on the same phone on 26 December 2026, without the installed copy's kind: for a link from Chrome's own Share menu, the address comes in `text`, `url` is empty and `title` is the tab's title. The app built on the owner's computer, before it was on Google Play, passed steps 5, 7 and 8 on that phone on 20 December 2026, and step 4 the day after. For a copy installed from Chrome, no check on a real phone is recorded.
 - **iPhone:** Phase 2 (USE-23).
 
 ## Upgrade notes
