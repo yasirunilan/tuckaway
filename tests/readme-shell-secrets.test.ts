@@ -71,6 +71,8 @@ const CONTAINED_FENCE = /^[ \t]*(?:(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+(?:`
 const QUOTE = /^(?:[ \t]*>[ \t]?)+/;
 const HEADING = /^[ \t]*#{1,6}([ \t]|$)/;
 const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// A line that holds list markers and nothing else, such as `-`, `2.` or `- *`; `- - -` is a thematic break.
+const MARKERS_ALONE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))+$/;
 const SETEXT_UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*$/;
 const TABLE_DELIMITER = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?[ \t]*)?$/;
 
@@ -80,6 +82,9 @@ function columns(lead: string): number {
   for (const c of lead) column = c === "\t" ? column + 4 - (column % 4) : column + 1;
   return column;
 }
+
+/** Whether a line is an empty list item, or could be read as one: this test refuses it, with or without a block under it (USE-355). */
+const emptyItem = (raw: string) => MARKERS_ALONE.test(raw) && !THEMATIC_BREAK.test(raw);
 
 /**
  * Follows the list items a run of Markdown lines is in, to tell an indented
@@ -107,14 +112,16 @@ function indentation() {
       // A line that goes on with no paragraph is outside the list items it isn't indented into.
       if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
       if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
+      const empty = kind === "text" && emptyItem(raw);
       if (item) {
-        const gap = columns(item[3]);
+        const gap = empty ? 1 : columns(item[3]);
         items.push(indent + item[2].length + (gap === 0 || gap > 4 ? 1 : gap));
       }
       // A heading, a thematic break, a setext heading's underline and a table's rows end a paragraph.
       if (kind !== "text") table = false;
       else if (paragraph && TABLE_DELIMITER.test(raw)) table = true;
-      const ends = HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
+      // Nothing of an empty list item goes on either: a block straight under it is code (USE-355).
+      const ends = empty || HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
       paragraph = kind === "quote" ? quoteGoesOn : kind === "text" && !ends;
       return false;
     },
@@ -131,8 +138,9 @@ function indentation() {
  * A README's commands: each logical line of a code block of any kind (a line
  * ending in `\` joined to the next), and each inline code span outside the
  * blocks. Also the lines of any code block this can't read: a fence of four or
- * more backticks or tildes, a fence on a quote's or a list item's line, and an
- * indented code block. Lines are 1-based. Each fenced block it reads is also
+ * more backticks or tildes, a fence on a quote's or a list item's line, an
+ * indented code block, and a list marker alone on its line, under which such a
+ * block is easy to miss. Lines are 1-based. Each fenced block it reads is also
  * given as its logical lines, in order.
  */
 function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: Command[][] } {
@@ -170,7 +178,9 @@ function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: C
     if (CONTAINED_FENCE.test(raw)) refused.push({ line, why: "a fence on a quote's or a list item's line" });
     const quote = QUOTE.exec(raw);
     if (quote) {
-      if (quoted.code(raw.slice(quote[0].length), "text")) refused.push({ line, why: "an indented code block in a quote" });
+      const text = raw.slice(quote[0].length);
+      if (quoted.code(text, "text")) refused.push({ line, why: "an indented code block in a quote" });
+      else if (emptyItem(text)) refused.push({ line, why: "a list marker alone on its line in a quote" });
       outer.code(raw, "quote", quoted.paragraph);
     } else {
       quoted = indentation();
@@ -180,6 +190,7 @@ function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: C
         refused.push({ line, why: "an indented code block" });
         return;
       }
+      if (emptyItem(raw)) refused.push({ line, why: "a list marker alone on its line" });
       if (open && opens) {
         if (open[2].length > 3) refused.push({ line, why: "a fence of four or more backticks or tildes" });
         else blocks.push([]);
@@ -814,8 +825,18 @@ describe("the check itself", () => {
     ["an indented block after a thematic break", ["Text.", "", "* * *", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
-    ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
-    ["an indented block in an empty bullet after a list step", ["1. Step", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet after a list step", ["1. Step", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ...["-", "*", "+", "1.", "2."].map((marker): [string, string[], number[]] => [`an indented block under \`${marker}\` alone`, ["Text.", "", marker, "       SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]]),
+    ["an indented block under a marker and spaces", ["Text.", "", "-   ", "      SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]],
+    ["an indented block under a marker and a tab", ["Text.", "", "-\t", "      SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]],
+    ["an indented block in an empty bullet that starts the text", ["-", "      SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in an empty bullet after a heading", ["## Heading", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet after a thematic break", ["* * *", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet inside a bullet", ["- -", "        SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in an empty bullet in a quote", ["> -", ">       SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in the last of three empty bullets", [" -", "   -", "        1. - a", " -", "              SUPABASE_SECRET_KEY=x pnpm a"], [1, 2, 4, 5]],
+    ["a list marker alone, with nothing of code under it", ["Text.", "", "-", "    `pnpm a`"], [3]],
     ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
@@ -826,7 +847,7 @@ describe("the check itself", () => {
     expect(scan(lines.join("\n")).refused.map((refusal) => refusal.line)).toEqual(at);
   });
 
-  it("refuses none of a list item's own indented lines, its fences, a table, an empty list item's line, a quoted list or a paragraph's next line", () => {
+  it("refuses none of a list item's own indented lines, its fences, a table, a quoted list or a paragraph's next line", () => {
     const { found, refused } = scan(
       [
         "1. Step one.",
@@ -853,9 +874,6 @@ describe("the check itself", () => {
         "",
         "    After the table.",
         "",
-        "-",
-        "    An empty list item's own line, and `pnpm e`.",
-        "",
         "> Quoted, with a list:",
         "> 1. One.",
         "",
@@ -864,7 +882,7 @@ describe("the check itself", () => {
       ].join("\n"),
     );
     expect(refused).toEqual([]);
-    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d", "pnpm e"]);
+    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
   });
 });
 
