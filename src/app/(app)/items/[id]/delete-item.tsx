@@ -14,7 +14,7 @@ import type { SheetItem } from "@/lib/items/row-delete";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, usePageShown, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Delete item" at the end of the item page, and its one confirmation
 // (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast. A row's
@@ -319,7 +319,7 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
         {shown ? (
           <div className={SHEET_BODY}>
             <SheetHandle closes={!shown.busy} />
-            <div className="flex items-center justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 id={ids.heading} className="font-serif text-heading font-medium">
                 Delete this item?
               </h2>

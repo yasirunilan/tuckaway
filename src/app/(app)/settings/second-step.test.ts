@@ -9,6 +9,7 @@ import { initialTokenScreen } from "@/lib/tokens/screen";
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
+import { SHEET_HEADER } from "../sheet-parts";
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { keyGroups, REVIEW_AUTHENTICATOR_TEXT } from "./second-step";
 import { SettingsLoading, SettingsScreen } from "./settings-screen";
@@ -213,7 +214,7 @@ describe("2b, add Tuckaway to your authenticator app", () => {
   it("keeps the close button at 48px, and its gap at 12px, at every text size, leaving the heading the room", () => {
     const html = sheet(render(withKey()));
     const row = html.match(/<div class="([^"]*)"><h2 id="second-step-sheet-heading"[^>]*>Add Tuckaway to your authenticator app<\/h2><button[^>]*>/);
-    expect(row?.[1]).toBe("flex items-start justify-between gap-[12px]");
+    expect(row?.[1].replaceAll("&gt;", ">").replaceAll("&amp;", "&")).toBe(`${SHEET_HEADER} gap-[12px]`);
     expect(row?.[0]).toMatch(/aria-label="Close"[^>]*class="-mr-\[10px\] flex size-\[48px\] shrink-0 /);
   });
 

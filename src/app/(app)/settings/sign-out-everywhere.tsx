@@ -27,7 +27,7 @@ import { explainFailure } from "@/lib/tokens/call";
 import { BusyLine } from "../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../page-shown";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine } from "./messages";
 
@@ -268,7 +268,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
           <div className={SHEET_BODY}>
             <SheetHandle closes={!shown.busy} />
             {/* At 200% text the heading's long word breaks at a syllable, with a hyphen, as in the authenticator sheets, so the close button stays inside the sheet. */}
-            <div className="flex items-start justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium hyphens-auto [hyphenate-limit-chars:8_4_4] wrap-break-word">
                 Sign out everywhere?
               </h2>
