@@ -1153,7 +1153,7 @@ A content security policy is the second barrier behind drawing saved content as 
 ### What the project promises
 
 - **Self-deployed copy:** the data lives in the deployer's own accounts. The project has no access and collects no telemetry.
-- **Hosted version, if it exists later:** users are protected from each other and from outsiders by design. The service must still process content to tag and search it, so it cannot promise that the operator is unable to read searchable items.
+- **The project's own copy, live on Vercel and Supabase:** users are protected from each other and from outsiders by design. The service must still process content to tag and search it, so it cannot promise that the operator is unable to read searchable items.
 - **Sensitive items:** an optional vault encrypted on the device, never sent to AI and not searchable by content.
 
 ## 7. Deployment and scaling
@@ -1192,8 +1192,8 @@ Design choices that keep growth to configuration changes:
 
 | Stage | Users | Changes |
 |---|---|---|
-| 1 | The owner (now) | Free plans. |
-| 2 | Invited testers (planned, USE-112) | Free plans. Accounts made by the owner; the caps below. |
+| 1 | The owner | Free plans. |
+| 2 | Invited testers (now, USE-112) | Free plans. Accounts made by the owner; the caps below. |
 | 3 | Open sign-ups (planned, USE-113) | Free plans with tight caps. Sign-ups close by themselves before a free limit runs out. |
 | 4 | If people use it | Paid plans, only with the owner's explicit yes, prompted by the signals below. |
 | 5 | Thousands | Split the large tables by user, add a read replica, move workers to a dedicated service. |
@@ -1254,7 +1254,7 @@ The app backs itself up into a private Backblaze B2 bucket, on its own schedule 
 
 ### Many users (planned)
 
-Today the only account is the owner's, and sign-ups are closed: USE-106 built the create-account step and its cap of 30 accounts, switched off until USE-113. On 9 December 2026 the owner decided to open Tuckaway to other people, starting on the free plans with tight caps and scaling only if people use it (the "Open to other users" milestone). The readiness review (USE-98) listed everything that assumed one owner; this is its summary. The numbers are estimates from the assumptions below, to be measured again after the closed test (USE-108, USE-109).
+Today the owner makes every account, the closed test's testers' included (USE-112), and sign-ups are closed: USE-106 built the create-account step and its cap of 30 accounts, switched off until USE-113. On 9 December 2026 the owner decided to open Tuckaway to other people, starting on the free plans with tight caps and scaling only if people use it (the "Open to other users" milestone). The readiness review (USE-98) listed everything that assumed one owner; this is its summary. The numbers are estimates from the assumptions below, to be measured again after the closed test (USE-108, USE-109).
 
 **An active account, assumed, in a month:** 100 saves (40 links, 40 screenshots, 20 notes), 100 searches, the home screen opened 3 times a day with about 10 images on its first page, 20 item pages and 2 sign-in emails. That is about 2.2 MB of database (2 MB before vectors were padded to 2,048 numbers, USE-139), 12 MB of storage and 210 MB of egress, 180 MB of it the full-size images in the list (a screenshot shrunk in the browser is about 0.3 MB; the worker reads each image twice).
 
