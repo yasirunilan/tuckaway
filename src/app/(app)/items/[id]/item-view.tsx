@@ -109,11 +109,12 @@ function orFailed<T>(result: T | Slowed): T | "failed" {
 /**
  * Under the control that was pressed, when the reply says the session is
  * gone. `takeFocus`: it replaces the button that was just pressed, so focus
- * moves to "Sign in again" rather than being lost with the button.
+ * moves to "Sign in again", in the task that takes the button away (USE-251),
+ * rather than being lost with the button.
  */
 function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
   const link = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (takeFocus) link.current?.focus();
   }, [takeFocus]);
   return (

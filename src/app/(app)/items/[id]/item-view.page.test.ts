@@ -399,9 +399,10 @@ describe('"Show all" on text with more to load', () => {
     // USE-148: no press can work until the person signs in, so the button
     // goes, and its focus moves to the link that replaces it. Until then the
     // button stayed beside the signed-out line, with focus on it.
-    it("takes the button away after signed out, with only Sign in again, which has focus", async () => {
+    it("takes the button away after signed out, with only Sign in again, which has focus in the same task", async () => {
       const { button, network } = await pressTryAgain();
-      await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
+      const focused = await focusWhenGone(button, () => network.release(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 })));
+      expect(focused).toBe(screen.getByRole("link", { name: "Sign in again" }));
       expect(button.isConnected).toBe(false);
       expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
       expect(pictureLine().textContent).toBe("You've been signed out. Sign in again to continue.Sign in again");

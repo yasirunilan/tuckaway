@@ -245,17 +245,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
   }, []);
 
-  // Whether the sheet is open follows the value and nothing else.
-  useEffect(() => {
+  // Whether the sheet is open follows the value and nothing else. In a layout
+  // effect, as the focus below is, which needs the dialog open or closed.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) element.showModal();
     else if (!open && element.open) element.close();
   }, [open]);
 
-  // Focus goes where the design says after each change, once the dialog has opened or closed.
+  // Focus goes where the design says after each change, once the dialog has
+  // opened or closed, in the task that draws the change: what had focus went
+  // with the view it was in, or with the sheet (USE-251).
   const focus = screen.focus;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus) return;
     if (focus.target === "tokens") return onSeeTokens();
     document.getElementById(FOCUS_IDS[focus.target])?.focus();

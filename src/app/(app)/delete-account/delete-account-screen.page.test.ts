@@ -10,7 +10,7 @@ import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { INITIAL_SAVE_STATE } from "@/lib/save/state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
-import { focusWhenGone } from "../../../../tests/focus-when-gone";
+import { focusWhenDrawn, focusWhenGone } from "../../../../tests/focus-when-gone";
 import { SaveProvider } from "../save-provider";
 
 // The delete page (USE-105, docs/DESIGN.md "Delete your account"): the
@@ -413,6 +413,26 @@ describe("the code view", () => {
     expect(app.selectionEnd).toBe(6);
     expect(app.getAttribute("aria-invalid")).not.toBe("true");
     expect(sent.length).toBe(asked);
+  });
+
+  // USE-251: moved in the task that draws the answer. "Delete account" stays, so focus waits on it, never on the page.
+  it.each([
+    ["the code field, after a wrong code", { ok: false, error: "wrong" }, false, () => screen.getByLabelText("10-digit code")],
+    ["the app code field, after a wrong app code", { ok: false, error: "app_wrong" }, true, () => screen.getByLabelText("6-digit code from your authenticator app")],
+    ["Delete account, after a failure", { ok: false, error: "failed" }, false, () => screen.getByRole("button", { name: "Delete account" })],
+  ])("focus is on %s, by the end of the task that draws the answer", async (_where, result, authenticator, place) => {
+    let finish!: (result: DeleteAccountResult) => void;
+    mocks.deleteAccount.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const user = await toCodeView(userEvent.setup(), { authenticator });
+    await user.type(screen.getByLabelText("10-digit code"), CODE);
+    if (authenticator) await user.type(screen.getByLabelText("6-digit code from your authenticator app"), "123456");
+    await user.click(screen.getByRole("button", { name: "Delete account" }));
+    const pressed = screen.getByRole("button", { name: "Deleting…" });
+    expect(document.activeElement).toBe(pressed);
+    const focused = await focusWhenDrawn(() => pressed.textContent !== "Deleting…", () => finish(result as DeleteAccountResult));
+    expect(pressed.isConnected).toBe(true);
+    expect(focused).toBe(place());
+    expect(document.activeElement).toBe(focused);
   });
 
   it("another failure whose session check meets busy: it isn't known, word for word", async () => {

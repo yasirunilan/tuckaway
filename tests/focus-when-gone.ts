@@ -29,6 +29,15 @@ export function focusWhenClosed(dialog: HTMLDialogElement, change: () => void): 
   return whenSeen(() => !dialog.open, { attributes: true, attributeFilter: ["open"], subtree: true }, "The dialog never closed.", change, () => document.activeElement);
 }
 
+/**
+ * Runs `change` outside `act` and gives back the element that had focus once
+ * `drawn` held (USE-251). For a change that is known by what it puts up, such
+ * as a page shown again, whose lost control is on the page that was left.
+ */
+export function focusWhenDrawn(drawn: () => boolean, change: () => void): Promise<Element | null> {
+  return whenSeen(drawn, { attributes: true, characterData: true, childList: true, subtree: true }, "The change was never drawn.", change, () => document.activeElement);
+}
+
 async function whenSeen<Seen>(done: () => boolean, watch: MutationObserverInit, never: string, change: () => void, read: () => Seen): Promise<Seen> {
   const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const before = globals.IS_REACT_ACT_ENVIRONMENT;

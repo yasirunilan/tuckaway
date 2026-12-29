@@ -1790,7 +1790,7 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 
 * **The last page comes:** the button goes, and focus moves to the first new row, where the rows just loaded start. If that page brought no row, focus moves to the last row.
 * **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
-* **The day's line** takes the button's place and its focus, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
+* **The day's line** takes the button's place. After a press of "Show more" it takes focus wherever focus was, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
 * **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
 * Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
 
@@ -2763,7 +2763,7 @@ For image items, in every status.
 | The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
 
 * **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
-* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and 8px: 28px for "Couldn't show this image." at 320px, and 86px with 200% text.
+* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and the 0.5rem above it: 28px for "Couldn't show this image." at 320px, and 94px with 200% text.
 * **A repeated answer is announced again,** because it is put in afresh, not left in place. Someone using a screen reader then hears that the press was answered.
 
 **2. Signed out after a press: only "Sign in again".**
@@ -9196,6 +9196,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
+- When the app moves focus, it does so in the same task as the change, before anything is painted (USE-240, USE-251). So focus never rests on the page in between, where a screen reader could land. The rule is for every screen; each screen's design says where focus goes.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.

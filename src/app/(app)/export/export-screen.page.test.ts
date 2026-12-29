@@ -6,7 +6,8 @@ import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { EXPORT_WAITING_STATUS, EXPORT_WAITING_TEXT } from "@/lib/limits/slow-down";
 
-import { focusWhenGone } from "../../../../tests/focus-when-gone";
+import { focusWhenDrawn, focusWhenGone } from "../../../../tests/focus-when-gone";
+import { renderKept } from "../../../../tests/kept-page";
 import { SaveProvider } from "../save-provider";
 import { ExportScreen } from "./export-screen";
 
@@ -426,8 +427,13 @@ describe('"Try again" after a count that failed, and where focus goes (USE-250)'
   const answer = (response: () => Response) => () => waiting.shift()!(response());
 
   it("goes to the heading in the task that puts the counting line in its place", async () => {
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
     const { focused } = await pressed();
     expect(focused).toBe(heading());
+    // Without scrolling the page, as on arrival.
+    expect(focus.mock.contexts.at(-1)).toBe(heading());
+    expect(focus.mock.lastCall).toEqual([{ preventScroll: true }]);
+    focus.mockRestore();
     expect(document.activeElement).toBe(heading());
     // The pretend browser gives focus to any element, Chrome to a heading only with this.
     expect(heading().getAttribute("tabindex")).toBe("-1");
@@ -491,5 +497,123 @@ describe('"Try again" after a count that failed, and where focus goes (USE-250)'
     } finally {
       elsewhere.remove();
     }
+  });
+});
+
+// USE-251, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+// draws the change. Each state draws its own buttons, so the one with focus
+// goes with that task, and a frame later is a frame on the page itself.
+describe("the export page moves focus in the task that draws the change (USE-251)", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  const button = (name: string | RegExp) => screen.getByRole("button", { name });
+  const note = { id: "00000000-0000-4000-8000-000000000001", kind: "note", status: "ready", createdAt: plan.asOf, updatedAt: plan.asOf, url: null, finalUrl: null, sharedTitle: null, unreadable: false, note: "a made-up note", analyze: false, description: null, edited: null };
+  let waiting: { url: string; resolve(response: Response): void }[];
+  /** Answers the oldest request for `path` once the page has asked, outside `act`. */
+  const answer = (path: string, response: Response) => () => {
+    const at = waiting.findIndex((request) => request.url.startsWith(path));
+    if (at < 0) throw new Error(`nothing asked for ${path}`);
+    waiting.splice(at, 1)[0].resolve(response);
+  };
+  const asked = (path: string) => until(() => waiting.some((request) => request.url.startsWith(path)));
+
+  beforeEach(() => {
+    waiting = [];
+    vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) => new Promise<Response>((resolve) => waiting.push({ url: String(input), resolve })));
+  });
+
+  /** Counted, with "Start export" on offer and in focus. */
+  async function counted() {
+    const show = renderKept(page);
+    await asked("/api/export");
+    await act(async () => answer("/api/export", Response.json({ ...plan, items: 1 }))());
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    act(() => button("Start export").focus());
+    return show;
+  }
+
+  /** Pressed: the export is building, and waits for the items. */
+  async function started() {
+    const show = await counted();
+    const start = button("Start export");
+    const focused = await focusWhenGone(start, () => start.click());
+    await asked("/api/export/items");
+    return { show, focused };
+  }
+  /** Building, with focus on "Cancel export", which every other state draws afresh or not at all. */
+  async function onCancelExport() {
+    await started();
+    const cancel = button("Cancel export");
+    act(() => cancel.focus());
+    return cancel;
+  }
+  const items = () => Response.json({ items: [note], nextCursor: null, owner: OWNER });
+
+  it("to the heading, when the count on arrival finds nothing to export", async () => {
+    render(page("visible"));
+    await asked("/api/export");
+    const before = h1();
+    expect(document.activeElement).toBe(before);
+    const focused = await focusWhenGone(before, answer("/api/export", Response.json({ ...plan, items: 0 })));
+    expect(screen.getByText("Nothing to export yet")).toBeTruthy();
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("to the heading, as the build starts", async () => {
+    const { focused } = await started();
+    expect(h1().textContent).toBe("Building your export");
+    expect(focused).toBe(h1());
+  });
+
+  it("to Save export, as it is ready, and to the heading once it is sent", async () => {
+    const saveFocused = await focusWhenGone(await onCancelExport(), answer("/api/export/items", items()));
+    expect(h1().textContent).toBe("Your export is ready");
+    const save = button("Save export");
+    expect(saveFocused).toBe(save);
+    act(() => save.click());
+    await asked("/api/session");
+    const doneFocused = await focusWhenGone(save, answer("/api/session", new Response(null, { status: 204 })));
+    expect(h1().textContent).toBe("Export finished");
+    expect(doneFocused).toBe(h1());
+    expect(document.activeElement).toBe(doneFocused);
+  });
+
+  it.each([
+    ["signed out", Response.json({ error: "signed_out" }, { status: 401 }), "You've been signed out"],
+    ["signed in to another account", Response.json({ error: "account_changed" }, { status: 409 }), "Export stopped"],
+  ])("to the heading, when the build stops because the tab is %s", async (_why, response, words) => {
+    const focused = await focusWhenGone(await onCancelExport(), answer("/api/export/items", response));
+    expect(h1().textContent).toBe(words);
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("to the heading, when the build stops under an open Stop this export?, which closes first", async () => {
+    const cancel = await onCancelExport();
+    act(() => cancel.click());
+    const dialog = document.querySelector("dialog[open]") as HTMLDialogElement;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    let open: boolean | null = null;
+    const focused = await focusWhenDrawn(
+      () => !cancel.isConnected && ((open ??= dialog.open), true),
+      answer("/api/export/items", Response.json({ error: "signed_out" }, { status: 401 })),
+    );
+    expect(open).toBe(false);
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("to the heading, as the page is shown again, and to counting's own once that is drawn", async () => {
+    const { show } = await started();
+    const building = h1();
+    act(() => show("hidden"));
+    await settle();
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    const at = building.closest<HTMLElement>("[style]")!;
+    expect(at.style.display).toBe("none");
+    expect(await focusWhenDrawn(() => at.style.display !== "none", () => show("visible"))).toBe(building);
+    await until(() => !building.isConnected);
+    expect(h1().textContent).toBe("Download everything");
+    expect(document.activeElement).toBe(h1());
   });
 });
