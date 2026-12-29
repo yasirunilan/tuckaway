@@ -1,10 +1,12 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { networkInterfaces } from "node:os";
 import path from "node:path";
 
 import { afterAll, beforeAll, expect, it } from "vitest";
+
+import { makeServerFolder, type ServerFolder, watchServer } from "./start-app";
 
 // `pnpm start`, as package.json has it, answers on this computer and not at
 // its network addresses (USE-220, threat 276). start-app.ts gives an address
@@ -20,6 +22,7 @@ const addresses = Object.values(networkInterfaces())
   .map((one) => one.address);
 
 let child: ChildProcess | undefined;
+let own: ServerFolder | undefined;
 let port = 0;
 
 beforeAll(async () => {
@@ -32,6 +35,8 @@ beforeAll(async () => {
     stdio: ["ignore", "pipe", "inherit"],
   });
   child = started;
+  own = makeServerFolder();
+  watchServer(started, own);
   port = await new Promise<number>((resolve, reject) => {
     let output = "";
     started.stdout.on("data", (chunk: Buffer) => {
@@ -46,6 +51,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   child?.kill();
+  if (own) rmSync(own.folder, { recursive: true, force: true });
 });
 
 /** "connected", or the reason the computer gave. */
@@ -73,4 +79,10 @@ it.skipIf(addresses.length === 0 && !process.env.CI)("is refused at every networ
   expect(addresses).not.toEqual([]);
   // Refused, not "no answer": nothing listens there, rather than a firewall dropping it.
   expect(await Promise.all(addresses.map(reach))).toEqual(addresses.map(() => "ECONNREFUSED"));
+});
+
+// What the watcher then does is in start-app.test.ts.
+it("has a watcher that stops this server should the run be stopped first (USE-196)", () => {
+  const { stdout } = spawnSync("ps", ["-A", "-o", "command="], { encoding: "utf8", timeout: 5_000 });
+  expect(stdout.split("\n").filter((command) => command.includes(`tuckaway-server-reaper ${process.pid} ${child?.pid}`))).toHaveLength(1);
 });

@@ -22,6 +22,9 @@ import { GATE_SETTING } from "./sign-in-gate.mjs";
 // A file that asks for it gets a server with the sign-in gate in its own
 // process (sign-in-gate.mjs): the server's session refreshes are turned away,
 // or fail to connect, while the test says so (USE-162).
+//
+// A run that is stopped before it can stop its servers leaves none of them,
+// and none of these folders, behind (USE-196).
 
 const ROOT = process.cwd();
 
@@ -44,6 +47,62 @@ export type SignInGate = {
 };
 
 const NO_SECURITY_CHECK = { TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "", BOT_CHECK: "" };
+
+// Stops the server and removes its folder after a run that could not: a test
+// process killed with SIGKILL runs nothing more, and its server would keep
+// running under the computer's first process. As Chrome's profile has
+// (chrome.ts), a small shell in a process group of its own, which Ctrl-C
+// doesn't reach, waits for the test process ($1) to go, then kills the server
+// ($2) and removes the folder. It stops as soon as the folder is gone, as
+// after `stop`. Before anything else it refuses, with status 2, any folder but
+// a new one of mkdtemp's straight under the temporary folder, and any server
+// that isn't a plain process number above 1: `kill` and `rm -rf` could reach
+// far more with either. A server that has gone is forgotten within a second,
+// since its number can be given to another process, and only a process that is
+// Next.js by its name is killed. Next.js names its process next-server once it
+// has started.
+const REAPER = `
+case "$TEMP_FOLDER" in /?*) ;; *) exit 2 ;; esac
+case "$LOG_FOLDER" in "$TEMP_FOLDER"/tuckaway-built-[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]) ;; *) exit 2 ;; esac
+case "$2" in ""|*[!0-9]*|0*|1) exit 2 ;; esac
+server=$2
+while kill -0 "$1" 2>/dev/null; do
+  [ -d "$LOG_FOLDER" ] || exit 0
+  [ -z "$server" ] || kill -0 "$server" 2>/dev/null || server=
+  sleep 1
+done
+if [ -n "$server" ]; then
+  case "$(ps -o command= -p "$server")" in next-server*|*"/next/dist/bin/next start"*) kill -KILL "$server" ;; esac
+fi
+rm -rf "$LOG_FOLDER"`;
+
+/** How the reaper is started for `server` and its `folder`: the shell, its arguments, and its whole environment. */
+export function serverReaperCommand(folder: string, watched: number, server: number, temp: string, env: NodeJS.ProcessEnv = process.env) {
+  return {
+    file: "/bin/sh",
+    args: ["-c", REAPER, "tuckaway-server-reaper", String(watched), String(server)],
+    // Only what the shell needs, so none of the run's keys reach it; NODE_ENV because the project's types require it.
+    env: { PATH: env.PATH, NODE_ENV: env.NODE_ENV, LOG_FOLDER: folder, TEMP_FOLDER: temp },
+  };
+}
+
+export type ServerFolder = { folder: string; temp: string };
+
+/** A new folder for one server's files. The temporary folder is resolved, so the path begins with exactly what the reaper is told it is. */
+export function makeServerFolder(): ServerFolder {
+  const temp = path.resolve(tmpdir());
+  return { folder: mkdtempSync(path.join(temp, "tuckaway-built-")), temp };
+}
+
+/** Starts the reaper for `server` and its folder. Whoever started them still stops the one and removes the other when all goes well. */
+export function watchServer(server: ChildProcess, { folder, temp }: ServerFolder) {
+  if (server.pid === undefined) return;
+  const watch = serverReaperCommand(folder, process.pid, server.pid, temp);
+  const reaper = spawn(watch.file, watch.args, { detached: true, stdio: "ignore", env: watch.env });
+  // Without it, a run that ends normally still leaves nothing.
+  reaper.once("error", () => {});
+  reaper.unref();
+}
 
 const lines = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : []);
 
@@ -92,7 +151,8 @@ export function startBuiltApp(env: Record<string, string>, options: { stdout?: b
 export function startBuiltApp(env?: Record<string, string>, options?: { stdout?: boolean }): Promise<BuiltApp>;
 export async function startBuiltApp(env: Record<string, string> = {}, options: { stdout?: boolean; signInGate?: boolean } = {}): Promise<BuiltApp & { gate?: SignInGate }> {
   const port = await freePort();
-  const logDir = mkdtempSync(path.join(tmpdir(), "tuckaway-built-"));
+  const own = makeServerFolder();
+  const logDir = own.folder;
   const log = path.join(logDir, "server.log");
   appendFileSync(log, "");
   const made = madeUpContentKey();
@@ -111,6 +171,7 @@ export async function startBuiltApp(env: Record<string, string> = {}, options: {
     env: { ...process.env, CONTENT_KEY: made.key, CONTENT_KEY_CHECK: made.check, CONTENT_KEY_NEXT: "", CONTENT_KEY_NEXT_CHECK: "", ...NO_SECURITY_CHECK, ...env, ...gateEnv, NODE_ENV: "production" },
     stdio: ["ignore", options.stdout ? "pipe" : "ignore", "pipe"],
   });
+  watchServer(child, own);
   // Output can still arrive after `stop` has removed the folder: the server
   // is killed, not waited for. Writing it then would throw outside any test.
   let stopped = false;
