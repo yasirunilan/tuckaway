@@ -19,6 +19,10 @@ import { describe, expect, it } from "vitest";
 // command is given holds a password, but a local stack's own; the tool and
 // psql are given an address written out; and no line follows, in its block,
 // one that reads from the terminal, which a block pasted at once would answer.
+//
+// USE-337: one line, held word for word, puts the age key's paper copy in a
+// file for a restore: printf inside `(set -C; umask 077; …)`, so the file is
+// new and its owner's alone, and neither setting outlives the line.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
 
@@ -41,6 +45,8 @@ const CLEANUP_WINDOWS = "close every other terminal window, open one new window"
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
 // The check of the age key's paper copy (USE-335), word for word.
 const AGE_KEY_CHECK = `read -rs L; printf '%s\\n' "$L" | age-keygen -y; unset L`;
+// The line that puts the paper copy in a file before a restore (USE-337), word for word.
+const AGE_KEY_FILE = `read -rs L; (set -C; umask 077; printf '%s\\n' "$L" > tuckaway-backup-age-key.txt); unset L`;
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
 // Settings' values the README shows, each with its address's password in it,
@@ -365,6 +371,7 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
 
   // Rule 1: a secret variable reaches a program only in its environment or
   // from a piped printf, between its read -rs and its unset on the same line.
+  // The one line that puts a secret in a file is AGE_KEY_FILE, as it is.
   type Mark = { name: string; at: number };
   const readsOf: Mark[] = [];
   const unsetsOf: Mark[] = [];
@@ -400,7 +407,8 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
         if (!secret.has(name)) continue;
         const inEnvironment = (assignments.includes(word) || (program?.text === "export" && args.includes(word))) && new RegExp(`^[A-Za-z_][A-Za-z0-9_]*="\\$${name}"$`).test(word.text);
         const onStandardInput = pipedPrintf(part) && args.includes(word) && word.text === `"$${name}"`;
-        if (!inEnvironment && !onStandardInput) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
+        const inKeyFile = text === AGE_KEY_FILE && program?.text === "printf";
+        if (!inEnvironment && !onStandardInput && !inKeyFile) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
         needs.push({ name, at: word.at });
       }
     }
@@ -470,6 +478,8 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     if (/secret|service[ _-]?(role|key)|cron/i.test(match[1])) found.push(`a placeholder for a secret is typed into the line: ${match[0]}`);
   }
   if (/sb_secret_/.test(text)) found.push("a secret key is typed into the line");
+  // The README names the age key's line by how it starts; what follows that start is the key.
+  if (/AGE-SECRET-KEY-[A-Z0-9]/i.test(text)) found.push("the age key's private line is typed into the line");
 
   // An authorization header holds no placeholder or command output, and the
   // cron secret reaches its routes only from a piped printf.
@@ -599,6 +609,8 @@ describe("the README's steps that give a secret to a command", () => {
     expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "L", "S", "TOKEN"]);
     // USE-335: the age key's paper copy is checked by one line in a block of its own.
     expect(scan(README).blocks.filter((block) => block.some((command) => command.text.includes("age-keygen -y;")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_CHECK, inline: false }]]);
+    // USE-337: and one line, in a block of its own, puts it in a file for a restore.
+    expect(scan(README).blocks.filter((block) => block.some((command) => /tuckaway-backup-age-key\.txt/.test(command.text) && !command.text.startsWith("age-keygen ")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_FILE, inline: false }]]);
     // The worker check, found by its route: one line, and it sends only the first 16 characters.
     expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
     // USE-306: the restore tool's two steps read their values with read -rs, its --list first, and restoring by
@@ -732,6 +744,11 @@ describe("the check itself", () => {
     ["the paper copy typed into the printf", "printf '%s\\n' 'AGE-SECRET-KEY-PQ-1' | age-keygen -y"],
     ["the paper copy fed to tee", "read -rs L; printf '%s\\n' \"$L\" | tee key.txt; unset L"],
     ["the paper copy fed to age-keygen writing a file", "read -rs L; printf '%s\\n' \"$L\" | age-keygen -y -o public.txt; unset L"],
+    ["the paper copy put in a file others may read", `read -rs L; printf '%s\\n' "$L" > tuckaway-backup-age-key.txt; unset L`],
+    ["the paper copy's file with a program in its line", AGE_KEY_FILE.replace("printf", "/usr/bin/printf")],
+    ["the paper copy's file under another key's name", AGE_KEY_FILE.replaceAll("L", "K")],
+    ["the paper copy's file with a command after it", `${AGE_KEY_FILE}; cat tuckaway-backup-age-key.txt`],
+    ["the paper copy typed into a line that makes the file", "(set -C; umask 077; printf '%s\\n' AGE-SECRET-KEY-PQ-1MADEUP > tuckaway-backup-age-key.txt)"],
     ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
     ["printenv given by its path, into xargs", 'read -rs K; export K; /usr/bin/printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
     ["printenv after command, into xargs", 'read -rs K; export K; command printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
@@ -757,6 +774,7 @@ describe("the check itself", () => {
     ["read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"content-type: application/json\" -d '{\"expiresIn\": 60}'; unset K"],
     ['read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN'],
     [AGE_KEY_CHECK],
+    [AGE_KEY_FILE],
     ["while read -r f p; do echo \"$f\"; done < uploads.txt"],
     ["read -rs 'K?Key: '; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
     ["read -r -s S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify --data-binary @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
@@ -917,6 +935,14 @@ describe("the check on a database address and on a block (USE-306)", () => {
     ["the age key's check reading the key where it shows", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("read -rs L", "read -r L"), /age-keygen -y is sent something other than a variable read with read -rs/],
     ["a second line under the age key's check", `${AGE_KEY_CHECK}\n   \`\`\``, `${AGE_KEY_CHECK}\n   echo done\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
     ["the age key's check feeding another program", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("age-keygen -y", "tee key.txt"), /a piped printf feeds tee/],
+    ["the age key file's line reading the key where it shows", AGE_KEY_FILE, AGE_KEY_FILE.replace("read -rs L", "read -r L"), /\$L has no read -rs L before it on the line/],
+    ["the age key file's line without unset", AGE_KEY_FILE, AGE_KEY_FILE.replace("; unset L", ""), /L is read with read -rs but not unset later on the line/],
+    ["the age key file's line unsetting the key inside the brackets alone", AGE_KEY_FILE, AGE_KEY_FILE.replace("); unset L", "; unset L)"), /L is read with read -rs but not unset later on the line/],
+    ["the age key file's line giving the key in a command's arguments", AGE_KEY_FILE, AGE_KEY_FILE.replace("printf '%s\\n'", "/bin/echo"), /\$L reaches \/bin\/echo other than in its environment or from a piped printf/],
+    ["the age key file's line without umask", AGE_KEY_FILE, AGE_KEY_FILE.replace("umask 077; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
+    ["the age key file's line writing over a file that is there", AGE_KEY_FILE, AGE_KEY_FILE.replace("set -C; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
+    ["the age key file's line with the key typed into it", AGE_KEY_FILE, "(set -C; umask 077; printf '%s\\n' 'AGE-SECRET-KEY-PQ-1MADEUP' > tuckaway-backup-age-key.txt)", /the age key's private line is typed into the line/],
+    ["a second line under the age key file's line", `${AGE_KEY_FILE}\n   \`\`\``, `${AGE_KEY_FILE}\n   echo done\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
     ["the --list step split over two lines", "read -rs I; read -rs B; BACKUP_B2_KEY_ID", "read -rs I; read -rs B\n   BACKUP_B2_KEY_ID", /follows, in its block, line \d+, which reads from the terminal/],
   ];
 
