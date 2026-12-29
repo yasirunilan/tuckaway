@@ -58,6 +58,19 @@ describe("the add sheet", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Link or note" }));
   });
 
+  it("has the \"Don't analyze\" switch on a block, which is one press target (USE-322)", async () => {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const toggle = screen.getByRole<HTMLInputElement>("switch", { name: /Don't analyze/ });
+    const block = page.dialog.querySelector<HTMLElement>(".bg-sunken")!;
+    expect(block.contains(toggle)).toBe(true);
+    await user.click(block);
+    expect(toggle.checked).toBe(true);
+    await user.click(screen.getByText("Never sent to AI. Search will only match what you typed."));
+    expect(toggle.checked).toBe(false);
+  });
+
   it("is gone through in the design's order: close, field, image button, switch, then Save once it can be pressed", async () => {
     const user = userEvent.setup();
     const page = draw();

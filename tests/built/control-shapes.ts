@@ -50,8 +50,8 @@ export const CONTROLS = `(() => {
     const target = targets.at(-1).getBoundingClientRect();
     const own = getComputedStyle(control);
     control.focus({ focusVisible: true });
-    // The ring is on the control, on its row, on what is drawn for it (the switch), or inside it (a swiped Delete).
-    const drawn = [control, row, control.nextElementSibling, ...control.children].find((element) => element && outlined(element) !== null);
+    // The ring is on the control, on its label (the "Don't analyze" block), on its row, on what is drawn for it (the switch), or inside it (a swiped Delete).
+    const drawn = [control, label, row, control.nextElementSibling, ...control.children].find((element) => element && outlined(element) !== null);
     let cut = 0;
     let by = "";
     if (drawn) {

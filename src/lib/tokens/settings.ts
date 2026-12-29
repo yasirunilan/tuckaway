@@ -30,7 +30,7 @@ export type SettingsPage = {
   tokens: TokenSummary[] | null;
   /** "Don't analyze new items", or null when it could not be read. */
   skipAiByDefault: boolean | null;
-  /** Whether search sends what is typed to the embedding provider: "New items" says so when it does. */
+  /** Whether search sends what is typed to the embedding provider: "What's sent to an AI provider" says so when it does. */
   searchSendsQueries: boolean;
   /** Whether the authenticator app is on (USE-49), or null when it could not be read. Never drawn as off when unknown. */
   secondStep: SecondStepStatus | null;

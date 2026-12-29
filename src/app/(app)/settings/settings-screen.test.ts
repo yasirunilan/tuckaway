@@ -441,17 +441,21 @@ describe("a hostile label", () => {
   });
 });
 
-describe("the New items section", () => {
+describe("the What's sent to an AI provider section", () => {
+  // Its heading as the page's markup has it (USE-322; "New items" until then).
+  const HEADING = ">What&#x27;s sent to an AI provider</h2>";
   // Line 2 under the switch (USE-54, pointing to "Analyze this" since USE-61), as the page's markup has it.
   const NOTE_LINE =
     "Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn&#x27;t analyze them: use “Analyze this” on an item&#x27;s page for that. While it&#x27;s on, “Try again” and “Analyze this” are paused.";
   const skipAi = (held: boolean | null, ...actions: SkipAiAction[]) => actions.reduce(skipAiReducer, initialSkipAiSection(held));
   const section = (html: string) => html.match(/<section aria-labelledby="new-items-heading"[\s\S]*?<\/section>/)?.[0] ?? "";
   const toggle = (html: string) => html.match(/<input id="setting-skip-ai"[^>]*>/)?.[0] ?? "";
+  // The words hold the block's height, hidden from sight and from a screen reader. How high that is, is measured in tests/built/dont-analyze-block.test.ts.
+  const EMPTY_BLOCK = '<div aria-hidden="true" class="flex min-h-14 justify-between gap-x-4 rounded-control bg-sunken p-[16px] flex-wrap-reverse items-end gap-y-3"><span class="invisible ';
 
   it("comes first, under the page heading, then Save from other apps, Capture tokens and Account, each under a hairline 40px below the last", () => {
     for (const html of [render(initialTokenScreen([])), withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)))]) {
-      const order = ["<h1", ">New items</h2>", ">Save from other apps</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
+      const order = ["<h1", HEADING, ">Save from other apps</h2>", ">Capture tokens</h2>", ">Account</h2>"].map((text) => html.indexOf(text));
       expect(order.every((at) => at >= 0)).toBe(true);
       expect([...order].sort((x, y) => x - y)).toEqual(order);
       expect(section(html)).toMatch(/^<section aria-labelledby="new-items-heading"[^>]* class="mt-6">/);
@@ -509,7 +513,8 @@ describe("the New items section", () => {
       const html = section(render(initialTokenScreen([]), { skipAi: state, searchSendsQueries: true }));
       expect(html).toContain(PARAGRAPH);
       // Part of the section, read in order after the row: never a live region, never hidden from a screen reader.
-      expect(html.indexOf(PARAGRAPH)).toBeGreaterThan(html.indexOf(">New items</h2>"));
+      expect(html).toContain(HEADING);
+      expect(html.indexOf(PARAGRAPH)).toBeGreaterThan(html.indexOf(HEADING));
       expect(html.indexOf(PARAGRAPH)).toBeLessThan(html.indexOf('<p role="status" class="sr-only">'));
       if (state.held !== null) expect(html.indexOf(PARAGRAPH)).toBeGreaterThan(html.indexOf('<div role="alert" class="mt-2 empty:hidden">'));
       // Read where it stands, not added to the switch's description: the exact paragraph above has no role and no id.
@@ -532,6 +537,21 @@ describe("the New items section", () => {
     });
   });
 
+  it("puts the switch on its block, with the could-not-save error and the line about searching outside it (USE-322)", () => {
+    const failed = skipAi(false, { type: "change_start", value: true }, { type: "change_failed", error: "failed" });
+    const html = section(render(initialTokenScreen([]), { skipAi: failed, searchSendsQueries: true }));
+    const blocks = html.match(/<label for="setting-skip-ai"[\s\S]*?<\/label>/g) ?? [];
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0]).toMatch(/^<label for="setting-skip-ai" class="[^"]*\brounded-control bg-sunken p-\[16px\]/);
+    expect(blocks[0]).toContain(NOTE_LINE);
+    for (const outside of ["change this setting", "cover searching"]) {
+      expect(blocks[0]).not.toContain(outside);
+      expect(html.indexOf(outside)).toBeGreaterThan(html.indexOf("</label>"));
+    }
+    // Could not be read: no block at all.
+    expect(section(render(initialTokenScreen([]), { skipAi: skipAi(null) }))).not.toContain("bg-sunken p-");
+  });
+
   it("is on when the server holds on", () => {
     expect(toggle(section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(true) })))).toContain('checked=""');
   });
@@ -544,7 +564,9 @@ describe("the New items section", () => {
     expect(toggle(html)).not.toMatch(/ disabled=/);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain("Saving…");
-    expect(html).not.toContain(NOTE_LINE);
+    // Line 2 is there only to hold its room: not drawn, and not read out (USE-322).
+    expect(html.split(NOTE_LINE)).toHaveLength(2);
+    expect(html).toContain(`<span aria-hidden="true" class="invisible col-start-1 row-start-1">${NOTE_LINE}</span>`);
     expect(html).not.toContain("Setting saved.");
   });
 
@@ -585,11 +607,12 @@ describe("the New items section", () => {
     expect(html).toContain('Try again<span class="sr-only"> loading this setting</span></button>');
   });
 
-  it("loading again: a sunken stand-in, still no switch", () => {
+  it("loading again: the block with nothing drawn in it, still no switch", () => {
     const html = section(render(initialTokenScreen([]), { skipAi: skipAi(null, { type: "load_start" }) }));
     expect(toggle(html)).toBe("");
-    expect(html).toContain('<div aria-hidden="true" class="mx-4 mt-4 h-14 rounded-control bg-sunken md:mx-0"></div>');
-    expect(html).not.toContain("Try again");
+    expect(html).toContain(EMPTY_BLOCK);
+    // The button is gone; the hidden words name another "Try again".
+    expect(html).not.toContain("<button");
   });
 
   it("cannot be changed while it is not known", () => {
@@ -597,15 +620,18 @@ describe("the New items section", () => {
     expect(skipAiReducer(unknown, { type: "change_start", value: true })).toBe(unknown);
   });
 
-  it("loading the page: the section label and a sunken stand-in", () => {
+  it("loading the page: the section heading and the block with nothing drawn in it", () => {
     const html = withoutFormScript(renderToStaticMarkup(createElement(SettingsLoading)));
-    expect(section(html)).toContain(">New items</h2>");
-    expect(section(html)).toContain("bg-sunken");
+    expect(section(html)).toContain(HEADING);
+    expect(section(html)).toContain(EMPTY_BLOCK);
     expect(html).not.toContain('id="setting-skip-ai"');
   });
 
   it("is gone with the rest when the tab is out of date", () => {
-    expect(render(initialTokenScreen([]), { stale: true, skipAi: initialSkipAiSection(true) })).not.toContain("New items");
+    const drawn = (stale: boolean) => render(initialTokenScreen([]), { stale, skipAi: initialSkipAiSection(true) });
+    expect(drawn(false)).toContain(HEADING);
+    expect(drawn(true)).not.toContain(HEADING);
+    expect(drawn(true)).not.toContain("new-items-heading");
   });
 });
 

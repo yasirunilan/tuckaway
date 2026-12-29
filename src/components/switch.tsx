@@ -11,6 +11,11 @@ type SwitchProps = {
   note?: string | null;
   noteDescribes?: boolean;
   /**
+   * The words the note stands in for, such as while "Saving…" shows. Their
+   * room is kept but they are never drawn or read, so the row keeps its height.
+   */
+  noteInPlaceOf?: string;
+  /**
    * A change is on its way to the server: the row is marked busy and presses
    * are ignored. The switch stays focusable, unlike `disabled`, so focus does
    * not jump away while it waits.
@@ -28,7 +33,21 @@ type SwitchProps = {
    * narrower than 160px (320px screens at 200% text).
    */
   settingsRow?: boolean;
+  /**
+   * The "Don't analyze" block (USE-322): the row stands on a soft block, which
+   * is the touch target and has the focus ring around it.
+   */
+  block?: boolean;
 };
+
+const ROW = "flex min-h-14 justify-between gap-x-4";
+// In the settings row the lines wrap in reverse, so a switch that no longer
+// fits beside the text goes above it; `items-end` is the top there.
+const SETTINGS_ROW = "flex-wrap-reverse items-end gap-y-3";
+const SETTINGS_WORDS = "min-w-0 flex-1 basis-40";
+// The padding is in px, so at 200% text on a 320px phone the words have the room.
+const BLOCK = "rounded-control bg-sunken p-[16px]";
+const TRACK = "h-[32px] w-[52px] shrink-0";
 
 /**
  * The switch of docs/DESIGN.md. The whole row is the touch target. It is a
@@ -36,21 +55,31 @@ type SwitchProps = {
  * free; position and a check mark show the state, not colour alone. The
  * track and thumb are sized in px so they keep their shape at any text size.
  */
-export function Switch({ id, label, helper, checked, onChange, disabled, note, noteDescribes, busy, locked, settingsRow }: SwitchProps) {
+export function Switch({ id, label, helper, checked, onChange, disabled, note, noteDescribes, noteInPlaceOf, busy, locked, settingsRow, block }: SwitchProps) {
   const describedBy = note && noteDescribes ? `${id}-helper ${id}-note` : `${id}-helper`;
-  // In the settings row the lines wrap in reverse, so a switch that no
-  // longer fits beside the text goes above it; `items-end` is the top there.
-  const row = settingsRow ? "flex-wrap-reverse items-end gap-y-3" : "items-center";
+  // One ring: around the block when there is one, or else around the track.
+  const place = block ? `relative ${BLOCK} outline-accent has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2` : "py-2";
+  // On a block the checkbox covers all of it, undrawn, so a page that scrolls
+  // to the checkbox when it takes focus shows the whole ring (USE-320).
+  const box = block ? "absolute inset-0 size-full cursor-pointer opacity-0" : "peer sr-only";
+  const ring = block ? "" : "outline-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2";
   return (
-    <label htmlFor={id} aria-busy={busy || undefined} className={`flex min-h-14 cursor-pointer justify-between gap-x-4 py-2 ${row}`}>
-      <span className={`flex flex-col ${settingsRow ? "min-w-0 flex-1 basis-40" : ""}`}>
+    <label htmlFor={id} aria-busy={busy || undefined} className={`${ROW} cursor-pointer ${place} ${settingsRow ? SETTINGS_ROW : "items-center"}`}>
+      <span className={`flex flex-col ${settingsRow ? SETTINGS_WORDS : ""}`}>
         <span className="text-body font-medium">{label}</span>
         <span id={`${id}-helper`} className="text-meta text-muted">
           {helper}
         </span>
         {note ? (
-          <span id={`${id}-note`} className="mt-1 text-meta text-muted">
-            {note}
+          <span className="mt-1 grid text-meta text-muted">
+            <span id={`${id}-note`} className="col-start-1 row-start-1">
+              {note}
+            </span>
+            {noteInPlaceOf ? (
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+                {noteInPlaceOf}
+              </span>
+            ) : null}
           </span>
         ) : null}
       </span>
@@ -65,7 +94,7 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
         onChange={(event) => {
           if (!busy && !locked) onChange(event.target.checked);
         }}
-        className="peer sr-only"
+        className={box}
       />
       {/* The thumb slides and the track's colour fades (USE-311). The input has
           changed already, so a screen reader hears the new state at once. The
@@ -74,7 +103,7 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
           padding is in px as well, so that sum holds at any text size. */}
       <span
         aria-hidden="true"
-        className={`flex h-[32px] w-[52px] shrink-0 items-center rounded-full px-[4px] outline-accent transition-colors duration-(--motion-base) ease-arrive peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 motion-reduce:transition-none ${checked ? "bg-accent" : "bg-border-strong"}`}
+        className={`flex ${TRACK} items-center rounded-full px-[4px] transition-colors duration-(--motion-base) ease-arrive motion-reduce:transition-none ${ring} ${checked ? "bg-accent" : "bg-border-strong"}`}
       >
         {/* The thumb is white in both themes, so the mark on it has one fixed dark colour. */}
         <span
@@ -84,5 +113,24 @@ export function Switch({ id, label, helper, checked, onChange, disabled, note, n
         </span>
       </span>
     </label>
+  );
+}
+
+/**
+ * Stands in for a switch in the settings-row layout on its block while its
+ * value is read: the block with nothing in it. The words are laid out but
+ * never drawn, so it has the switch's own height at every width and text
+ * size. No control is drawn: the value isn't known.
+ */
+export function SwitchBlockLoading({ label, helper, note }: Pick<SwitchProps, "label" | "helper" | "note">) {
+  return (
+    <div aria-hidden="true" className={`${ROW} ${BLOCK} ${SETTINGS_ROW}`}>
+      <span className={`invisible flex flex-col ${SETTINGS_WORDS}`}>
+        <span className="text-body font-medium">{label}</span>
+        <span className="text-meta">{helper}</span>
+        {note ? <span className="mt-1 text-meta">{note}</span> : null}
+      </span>
+      <span className={TRACK} />
+    </div>
   );
 }
