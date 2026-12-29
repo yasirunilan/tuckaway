@@ -38,7 +38,7 @@ export function startShareWorker(scope: WorkerScope): void {
         for (const name of await scope.caches.keys()) {
           if (name.startsWith("tuckaway-share-") && name !== SHARE_CACHE) await scope.caches.delete(name);
         }
-        await prune(await scope.caches.open(SHARE_CACHE), Date.now(), MAX_ENTRIES);
+        await prune(await scope.caches.open(SHARE_CACHE), Date.now, MAX_ENTRIES);
       })(),
     );
   });

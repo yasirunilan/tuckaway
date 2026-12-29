@@ -167,7 +167,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       const storage = browserCaches();
       if (!storage || !isShareId(shareId)) return setPhase({ name: "failed", cause: "expired", held: false });
       const now = Date.now();
-      await pruneInbox(storage, now);
+      await pruneInbox(storage);
       const entry = await readEntry(storage, shareId);
       if (!entry) return setPhase({ name: "failed", cause: "expired", held: false });
 
