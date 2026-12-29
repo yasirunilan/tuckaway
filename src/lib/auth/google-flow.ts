@@ -133,8 +133,9 @@ export function appOrigin(request: NextRequest): string | null {
  * A 303 to a path of this app (`to` always starts with one "/"): the browser
  * follows with a GET, whatever brought it here. The address is relative, so
  * the browser stays on the host it used. An absolute one would be built from
- * `request.url`, which `next start` and `next dev` give as localhost even for
- * a visitor on 127.0.0.1, whose cookies would then be left behind.
+ * `request.url`, where `next start` and `next dev` put the address they listen
+ * on, and localhost for 127.0.0.1, whatever host the visitor used. Their
+ * cookies would then be left behind.
  */
 function redirect(to: string): NextResponse {
   return new NextResponse(null, { status: 303, headers: { Location: to } });
