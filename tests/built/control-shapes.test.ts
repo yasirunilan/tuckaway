@@ -15,7 +15,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - every control is at least 48px tall and wide, but for links in a
 //   sentence, and the ring of each, focused in turn, shows whole on the
 //   screen and in its sheet, also when Shift+Tab goes back up to one that is
-//   half above the screen;
+//   half above the screen, and a press on the middle of each reaches it;
+// - "Show full address" and "Show less" answer a mouse and a finger over
+//   their whole box, which covers none of the address;
 // - fields and buttons have 10px corners, and the search box and both Save
 //   buttons are pills;
 // - a text button's fill reaches 8px past its label, which stays in line with
@@ -114,6 +116,7 @@ async function controlsHold(tab: ChromeTab, at: string, atLeast: number) {
   expect({ at, small: controls.filter((one) => !one.inSentence && (one.height < 47.9 || one.width < 47.9)) }).toEqual({ at, small: [] });
   // Chrome scrolls by whole pixels, so an edge can be up to half of one out. A row taller than the screen can't show whole.
   expect({ at, cut: controls.filter((one) => one.height + 16 <= HEIGHT && (!one.ring || one.cut > 0.5)) }).toEqual({ at, cut: [] });
+  expect({ at, covered: controls.filter((one) => one.height + 16 <= HEIGHT && one.under !== "") }).toEqual({ at, covered: [] });
   const sideways = await tab.run(`[document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll("dialog:modal")].map((sheet) => sheet.scrollWidth - sheet.clientWidth)]`);
   expect({ at, sideways: (sideways as number[]).filter((by) => by > 0) }).toEqual({ at, sideways: [] });
 }
@@ -266,6 +269,50 @@ describe("the ring of a control that Shift+Tab goes back up to", () => {
     }
     expect(cut).toEqual([]);
   }, 90_000);
+});
+
+describe("a long address's button", () => {
+  const ADDRESS = `https://www.example.com/made-up?${"long-".repeat(60)}end`;
+  let saver: SessionUser;
+  let link: string;
+  beforeAll(async () => {
+    const owner = await createUserWithData("long-address");
+    const item = await sealedItem({ user_id: owner.id, kind: "link", source_url: ADDRESS, skip_ai: true });
+    const { error } = await admin.from("items").insert(item);
+    if (error) throw new Error(`the link: ${error.message}`);
+    link = item.id;
+    await parkQueuedJobs(owner);
+    saver = await signIn(owner, { secure: true });
+  }, 90_000);
+  afterAll(async () => {
+    if (saver) await deleteUser(saver);
+  });
+
+  const address = (words: string) => `${button(words)}.parentElement.querySelector("bdi")`;
+
+  for (const how of ["mouse", "finger"] as const) {
+    it.each(SCREENS)(`answers a ${how} on its middle, on $name`, async (screen) => {
+      const tab = await open(screen, `/items/${link}`, `Boolean(${button("Show full address")})`, saver);
+      for (const [words, next, shown] of [["Show full address", "Show less", ADDRESS], ["Show less", "Show full address", `${ADDRESS.slice(0, 200)}…`]] as const) {
+        const { x, y, missed, covers } = (await tab.run(`(() => {
+          const control = ${button(words)};
+          control.scrollIntoView({ block: "center", behavior: "instant" });
+          const box = control.getBoundingClientRect();
+          const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+          // Its middle, and just inside each of its edges.
+          const missed = [[x, y], [box.left + 1, y], [box.right - 1, y], [x, box.top + 1], [x, box.bottom - 1]].filter(([left, top]) => !control.contains(document.elementFromPoint(left, top))).length;
+          const covers = [...${address(words)}.getClientRects()].filter((line) => line.right > box.left && line.left < box.right && line.bottom > box.top && line.top < box.bottom).length;
+          return { x: Math.round(x), y: Math.round(y), missed, covers };
+        })()`)) as { x: number; y: number; missed: number; covers: number };
+        if (how === "finger") await tab.touch([{ x, y }]);
+        else for (const type of ["mousePressed", "mouseReleased"]) await tab.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+        await tab.waitFor(`Boolean(${button(next)})`, `"${next}" after a press on "${words}"`);
+        expect(await tab.run(`${address(next)}.textContent`)).toBe(shown);
+        expect([words, { missed, covers }]).toEqual([words, { missed: 0, covers: 0 }]);
+      }
+      await controlsHold(tab, `a long address, ${screen.name}`, 5);
+    }, 60_000);
+  }
 });
 
 /** The corner Chrome draws on the element `expression` finds: its radius, at most half its height. */

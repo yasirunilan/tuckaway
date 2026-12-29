@@ -1,6 +1,7 @@
 // What a page's controls measure (USE-320; docs/DESIGN.md, look A's A2 and
 // A3), as a script a test runs in the page: every control's target, and
-// whether the ring it shows when it takes focus is cut off anywhere.
+// whether the ring it shows when it takes focus is cut off anywhere, and
+// whether a press on its middle reaches it.
 
 export type Control = {
   /** The first words of its name, to say which one failed. */
@@ -18,6 +19,8 @@ export type Control = {
   cut: number;
   /** What cut it, or an empty string. */
   by: string;
+  /** What a press on its middle reaches instead of it, or an empty string. */
+  under: string;
 };
 
 /** Run in the page with `tab.run`: each control that shows, in the open sheet when there is one, each one focused in turn as the keyboard does. */
@@ -57,6 +60,10 @@ export const CONTROLS = `(() => {
         against({ left: edge.left + part.clientLeft, top: edge.top + part.clientTop, right: edge.left + part.clientLeft + part.clientWidth, bottom: edge.top + part.clientTop + part.clientHeight }, part.tagName.toLowerCase() + "." + part.className.slice(0, 40));
       }
     }
+    // A link in a sentence can wrap, so its first line is pressed.
+    const pressed = (own.display === "inline" && !row ? control.getClientRects()[0] : (label ?? row ?? control).getBoundingClientRect());
+    const reached = document.elementFromPoint(pressed.left + pressed.width / 2, pressed.top + pressed.height / 2);
+    const answers = reached !== null && [control, label].some((one) => one?.contains(reached));
     return {
       name: (control.getAttribute("aria-label") || control.textContent || control.id || control.tagName).trim().slice(0, 40),
       width: Math.round(target.width * 10) / 10,
@@ -66,6 +73,7 @@ export const CONTROLS = `(() => {
       ring: drawn !== undefined || control.matches("input, textarea"),
       cut: Math.round(cut * 10) / 10,
       by,
+      under: answers ? "" : reached === null ? "nothing" : reached.tagName.toLowerCase() + " " + reached.textContent.trim().slice(0, 40),
     };
   });
 })()`;

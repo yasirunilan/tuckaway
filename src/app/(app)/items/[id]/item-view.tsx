@@ -1392,13 +1392,13 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         </p>
       ) : null}
       {/* Left to right and on its own, so nothing in the address can reorder the text around it. */}
-      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : final ? "mt-2" : ""}${short === null ? "" : " isolate"}`}>
+      <p dir="ltr" className={`text-meta text-muted wrap-anywhere ${target ? "mt-1" : final ? "mt-2" : ""}`}>
         <bdi>{full || short === null ? written : short}</bdi>
         {short === null ? null : (
           <>
-            {" "}
-            {/* Under the address: the pressed fill reaches past the space between them. */}
-            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`relative -z-1 ${TEXT_LINK} underline`}>
+            {/* With the space, room for the 8px of the button's box and pressed fill before its label, so that neither lies on the address. It stays at the end of the address when the button wraps. */}
+            <span className="mr-2" />{" "}
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`${TEXT_LINK} underline`}>
               {full ? "Show less" : "Show full address"}
               {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
