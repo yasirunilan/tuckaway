@@ -249,7 +249,7 @@ describe("home shown again by Back", () => {
   it.each([
     ["no connection", null],
     ["a server error", () => Response.json({ error: "server_error" }, { status: 500 })],
-    ["the account's request limits", () => Response.json({ error: "slow_down", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } })],
+    ["Tuckaway being busy", () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } })],
     ["a session that ended", () => Response.json({ error: "unauthorized" }, { status: 401 })],
     ["a reply that is not a page", () => Response.json({ owner: OWNER, items: "none" })],
   ])("stays as it was left with %s, and says and sends nothing more", async (_what, answer) => {
@@ -903,7 +903,8 @@ describe("home shown again while imported images are read", () => {
     expect(network.asked).toHaveLength(4);
   });
 
-  it("stays as it was left when a page is missing, and reads them all on the next Back", async () => {
+  // The line above the rows says that the account's limit turned it away (USE-303, turned-away.page.test.ts).
+  it("keeps the rows as they were left when a page is missing, and reads them all on the next Back", async () => {
     const { network, view } = await startDownTheList(
       firstPage(pageOf([8, 7, 6], "after 6")),
       () => Response.json({ error: "slow_down", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }),
@@ -911,15 +912,17 @@ describe("home shown again while imported images are read", () => {
       firstPage(pageOf([5, 4, 3, 2, 1])),
     );
     await back(view, START);
-    const before = document.querySelector("main")?.innerHTML;
+    const before = document.querySelector("main ul")?.innerHTML;
     await network.answer();
     await network.answer();
-    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    expect(document.querySelector("main ul")?.innerHTML).toBe(before);
+    expect(screen.getByText("Too many requests at once. Wait a minute, then try again.")).toBeTruthy();
     await leave(view, START);
     await back(view, START);
     await network.answer();
     await network.answer();
     expect(titles()).toEqual(ALL);
+    expect(screen.queryByText(/^Too many requests/)).toBeNull();
     expect(network.asked).toHaveLength(4);
   });
 

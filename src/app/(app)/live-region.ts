@@ -17,7 +17,8 @@ export const REGION_GAP_MS = 50;
  * timer is let go on hiding, and a text asked for while hidden waits: what
  * is still waiting is said once the page is shown again (USE-149). A text
  * leaves the queue only when it is written into the region, so one cut off
- * by hiding is said on coming back.
+ * by hiding is said on coming back. One said with `lasting` false is dropped
+ * instead: it is only true of the showing it was said in (USE-303).
  *
  * Home alone gives `held`: whether a sheet is open over it, which makes the
  * rest of home inert. A text waits then too. For `REGION_HOLD_MS` after it is
@@ -28,9 +29,9 @@ export const REGION_GAP_MS = 50;
  * left, because a screen reader reads again what it still holds when the
  * sheet closes, or home is shown.
  */
-export function useRegion(held?: boolean): [string, (text: string) => void, () => void] {
+export function useRegion(held?: boolean): [string, (text: string, lasting?: boolean) => void, () => void] {
   const [text, setText] = useState("");
-  const queue = useRef<string[]>([]);
+  const queue = useRef<{ text: string; lasting: boolean }[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
   const holding = useRef(held === true);
@@ -48,7 +49,7 @@ export function useRegion(held?: boolean): [string, (text: string) => void, () =
     }
     setText("");
     timer.current = setTimeout(() => {
-      setText(queue.current.shift() ?? "");
+      setText(queue.current.shift()?.text ?? "");
       timer.current = setTimeout(next, REGION_HOLD_MS);
     }, REGION_GAP_MS);
   }, []);
@@ -58,6 +59,7 @@ export function useRegion(held?: boolean): [string, (text: string) => void, () =
     if (!timer.current) next();
     return () => {
       shown.current = false;
+      queue.current = queue.current.filter(({ lasting }) => lasting);
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
       if (home) setText("");
@@ -77,8 +79,8 @@ export function useRegion(held?: boolean): [string, (text: string) => void, () =
   }, [held, next]);
 
   const say = useCallback(
-    (value: string) => {
-      queue.current.push(value);
+    (value: string, lasting = true) => {
+      queue.current.push({ text: value, lasting });
       if (shown.current && !timer.current && !holding.current) next();
     },
     [next],

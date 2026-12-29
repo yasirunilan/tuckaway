@@ -134,12 +134,15 @@ function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
  * a link in its guide is not on screen yet: focus waits on home's heading,
  * and goes to that link once the guide is back, unless the person has moved
  * it meanwhile. If the answer brings rows instead, it stays on the heading.
+ * With the line that home was turned away above the guide (`lineAbove`), the
+ * page then moves just enough to keep the link clear of the floating Save
+ * button, as the list's rows are kept (USE-303, USE-297).
  *
  * Home left with a row's delete out says itself where focus goes as it is
  * shown again: to the confirmation, or to the row in the deleted one's place
  * (USE-351, `useRowHoldsFocus`).
  */
-export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
+export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false, lineAbove = false) {
   const deleted = useDeleted(owner);
   const drawn = useRef({ rows, answers, skeleton, deleted });
   // What has focus on home, outside the add sheet. Only home is on screen while this listens.
@@ -154,7 +157,10 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
     const href = awaited.current;
     if (href !== null && !skeleton) {
       awaited.current = null;
-      if (document.activeElement === onScreen(`main [${HOME_HEADING}]`) && !focusOn(linkTo(href))) focusInPlaceOf(href, rows);
+      if (document.activeElement !== onScreen(`main [${HOME_HEADING}]`)) return;
+      const link = linkTo(href);
+      if (!focusOn(link)) focusInPlaceOf(href, rows);
+      else if (lineAbove) link?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
       return;
     }
     const lost = focused.current;
