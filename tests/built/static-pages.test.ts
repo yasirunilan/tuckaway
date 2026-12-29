@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { BUSY_HEADING } from "@/lib/auth/busy-words";
@@ -22,8 +24,10 @@ import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 //   32px at any text size;
 // - nothing scrolls sideways or is cut off, and the page loads nothing;
 // - a button held down turns its pressed colour and shrinks to 98%, or only
-//   changes colour with reduced motion, and comes back when let go. Chrome's
-//   own tap highlight is off.
+//   changes colour with reduced motion, and comes back when let go. A mouse
+//   holds it, because a touch sent as DevTools' touch events presses nothing
+//   until it is let go; a finger's tap then shows that a touch presses it
+//   too. Chrome's own tap highlight is off.
 // 200% text is the root at 200%. Needs `pnpm build`, the local stack, and
 // Google Chrome or Chromium (README, "Checks").
 
@@ -169,8 +173,13 @@ describe.each(PAGES)("$name", (page) => {
     }
   }, 60_000);
 
-  it("shows a finger's press while it is held, and comes back when let go", async () => {
+  it("a held button takes its pressed look and comes back when let go, and a finger's tap makes it :active", async () => {
     const tab = await open(page);
+    // For a failure's message: what of a press reached the page.
+    await tab.run(`(() => {
+      for (const type of ["pointerdown", "pointerup", "pointercancel", "contextmenu", "click"]) addEventListener(type, (event) => window.heard.push(event.pointerType + " " + type), true);
+      return true;
+    })()`);
     for (const theme of THEMES) {
       for (const reducedMotion of [false, true]) {
         await media(tab, theme, reducedMotion);
@@ -181,20 +190,66 @@ describe.each(PAGES)("$name", (page) => {
           const LOOK = `(({ backgroundColor, scale }) => ({ fill: backgroundColor, scale }))(getComputedStyle(${find}))`;
           const at = (await tab.run(`(() => {
             const one = ${find};
-            // What it looks like as the finger lifts, and not followed.
-            one.onclick = (event) => { event.preventDefault(); window.held = ${LOOK}; };
-            window.held = null;
+            // Its link or form is not followed.
+            one.onclick = (event) => event.preventDefault();
+            window.heard = [];
             one.scrollIntoView({ block: "center" });
             const box = one.getBoundingClientRect();
             return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
           })()`)) as { x: number; y: number };
           const rest = await tab.run(LOOK);
           const what = `${words}, ${theme}${reducedMotion ? ", reduced motion" : ""}`;
-          // A finger that stays down for 400ms: past the press's 100ms, and short of a long press.
-          await tab.send("Input.synthesizeTapGesture", { ...at, duration: 400, tapCount: 1, gestureSourceType: "touch" });
-          expect({ what, held: await tab.run(`window.held`) }).toEqual({ what, held: { fill: PRESSED[theme][words], scale: reducedMotion ? "none" : "0.98" } });
+          const heard = async () => `the page heard ${JSON.stringify(await tab.run(`window.heard.splice(0)`))}`;
+
+          const mouse = { ...at, button: "left", clickCount: 1 };
+          await tab.send("Input.dispatchMouseEvent", { ...mouse, type: "mousePressed", buttons: 1 });
           await tab.run(SETTLE);
-          expect({ what, letGo: await tab.run(LOOK) }).toEqual({ what, letGo: rest });
+          const held = await tab.run(LOOK);
+          await tab.send("Input.dispatchMouseEvent", { ...mouse, type: "mouseReleased", buttons: 0 });
+          await tab.run(SETTLE);
+          const letGo = await tab.run(LOOK);
+          const fromMouse = await heard();
+
+          // Chrome marks what a tap touched as pressed for a moment only, so
+          // the page notes it, on every frame and at the click, from before the tap.
+          await tab.run(`(() => {
+            const one = ${find};
+            window.pressed = new Promise((done) => {
+              const giveUp = performance.now() + 5000;
+              const look = () => one.matches(":active") && (done(true), true);
+              addEventListener("click", look, { capture: true, once: true });
+              const watch = () => look() || (performance.now() > giveUp ? done(false) : requestAnimationFrame(watch));
+              watch();
+            });
+            return true;
+          })()`);
+          await tab.touch([at]);
+          const tapped = await tab.run(`window.pressed`);
+          const fromTap = await heard();
+          await tab.run(SETTLE);
+
+          const seen = { what, held, letGo, tapped };
+          const wanted = { what, held: { fill: PRESSED[theme][words], scale: reducedMotion ? "none" : "0.98" }, letGo: rest, tapped: true };
+          let why = "";
+          if (!isDeepStrictEqual(seen, wanted)) {
+            // Only told, never judged: what Chrome makes of a finger held for 400ms.
+            await tab.run(`(() => {
+              const one = ${find};
+              window.looks = [];
+              const until = performance.now() + 3000;
+              const watch = () => {
+                if (one.matches(":active")) window.looks.push(${LOOK});
+                if (performance.now() < until) requestAnimationFrame(watch);
+              };
+              watch();
+              return true;
+            })()`);
+            const sent = await tab.send("Input.synthesizeTapGesture", { ...at, duration: 400, tapCount: 1, gestureSourceType: "touch" }).then(() => "sent", String);
+            await tab.run(SETTLE);
+            const looks = JSON.stringify(await tab.run(`({ frames: window.looks.length, last: window.looks.at(-1) ?? null })`));
+            why = `mouse: ${fromMouse}; tap: ${fromTap}; a finger held for 400ms, ${sent}: ${await heard()}, :active ${looks}`;
+          }
+          expect(seen, why).toEqual(wanted);
         }
       }
     }
