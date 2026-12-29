@@ -1,10 +1,11 @@
 // How long each built-app test file took in CI, in whole seconds, for the
 // split in tests/built-shards.mjs. From the vitest lines of the built-app
 // jobs' logs in run 51919925607, and for busy.test.ts, which has grown
-// since, in run 51930111021, both on 26 December 2026. A file that isn't
-// here counts as the average of the files that are. CONTRIBUTING.md, "How
-// the built-app tests are split", says when to add an entry and when to
-// bring them all up to date.
+// since, in run 51930111021, both on 26 December 2026; for
+// sign-out-empties.test.ts, which has not run there yet, from a run on a
+// developer's computer. A file that isn't here counts as the average of the
+// files that are. CONTRIBUTING.md, "How the built-app tests are split", says
+// when to add an entry and when to bring them all up to date.
 
 /** @type {Record<string, number>} */
 export const builtSeconds = {
@@ -42,6 +43,7 @@ export const builtSeconds = {
   "tests/built/share-gate.test.ts": 14,
   "tests/built/sheet-motion.test.ts": 34,
   "tests/built/sheets-move.test.ts": 119,
+  "tests/built/sign-out-empties.test.ts": 130,
   "tests/built/sign-up.test.ts": 7,
   "tests/built/small-image.test.ts": 2,
   "tests/built/static-files.test.ts": 0,

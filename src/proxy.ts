@@ -3,7 +3,7 @@ import { type AuthError, isAuthRetryableFetchError, type JWK } from "@supabase/s
 import { NextResponse, type NextRequest } from "next/server";
 
 import { busyPageResponse } from "@/lib/auth/busy-page";
-import { ENDED_MARKER_VALUES, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, type EndedReason } from "@/lib/auth/ended-marker";
+import { ENDED_MARKER_VALUES, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_HEADER, type EndedReason } from "@/lib/auth/marker-cookies";
 import { refreshGuardFor } from "@/lib/auth/refresh-guard";
 import { APP_CODE_PATH, decideRoute, NOT_FOUND_BODY, NOT_FOUND_PATH, SIGN_OUT_PATH, trailingSlashTarget, UNAUTHORIZED_BODY, type SessionKind } from "@/lib/auth/routes";
 import { sessionBusyActionResponse, sessionBusyResponse } from "@/lib/auth/session-busy";
@@ -364,8 +364,12 @@ export async function proxy(request: NextRequest) {
   }
   // Tells the sign-in page that this device's session was ended, or its
   // account stopped, so it can say which and clear this device's import
-  // records (see session-signal.tsx).
-  if (ended !== null) response.cookies.set(SESSION_ENDED_COOKIE, ENDED_MARKER_VALUES[ended], SESSION_ENDED_COOKIE_OPTIONS);
+  // records (see session-signal.tsx). The header says the same to a page's own
+  // request (session-watch.ts), and is on no other reply (USE-389).
+  if (ended !== null) {
+    response.cookies.set(SESSION_ENDED_COOKIE, ENDED_MARKER_VALUES[ended], SESSION_ENDED_COOKIE_OPTIONS);
+    response.headers.set(SESSION_ENDED_HEADER, ENDED_MARKER_VALUES[ended]);
+  }
   // A picture passed on to the image route (USE-130, threat 208). A header
   // set here replaces the route handler's own of the same name (seen on the
   // built app), so this one reply gets the picture's policy instead of the

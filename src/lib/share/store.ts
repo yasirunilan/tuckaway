@@ -8,21 +8,26 @@
 //   most one file. It is held for the share page to save, a few shares at
 //   most and for a few minutes at most (threat 100).
 // - Shares kept to be saved later (decision 201, planned): a share whose
-//   description has `waitingSince`, its record at `/share/record/<id>`, and
-//   what is remembered of the account under `/share/state/`.
+//   description has `waitingSince` and its `account`, its record at
+//   `/share/record/<id>`, with the `account` too and nothing that was shared,
+//   and the account signed in on this phone at `/share/state/account`.
 // - `/share/home/<id>/…`: what was added on home and waits to be saved
 //   (USE-374, planned). Each entry's `x-tuckaway-until` header says until when
-//   it is kept, in milliseconds.
+//   it is kept, in milliseconds, and `x-tuckaway-account` whose it is.
 //
 // Nothing writes the last two yet. Cleaning already leaves them alone, so a
-// worker or a page of this version never deletes what a newer one keeps.
+// worker or a page of this version never deletes what a newer one keeps. And
+// a sign-out, or another account signing in, already empties them
+// (`emptyAccount` and `dropOthers`, USE-389), so nothing kept can outlive one.
 
 export const SHARE_CACHE = "tuckaway-share-v1";
 export const INBOX_PREFIX = "/share/inbox/";
 const RECORD_PREFIX = "/share/record/";
 const STATE_PREFIX = "/share/state/";
 const HOME_PREFIX = "/share/home/";
+const ACCOUNT_KEY = `${STATE_PREFIX}account`;
 const UNTIL_HEADER = "x-tuckaway-until";
+const ACCOUNT_HEADER = "x-tuckaway-account";
 export const MAX_ENTRIES = 3;
 export const MAX_AGE_MS = 10 * 60 * 1000;
 /** How far ahead of the clock a share may be dated and stay: the phone's clock may just have been put right. */
@@ -39,6 +44,13 @@ export function isShareId(value: unknown): value is string {
   return typeof value === "string" && ID_SHAPE.test(value);
 }
 
+const ACCOUNT_SHAPE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** True for a value that can be an account's id: a UUID in lower case, as the sign-in service writes it. */
+export function isAccountId(value: unknown): value is string {
+  return typeof value === "string" && ACCOUNT_SHAPE.test(value);
+}
+
 export const metaKey = (id: string) => `${INBOX_PREFIX}${id}/meta`;
 export const fileKey = (id: string) => `${INBOX_PREFIX}${id}/file`;
 
@@ -51,15 +63,16 @@ function isKept(description: unknown): boolean {
   return typeof description === "object" && description !== null && "waitingSince" in description && description.waitingSince !== null;
 }
 
-/** What a key belongs to: a share, by its id; what is kept to be saved later; what was added on home; or null for any other key. */
-function ownerOf(url: string): { share: string } | "later" | "home" | null {
+/** What a key belongs to: a share, by its id; a kept share's record; what is remembered of the account; what was added on home; or null for any other key. */
+function ownerOf(url: string): { share: string } | "record" | "state" | "home" | null {
   let path: string;
   try {
     path = new URL(url, "http://tuckaway.invalid").pathname;
   } catch {
     return null;
   }
-  if (path.startsWith(RECORD_PREFIX) || path.startsWith(STATE_PREFIX)) return "later";
+  if (path.startsWith(RECORD_PREFIX)) return "record";
+  if (path.startsWith(STATE_PREFIX)) return "state";
   if (path.startsWith(HOME_PREFIX)) return "home";
   if (!path.startsWith(INBOX_PREFIX)) return null;
   const [id] = path.slice(INBOX_PREFIX.length).split("/");
@@ -70,6 +83,17 @@ function ownerOf(url: string): { share: string } | "later" | "home" | null {
 async function hasTime(cache: Cache, request: Request, now: number): Promise<boolean> {
   const until = Number((await cache.match(request))?.headers.get(UNTIL_HEADER) ?? NaN);
   return Number.isFinite(until) && until > now;
+}
+
+/** An entry read as JSON, or null for one that is missing or no JSON. */
+async function readJson(cache: Cache, key: RequestInfo): Promise<unknown> {
+  const response = await cache.match(key);
+  return response ? await response.json().catch(() => null) : null;
+}
+
+/** The account a stored description names, or null for one that names none that can be read. */
+function accountIn(description: unknown): string | null {
+  return typeof description === "object" && description !== null && "account" in description && isAccountId(description.account) ? description.account : null;
 }
 
 /**
@@ -86,8 +110,7 @@ async function heldShares(cache: Cache, now: number): Promise<Map<string, unknow
   }
   const held = new Map<string, unknown>();
   for (const id of ids) {
-    const response = await cache.match(metaKey(id));
-    const description: unknown = response ? await response.json().catch(() => null) : null;
+    const description = await readJson(cache, metaKey(id));
     if (!isKept(description)) held.set(id, description);
   }
   return held;
@@ -151,4 +174,58 @@ export async function pruneShares(cache: Cache, clock: () => number, keep: numbe
  */
 export async function dropHeld(cache: Cache, now: number): Promise<void> {
   await drop(cache, (await heldShares(cache, now)).keys());
+}
+
+/**
+ * Deletes what is kept to be saved later, shares and what was added on home,
+ * where `goes` says so of the account an entry names, or of null for one that
+ * names none that can be read. Also the shares' records when `withRecords`.
+ * Shares that wait for "Save or Discard" name no account and are left alone.
+ */
+async function dropKept(cache: Cache, goes: (account: string | null) => boolean, withRecords: boolean): Promise<void> {
+  for (const request of await cache.keys()) {
+    const owner = ownerOf(request.url);
+    if (owner === "home") {
+      const account = (await cache.match(request))?.headers.get(ACCOUNT_HEADER);
+      if (goes(isAccountId(account) ? account : null)) await cache.delete(request);
+    } else if (owner === "record") {
+      if (withRecords && goes(accountIn(await readJson(cache, request)))) await cache.delete(request);
+    } else if (typeof owner === "object" && owner !== null) {
+      const description = await readJson(cache, metaKey(owner.share));
+      if (isKept(description) && goes(accountIn(description))) await drop(cache, [owner.share]);
+    }
+  }
+}
+
+/**
+ * A session is over on this phone (USE-389): "Sign out", "Sign out
+ * everywhere", one ended from elsewhere, an account stopped or deleted. What
+ * is kept for its account goes: the shares, their records, what was added on
+ * home, and which account was signed in here.
+ *
+ * That account is the one this phone remembers, or else `pageAccount`, the
+ * one the page that asks was drawn for. Another account's stay: it may still
+ * be told why its shares were never saved. With neither, nothing says whose
+ * session it was, and every account's stay. An entry that names no account
+ * always goes: it could never be saved, or shown to anyone.
+ */
+export async function emptyAccount(cache: Cache, pageAccount: string | null): Promise<void> {
+  const account = accountIn(await readJson(cache, ACCOUNT_KEY)) ?? pageAccount;
+  await dropKept(cache, (named) => named === null || named === account, true);
+  await cache.delete(ACCOUNT_KEY);
+}
+
+/**
+ * `account` is signed in on this phone (USE-389): what is kept for any other
+ * goes at once, and with it which other account was signed in here. Only the
+ * records of its shares stay, which hold nothing that was shared.
+ */
+export async function dropOthers(cache: Cache, account: string): Promise<void> {
+  await dropKept(cache, (named) => named !== account, false);
+  if (accountIn(await readJson(cache, ACCOUNT_KEY)) !== account) await cache.delete(ACCOUNT_KEY);
+}
+
+/** Which account is signed in on this phone is remembered no more. All that is kept stays (USE-389). */
+export async function forgetAccount(cache: Cache): Promise<void> {
+  await cache.delete(ACCOUNT_KEY);
 }

@@ -21,12 +21,14 @@ const mocks = vi.hoisted(() => ({
   deleteAccount: vi.fn<(owner: unknown, code: unknown, appCode: unknown) => Promise<DeleteAccountResult>>(),
   markSignedOut: vi.fn(),
   clearAllImportRecords: vi.fn(async () => {}),
+  emptyKept: vi.fn(async () => {}),
 }));
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, back() {}, replace() {}, prefetch() {} }) }));
 vi.mock("@/lib/auth/actions", () => ({ deleteAccount: mocks.deleteAccount, signInAgain: vi.fn() }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: mocks.markSignedOut }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: mocks.clearAllImportRecords }));
+vi.mock("@/lib/share/sign-out", () => ({ emptyKept: mocks.emptyKept, forgetSignedIn: vi.fn() }));
 
 const { DeleteAccountIntro, DeleteAccountScreen } = await import("./delete-account-screen");
 
@@ -79,6 +81,7 @@ beforeEach(() => {
   mocks.deleteAccount.mockReset();
   mocks.markSignedOut.mockReset();
   mocks.clearAllImportRecords.mockClear();
+  mocks.emptyKept.mockClear();
   document.cookie = "tuckaway-account-deleted=; Max-Age=0; Path=/";
 });
 
@@ -282,6 +285,7 @@ describe("the code view", () => {
     expect(mocks.deleteAccount).toHaveBeenCalledWith(OWNER, CODE, null);
     expect(mocks.markSignedOut).toHaveBeenCalled();
     expect(mocks.clearAllImportRecords).toHaveBeenCalled();
+    expect(mocks.emptyKept).toHaveBeenCalledExactlyOnceWith(OWNER);
     // "Deleting…" stays until the page goes.
     expect(screen.getByRole("button", { name: "Deleting…" }).getAttribute("aria-disabled")).toBe("true");
   });
@@ -322,6 +326,7 @@ describe("the code view", () => {
     expect(document.activeElement).toBe(focus === "field" ? field : screen.getByRole("button", { name: "Delete account" }));
     expect(replace).not.toHaveBeenCalled();
     expect(mocks.clearAllImportRecords).not.toHaveBeenCalled();
+    expect(mocks.emptyKept).not.toHaveBeenCalled();
   });
 
   it("with no usable answer and the session still there, says nothing was deleted", async () => {

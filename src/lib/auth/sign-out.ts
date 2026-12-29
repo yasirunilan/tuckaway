@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { cookieOptions } from "@/lib/supabase/cookie-options";
 
-import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_VALUES } from "./ended-marker";
+import { SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_VALUES } from "./marker-cookies";
 import { isSameOrigin } from "./origin";
 import { SIGN_IN_PATH } from "./routes";
 import { isAuthStorageCookie, readStoredSession, stillValid } from "./session-cookie";
@@ -27,9 +27,11 @@ import { isAuthStorageCookie, readStoredSession, stillValid } from "./session-co
 // Either way every cookie the auth library keeps for the session is deleted,
 // and the sign-out marker is set: the sign-in page clears this device's
 // import records on it (threat 106), even when Settings' own clear was cut
-// short by the page unloading. Only this reply sets that value, and only for
-// a post from the app's own page, so a link or another site cannot make a
-// device clear its records (threat 185).
+// short by the page unloading, and the share worker empties what this phone
+// keeps for the account, with no page open at all (USE-389). Only this reply
+// and "Sign out everywhere"'s set that value, and only for a post from the
+// app's own page, so a link or another site cannot make a device clear
+// anything (threat 185).
 
 export type SignOutDeps = {
   /** Ends one session on the sign-in service with its own access token, "local". */

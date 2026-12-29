@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   afterSignInCookie,
   callbackAddress,
+  GOOGLE_AGAIN,
   GOOGLE_NOTICES,
   googleNoticeOf,
   googleNoticePath,
@@ -82,6 +83,14 @@ describe("the link and the return address", () => {
     expect(googleStartPath("/share?id=x")).toBe("/sign-in/google?next=%2Fshare%3Fid%3Dx");
     // Whatever the page was given is encoded; the start step checks it.
     expect(googleStartPath("https://evil.example/&x=1")).toBe("/sign-in/google?next=https%3A%2F%2Fevil.example%2F%26x%3D1");
+  });
+
+  // USE-389: a press that was sent back once, and the page it was sent back to.
+  it("says again after a press was sent back, keeping next, and the page shows no notice for it", () => {
+    expect(googleStartPath("", true)).toBe("/sign-in/google?google=again");
+    expect(googleStartPath("/settings", true)).toBe("/sign-in/google?next=%2Fsettings&google=again");
+    expect(googleNoticePath("/settings", GOOGLE_AGAIN)).toBe("/sign-in?next=%2Fsettings&google=again");
+    expect(googleNoticeOf(GOOGLE_AGAIN)).toBeNull();
   });
 
   it("returns to the callback on the address the visitor used, with nothing else in it", () => {

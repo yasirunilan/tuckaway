@@ -178,7 +178,12 @@ const passed = (response: Response) => response.headers.get("x-middleware-next")
 const passedCookies = (response: Response) => response.headers.get("x-middleware-request-cookie") ?? "";
 const setCookies = (response: Response) => response.headers.getSetCookie();
 const clearsSession = (response: Response) => setCookies(response).some((line) => line.startsWith(`${SESSION_COOKIE}=;`));
-const marker = (response: Response) => setCookies(response).find((line) => line.startsWith(`${MARKER}=`))?.split(";")[0].slice(MARKER.length + 1) ?? null;
+/** The marker's value, or null. The proxy's two are in its header too, and the sign-out route's never is (USE-389). */
+const marker = (response: Response) => {
+  const value = setCookies(response).find((line) => line.startsWith(`${MARKER}=`))?.split(";")[0].slice(MARKER.length + 1) ?? null;
+  expect(response.headers.get("x-tuckaway-session-ended")).toBe(value === "out" ? null : value);
+  return value;
+};
 const renewedRefresh = (response: Response) => {
   const line = setCookies(response).find((each) => each.startsWith(`${SESSION_COOKIE}=base64-`));
   return line ? (JSON.parse(Buffer.from(line.split(";")[0].slice(SESSION_COOKIE.length + "=base64-".length), "base64url").toString()) as { refresh_token: string }).refresh_token : null;

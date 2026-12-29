@@ -60,12 +60,14 @@ const { proxy } = await import("./proxy");
 
 const page = () => new NextRequest("https://tuckaway.example/settings", { headers: { cookie: "tuckaway-auth-token=base64-x" } });
 const passed = (response: Response) => response.headers.get("x-middleware-next") === "1";
-const marker = (response: Response) => response.headers.getSetCookie().some((line) => /^(?:__Host-)?tuckaway-session-ended=/.test(line));
-/** The ended marker's value on the reply, or null when it sets none. */
+/** The ended marker's value on the reply, or null when it sets none. The header that says the same to a page's own request is there exactly then (USE-389). */
 const markerValue = (response: Response) => {
   const line = response.headers.getSetCookie().find((each) => /^(?:__Host-)?tuckaway-session-ended=/.test(each));
-  return line === undefined ? null : line.slice(line.indexOf("=") + 1).split(";")[0];
+  const value = line === undefined ? null : line.slice(line.indexOf("=") + 1).split(";")[0];
+  expect(response.headers.get("x-tuckaway-session-ended")).toBe(value);
+  return value;
 };
+const marker = (response: Response) => markerValue(response) !== null;
 
 beforeEach(() => {
   fake.signOuts = [];

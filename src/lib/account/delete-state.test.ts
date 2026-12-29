@@ -186,6 +186,7 @@ describe("Delete account", () => {
       withAppCode,
       markSignedOut: () => void events.push("markSignedOut"),
       clearImportRecords: async () => void events.push("clearImportRecords"),
+      emptyKept: async () => void events.push("emptyKept"),
       markMaybeDeleted: () => void events.push("markMaybeDeleted"),
       leave: (path) => void events.push(`leave ${path}`),
       now: () => 1,
@@ -193,10 +194,10 @@ describe("Delete account", () => {
     return { run, events };
   }
 
-  it("after `ok`: this device's import records go, the marker first, then sign-in loads", async () => {
+  it("after `ok`: this device's import records go, the marker first, and what it keeps for the account, then sign-in loads", async () => {
     const { run, events } = deps(async () => ({ ok: true }));
     expect(await runDeleteAccount(run)).toBe("left");
-    expect(events).toEqual(["markSignedOut", "clearImportRecords", "leave /sign-in"]);
+    expect(events).toEqual(["markSignedOut", "clearImportRecords", "emptyKept", "leave /sign-in"]);
   });
 
   it.each([
@@ -236,7 +237,7 @@ describe("Delete account", () => {
     it("signed out: this device is cleared, and sign-in says the account may have been deleted", async () => {
       const { run, events } = deps(lost, "signed_out");
       expect(await runDeleteAccount(run)).toBe("left");
-      expect(events).toEqual(["check", "markSignedOut", "clearImportRecords", "markMaybeDeleted", "leave /sign-in"]);
+      expect(events).toEqual(["check", "markSignedOut", "clearImportRecords", "emptyKept", "markMaybeDeleted", "leave /sign-in"]);
     });
 
     it("another account: the out-of-date notice", async () => {

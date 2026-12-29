@@ -12,11 +12,19 @@ import { FakeCacheStorage } from "@/lib/share/fake-caches";
 // emptied in the background (threat 208, USE-173).
 
 const storage = { name: "fake cache storage" };
-const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, signedOut: false, steps: [] as string[], pictures: 0 }));
+const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, signedOut: false, deleted: false, steps: [] as string[], pictures: 0, emptied: (): void => {} }));
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => effect() }));
 vi.mock("@/lib/auth/session-watch", () => ({ announceSessionChange: () => (calls.announce += 1) }));
-vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended, signedOut: calls.signedOut }) }));
+vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended, signedOut: calls.signedOut, deleted: calls.deleted }) }));
+vi.mock("@/lib/auth/marker-cookies", () => ({ removeMarkers: () => void calls.steps.push("remove markers") }));
+// Held until the test lets it finish, as the share worker takes a moment.
+vi.mock("@/lib/share/sign-out", () => ({
+  emptyKept: (account: string | null) => {
+    calls.steps.push(`empty ${account}`);
+    return new Promise<void>((resolve) => (calls.emptied = resolve));
+  },
+}));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => calls.steps.push(`mark ${typeof now}`) }));
 vi.mock("@/lib/import/manifest", () => ({ clearAllImportRecords: async () => void calls.steps.push("clear") }));
 // Never settles, as Chrome's clear takes about 30 seconds: the page must not wait for it.
@@ -49,12 +57,16 @@ async function signInPageAt(search: string) {
   expect(SessionSignal()).toBeNull();
 }
 
+/** The clearing's steps before the share worker has answered. */
+const CLEARED = ["mark number", "clear", "empty null"];
+
 beforeEach(() => {
   calls.clear = [];
   calls.announce = 0;
   calls.notice = null;
   calls.ended = false;
   calls.signedOut = false;
+  calls.deleted = false;
   calls.steps = [];
   calls.pictures = 0;
 });
@@ -101,20 +113,41 @@ describe("the sign-in page", () => {
     await vi.waitFor(() => expect(cache.paths()).toEqual([]));
   });
 
-  it("clears this device's import records, the marker first, when the proxy found the session ended from elsewhere", async () => {
+  it("clears this device's import records, the marker first, and what this phone keeps, when the proxy found the session ended from elsewhere", async () => {
     calls.notice = "ended";
     calls.ended = true;
     await signInPageAt("");
-    expect(calls.steps).toEqual(["mark number", "clear"]);
+    expect(calls.steps).toEqual(CLEARED);
   });
 
   // USE-162: Sign out is a form post to its route, whose reply sets the
   // sign-out marker. It has no line of its own, and clears the records even
   // when Settings' own clear was cut short by the page unloading.
-  it("clears this device's import records, the marker first, after Sign out", async () => {
+  it("clears both, the marker first, after Sign out", async () => {
     calls.signedOut = true;
     await signInPageAt("");
-    expect(calls.steps).toEqual(["mark number", "clear"]);
+    expect(calls.steps).toEqual(CLEARED);
+  });
+
+  it("clears both after the account was deleted, in case the page that deleted it closed before it had", async () => {
+    calls.deleted = true;
+    await signInPageAt("");
+    expect(calls.steps).toEqual(CLEARED);
+  });
+
+  // USE-389: while a marker is there, a press on "Continue with Google" that
+  // leaves the page is sent back to it.
+  it("deletes the markers once both are done, and says until then that it is clearing", async () => {
+    calls.signedOut = true;
+    await signInPageAt("");
+    const { clearingNow } = await import("@/lib/share/sign-in-settle");
+    const clearing = clearingNow();
+    expect(clearing).not.toBeNull();
+    expect(calls.steps).toEqual(CLEARED);
+    calls.emptied();
+    await clearing;
+    expect(calls.steps).toEqual([...CLEARED, "remove markers"]);
+    expect(clearingNow()).toBeNull();
   });
 
   // USE-119: a Google notice wins the line, but the session was still ended.
@@ -122,7 +155,7 @@ describe("the sign-in page", () => {
     calls.notice = notice;
     calls.ended = true;
     await signInPageAt("");
-    expect(calls.steps).toEqual(["mark number", "clear"]);
+    expect(calls.steps).toEqual(CLEARED);
   });
 
   // USE-173: every sign-in page, whichever way the session ended, also on the
@@ -133,10 +166,10 @@ describe("the sign-in page", () => {
     expect(calls.pictures).toBe(1);
     // Everything after it ran, though the clear has not finished.
     expect(calls.announce).toBe(1);
-    expect(calls.steps).toEqual(["mark number", "clear"]);
+    expect(calls.steps).toEqual(CLEARED);
   });
 
-  it.each([null, "everywhere", "failed"] as const)("keeps the import records otherwise (%s): an expired session can still carry its import on, and this device already cleared them", async (notice) => {
+  it.each([null, "everywhere", "failed"] as const)("keeps the import records and what this phone keeps otherwise (%s): an expired session can still carry its import on, and this device already cleared them", async (notice) => {
     calls.notice = notice;
     await signInPageAt("");
     expect(calls.steps).toEqual([]);
