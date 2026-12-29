@@ -443,10 +443,12 @@ describe("search on home", () => {
     expect(html).toContain("4 matches");
     const order = ["first-result", "second-result", "third-result", "fourth-result"].map((title) => html.indexOf(title));
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // Each is one paragraph: a magnifier only for the eye, the same for every reason, then the words (USE-317).
+    // Each is one paragraph: a magnifier only for the eye, the search box's and the same for every reason, then the words (USE-317).
     const reasons = [...html.matchAll(/<p class="[^"]*">(<svg [^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>).)*<\/svg>)((?:Found in|Similar in meaning)[^<]*)<\/p>/g)];
     expect(reasons.map(([, , words]) => words)).toEqual(["Found in your note and the description", "Found in the text in the image", "Similar in meaning"]);
     expect(new Set(reasons.map(([, icon]) => icon)).size).toBe(1);
+    const drawing = (markup: string) => markup.match(/<svg [^>]*>(.*?)<\/svg>/)![1];
+    expect(drawing(reasons[0][1])).toBe(drawing(html.slice(html.indexOf('role="search"'))));
     expect(html.match(/Found in|Similar in meaning/g)).toHaveLength(3);
     expect(html).toContain('aria-label="Clear search"');
     expect(html).toContain('<p role="status" class="sr-only">4 matches</p>');

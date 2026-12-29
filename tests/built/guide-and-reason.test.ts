@@ -88,6 +88,8 @@ async function phone(who: SessionUser, theme: Theme, path: string, until: string
   const tab = await chrome.newTab();
   await tab.send("Emulation.setUserAgentOverride", { userAgent: IPHONE });
   await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+  // A phone's touch screen, on a computer with a mouse too: with a mouse, each row keeps 68px at its end for its Delete.
+  await tab.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   await sized(tab, 390, 844);
   await tab.setCookies(app.base, who.jar);
   await tab.open(`${app.base}${path}`, { until });
