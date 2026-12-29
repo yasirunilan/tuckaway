@@ -48,7 +48,7 @@ export function SessionSignal() {
       void clearAllImportRecords();
     }
     const storage = browserCaches();
-    if (storage && !leadsToShare(new URLSearchParams(window.location.search).get("next"))) void clearInbox(storage);
+    if (storage && !leadsToShare(new URLSearchParams(window.location.search).get("next"))) void clearInbox(storage, Date.now());
   }, []);
   return null;
 }

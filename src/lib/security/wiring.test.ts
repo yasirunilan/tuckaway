@@ -77,16 +77,17 @@ describe("the one place each part is made", () => {
     expect(policies).toEqual(["default-src 'none'"]);
   });
 
-  // The one named exception: the service worker's offline page is built on
-  // the device and never served by the server, so it carries a fixed policy
-  // of its own, pinned in src/lib/share/sw.test.ts.
-  it("writes directives in public/ only in the service worker's offline page", () => {
+  // The share worker's offline page is built on the device and never served
+  // by the server, so it carries a fixed policy of its own. It is made in
+  // headers.ts with the rest since USE-388, and pinned in
+  // src/lib/share/sw.test.ts. public/sw.js, which git ignores, is that worker
+  // as built from src/lib/share/worker/, so a copy of the policy is in it.
+  it("writes directives in no file of public/ that is in the repository", () => {
     const writing = sourceFiles(path.join(ROOT, "public"))
       .filter((file) => /\b(script-src|default-src|frame-ancestors|style-src)\b/.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(ROOT, file));
-    expect(writing).toEqual(["public/sw.js"]);
-    const policies = readFileSync(path.join(ROOT, "public", "sw.js"), "utf8").match(/default-src[^"]*/g);
-    expect(policies).toHaveLength(1);
+    expect(writing.filter((file) => file !== "public/sw.js")).toEqual([]);
+    expect(files.filter(([, text]) => /offlinePagePolicy\(/.test(text)).map(([file]) => file).sort()).toEqual(["src/lib/security/headers.ts", "src/lib/share/worker/offline-page.ts"]);
   });
 
   it("makes the per-request policy and its nonce in src/proxy.ts only", () => {

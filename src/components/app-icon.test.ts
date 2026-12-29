@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { busyPage } from "@/lib/auth/busy-page";
+import { offlinePage } from "@/lib/share/worker/offline-page";
 
 import { AppIcon } from "./app-icon";
 
@@ -29,12 +30,13 @@ function shapes(svg: string): string[] {
 
 const SOURCE = read("docs/design/logo/icon.svg");
 
-/** The offline page's icon, put together from the strings in public/sw.js as the worker does. */
-const offlineIcon = () => [...(/const OFFLINE_ICON =\n([\s\S]*?);\n/.exec(read("public/sw.js"))?.[1] ?? "").matchAll(/'([^']*)'/g)].map(([, part]) => part).join("");
+/** The icon in a page's top bar. */
+const iconIn = (page: string) => /<p class="bar">(<svg.*?<\/svg>)Tuckaway<\/p>/.exec(page)?.[1] ?? "";
+const OFFLINE_PAGE = await offlinePage(null).text();
 
 describe.each([
-  ["busy", () => /<p class="bar">(<svg.*?<\/svg>)Tuckaway<\/p>/.exec(busyPage(false))?.[1] ?? ""],
-  ["offline", offlineIcon],
+  ["busy", () => iconIn(busyPage(false))],
+  ["offline", () => iconIn(OFFLINE_PAGE)],
 ])("the %s page's copy of the app icon", (_page, icon) => {
   it("is the logo's app icon at 32px, hidden from screen readers, with no name or style of its own", () => {
     expect(shapes(icon())).toEqual(shapes(SOURCE));

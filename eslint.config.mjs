@@ -161,27 +161,9 @@ const eslintConfig = defineConfig([
     // (tests/built/page-policy.test.ts) sees page loads only; these rules see
     // every path of the app's own code, including what runs on a press. They
     // see neither a dependency's code nor a call through another name.
-    files: ["src/**", "public/sw.js"],
+    // The share worker is built from src/lib/share/worker/ (USE-388), so these cover it there.
+    files: ["src/**"],
     rules: { "no-eval": "error", "no-implied-eval": "error", "no-new-func": "error" },
-  },
-  {
-    // The share target's service worker: a plain script in the worker's own
-    // global scope, with no imports. Its own globals are listed so that an
-    // undeclared name (a typo) is an error. The browser globals that
-    // eslint-config-next adds, window and document among them, still pass;
-    // src/lib/share/sw.test.ts runs the file without them.
-    files: ["public/sw.js"],
-    languageOptions: {
-      sourceType: "script",
-      globals: {
-        self: "readonly",
-        caches: "readonly",
-        fetch: "readonly",
-        Response: "readonly",
-        URL: "readonly",
-      },
-    },
-    rules: { "no-undef": "error" },
   },
   {
     // A test file that claims from a queue, takes the claim lock or changes
@@ -217,6 +199,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The share worker, built from src/lib/share/worker/ by scripts/build-share-worker.mjs (USE-388).
+    "public/sw.js",
   ]),
   {
     // The service key bypasses the per-user access rules (CLAUDE.md, rule 2).

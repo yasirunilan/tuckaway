@@ -237,8 +237,8 @@ describe("the header", () => {
     const all = [...files(SRC), ...files(path.join(ROOT, "public")), ...SETTINGS.filter((file) => existsSync(file))];
     // Fails closed: the folders are read, and hold the module, the endpoint's route, every kind of code file there is now, and the settings.
     expect(all.length).toBeGreaterThan(100);
-    expect(all).toEqual(expect.arrayContaining([MODULE, ROUTE, path.join(ROOT, "next.config.ts"), path.join(ROOT, "vercel.json"), path.join(ROOT, "public/sw.js")]));
-    for (const kind of [".ts", ".tsx", ".css", ".json", ".js"]) expect(all.some((file) => file.endsWith(kind)), kind).toBe(true);
+    expect(all).toEqual(expect.arrayContaining([MODULE, ROUTE, path.join(ROOT, "next.config.ts"), path.join(ROOT, "vercel.json"), path.join(SRC, "lib/share/worker/index.ts"), path.join(ROOT, "public/manifest.webmanifest")]));
+    for (const kind of [".ts", ".tsx", ".css", ".json"]) expect(all.some((file) => file.endsWith(kind)), kind).toBe(true);
     return all;
   }
 
