@@ -11,13 +11,15 @@ export const EDGE_PX = 24;
 export const AFTER_SCROLL_MS = 150;
 /** How far a touch moves before it is decided, once. Less than this, and it is a tap. */
 export const DECIDE_PX = 10;
+/** How far across or down a touch goes before it is the row's or the page's. Less than this, and it may still be a tap. */
+export const CLAIM_PX = 6;
 /** A swipe goes at least this many times as far sideways as up or down. */
 export const SIDEWAYS = 2;
 /** Lifting while moving at least this fast, measured over the last `FLICK_MS`, is a flick. */
 export const FLICK_PX_PER_MS = 0.5;
 export const FLICK_MS = 100;
-/** How long a row takes to settle open or closed, when motion is not reduced. */
-export const SETTLE_MS = 150;
+/** How long a row takes to settle open or closed, when motion is not reduced: the stylesheet's `motion-base` (USE-318). */
+export const SETTLE_MS = 180;
 
 export type Direction = "ltr" | "rtl";
 export type Point = { x: number; y: number; t: number };
@@ -61,6 +63,18 @@ export function moveTouch(touch: RowTouch, at: Point, direction: Direction): Row
   const sideways = Math.abs(across) >= SIDEWAYS * Math.abs(down);
   const way = touch.open || towardStart(touch.start, at, direction) > 0;
   return sideways && way ? { phase: "swiping", start: touch.start, open: touch.open, trail: [touch.start, at] } : { phase: "ignored" };
+}
+
+/**
+ * Whether a finger went further sideways than up or down, from where it came
+ * down; null while it has not gone `CLAIM_PX` either way. Asked from the
+ * first move the page is given, not from `DECIDE_PX`: a phone's first one
+ * comes at about 9px, and can be the only one that the page may cancel.
+ */
+export function goesSideways(from: { x: number; y: number }, at: { x: number; y: number }): boolean | null {
+  const across = Math.abs(at.x - from.x);
+  const down = Math.abs(at.y - from.y);
+  return Math.max(across, down) < CLAIM_PX ? null : across > down;
 }
 
 /** How much of the Delete shows, from 0 to `full`, its whole width: it follows the finger and never goes further. */
