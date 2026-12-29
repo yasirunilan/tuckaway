@@ -23,11 +23,12 @@ import { callServer } from "@/lib/tokens/call";
 
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useRegion } from "../live-region";
 import { usePageShown } from "../page-shown";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
-import { SignedOut } from "../settings/messages";
+import { SignedOut, SignedOutLine, SignInAgain } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
 
@@ -201,6 +202,10 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
   const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null }>({ busy: false, error: null });
+  // Where focus goes from the setting's "Try again" (USE-250).
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(settingLoad);
   // The switch starts at the owner's setting; turning it off here never changes the setting.
   const [skipAi, setSkipAi] = useState(skipAiByDefault ?? false);
   const [withExtras, setWithExtras] = useState(false);
@@ -528,6 +533,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (settingLoad.busy) return;
     setSettingLoad({ busy: true, error: null });
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
+    // Another failure leaves "Try again" there, with focus on it.
+    handOver(tryAgain.current, () => (document.getElementById(SWITCH_ID) ?? signInAgain.current)?.focus());
     if (result.ok) {
       setSetting(result.value);
       setSkipAi(result.value);
@@ -695,15 +702,17 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         <div className="mt-6">
           <div role="alert">
             {settingLoad.error === "signed_out" ? (
-              <SignedOut />
+              <SignedOutLine />
             ) : settingLoad.error === "session_busy" ? (
               <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
             ) : (
               <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
             )}
           </div>
-          {settingLoad.error === "signed_out" ? null : (
-            <Button variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+          {settingLoad.error === "signed_out" ? (
+            <SignInAgain ref={signInAgain} />
+          ) : (
+            <Button ref={tryAgain} variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
               {settingLoad.busy ? "Loading…" : "Try again"}
             </Button>
           )}

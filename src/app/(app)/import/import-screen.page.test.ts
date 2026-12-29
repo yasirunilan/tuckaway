@@ -11,6 +11,7 @@ import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { SaveProvider } from "../save-provider";
 import { WhenCurrent } from "../top-bar-actions";
 import { gaveWayText, ImportScreen } from "./import-screen";
@@ -1943,5 +1944,68 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     await settle();
     expect(screen.queryByText(BUSY_IMPORT_SETTING_TEXT)).toBeNull();
     expect(screen.getByText("Couldn't load your setting for new items. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
+  });
+});
+
+// USE-250, docs/DESIGN.md, Components: "Try again" for the setting stays,
+// marked busy, while the setting is read. What takes its place then takes
+// focus too, in the same task, unless focus was moved elsewhere meanwhile.
+describe('"Try again" for the setting for new items, and where focus goes (USE-250)', () => {
+  /** Pressed, with the setting's answer waiting for the test. */
+  async function pressed() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let answer!: (result: unknown) => void;
+    settingsServer.get.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(createElement(SaveProvider, null, createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null })));
+    await settle();
+    const tryAgain = button("Try again");
+    await user.click(tryAgain);
+    expect(document.activeElement).toBe(tryAgain);
+    expect(tryAgain.getAttribute("aria-disabled")).toBe("true");
+    return { tryAgain, answer: (result: unknown) => () => answer(result) };
+  }
+
+  it("goes to the switch, in the task that draws it", async () => {
+    const { tryAgain, answer } = await pressed();
+    const focused = await focusWhenGone(tryAgain, answer({ ok: true, value: false }));
+    expect(focused).toBe(screen.getByRole("switch"));
+    expect(document.activeElement).toBe(screen.getByRole("switch"));
+  });
+
+  it('goes to "Sign in again" when signed out, outside the alert', async () => {
+    const { tryAgain, answer } = await pressed();
+    const focused = await focusWhenGone(tryAgain, answer({ ok: false, error: "signed_out" }));
+    const link = screen.getByRole("link", { name: "Sign in again" });
+    expect(focused).toBe(link);
+    expect(document.activeElement).toBe(link);
+    const alert = screen.getByText("You've been signed out. Sign in again to continue.").closest('[role="alert"]')!;
+    expect(alert.contains(link)).toBe(false);
+  });
+
+  it.each(["failed", "session_busy"])("stays on it after another answer that reads nothing: %s", async (error) => {
+    const { tryAgain, answer } = await pressed();
+    act(answer({ ok: false, error }));
+    await settle();
+    expect(button("Try again")).toBe(tryAgain);
+    expect(tryAgain.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(tryAgain);
+  });
+
+  it.each([
+    ["the setting", { ok: true, value: false }],
+    ["signed out", { ok: false, error: "signed_out" }],
+  ])("stays where it was moved while it read, when the answer is %s", async (_name, result) => {
+    const { tryAgain, answer } = await pressed();
+    // The page has no other control yet: this one stands for the top bar's "Back".
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      act(() => elsewhere.focus());
+      const focused = await focusWhenGone(tryAgain, answer(result));
+      expect(focused).toBe(elsewhere);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
   });
 });

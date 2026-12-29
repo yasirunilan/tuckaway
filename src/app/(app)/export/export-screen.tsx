@@ -68,6 +68,7 @@ import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, Progres
 import { useRegion } from "../live-region";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { SlowDownLine } from "../slow-down-line";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
@@ -173,6 +174,11 @@ export function ExportScreen({ owner }: { owner: string }) {
   // goes to the heading once counting is drawn, since the heading of the
   // state it left, such as Done or a build, is another element.
   const focusCounting = useRef(false);
+  // "Try again" after a count that failed, and whether its press sent focus
+  // to the heading, which has it until that count's answer (USE-250).
+  const countAgainButton = useRef<HTMLButtonElement>(null);
+  const countedAgain = useRef(false);
+  const handOver = useFocusHandOver(state);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
 
@@ -240,6 +246,29 @@ export function ExportScreen({ owner }: { owner: string }) {
       window.removeEventListener("online", online);
     };
   }, [run]);
+
+  // --- "Try again" after a count that failed (USE-250) -----------------------
+  function countAgain() {
+    countedAgain.current = handOver(countAgainButton.current, () => heading.current?.focus({ preventScroll: true }));
+    run.count();
+  }
+  // Asked as the answer comes, before it is drawn: whether focus is still on
+  // the heading. Then it goes to "Try again" if that comes back, and stays on
+  // the heading otherwise, also where the answer draws the heading afresh.
+  useEffect(() => {
+    const stop = run.subscribe(() => {
+      if (!countedAgain.current || run.get().phase === "counting") return;
+      countedAgain.current = false;
+      handOver(heading.current, () => {
+        if (countAgainButton.current) countAgainButton.current.focus();
+        else heading.current?.focus({ preventScroll: true });
+      });
+    });
+    return () => {
+      stop();
+      countedAgain.current = false;
+    };
+  }, [run, handOver]);
 
   // --- what is said, and where focus goes, when the state changes ------------
   const phase = state.phase;
@@ -436,7 +465,7 @@ export function ExportScreen({ owner }: { owner: string }) {
     <Page>
       {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
       <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
-      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} countAgainRef={countAgainButton} onCountAgain={countAgain} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
         run.release();
         router.push("/settings");
       }} />
@@ -494,14 +523,16 @@ type BodyProps = {
   headingRef: RefObject<HTMLHeadingElement | null>;
   saveRef: RefObject<HTMLButtonElement | null>;
   buildRef: RefObject<HTMLButtonElement | null>;
+  countAgainRef: RefObject<HTMLButtonElement | null>;
   run: ExportRun;
+  onCountAgain(): void;
   onSave(): void;
   onBuild(action: () => void): void;
   onCancel(): void;
   onDone(): void;
 };
 
-export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, run, onSave, onBuild, onCancel, onDone }: BodyProps) {
+export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, countAgainRef, run, onCountAgain, onSave, onBuild, onCancel, onDone }: BodyProps) {
   switch (state.phase) {
     case "counting":
       return <ExportIntro counting headingRef={headingRef} />;
@@ -517,7 +548,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
           )}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {state.reason === "slow_down" && state.slowDown.forTheDay ? null : (
-            <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
+            <Button ref={countAgainRef} variant="outlined" onClick={onCountAgain} className={`mt-3 ${BUTTON_WIDTH}`}>
               Try again
             </Button>
           )}
