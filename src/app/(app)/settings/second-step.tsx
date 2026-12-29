@@ -49,7 +49,7 @@ import { BusyLine } from "../busy-line";
 import { useFocusHandOver } from "../focus-hand-over";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
 import { ErrorLine, InfoLine, SignedOutLine, SignInAgain } from "./messages";
 import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
@@ -565,7 +565,7 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
     // size: at 200% text and 320px the heading then has room for "Tuckaway".
     // A word still too long for the line breaks at a syllable (HEADING), so
     // the button stays inside the sheet.
-    <div className="flex items-start justify-between gap-[12px]">
+    <div className={`${SHEET_HEADER} gap-[12px]`}>
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>

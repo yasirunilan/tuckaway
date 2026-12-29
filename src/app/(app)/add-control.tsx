@@ -38,7 +38,7 @@ import { useDialogClosed } from "./dialog-closed";
 import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
 import { useSheetOverHome } from "./sheet-over-home";
-import { SHEET_BODY, SheetClose, SheetHandle } from "./sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "./sheet-parts";
 import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words, in a sheet that came back with what
@@ -449,7 +449,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
     <form onSubmit={submit} noValidate className={SHEET_BODY}>
       {/* Always: this sheet can be closed while it saves. */}
       <SheetHandle />
-      <div className="flex items-center justify-between gap-[12px]">
+      <div className={`${SHEET_HEADER} gap-[12px]`}>
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
@@ -473,27 +473,34 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
         />
       </div>
 
-      <div className="mt-4">
+      <div className="@container mt-4">
         {image ? (
-          <div className="flex items-center gap-3">
+          // "Remove" goes under the two lines when their longest word can't fit
+          // beside it (USE-252): the group wraps, and nothing in it gets narrower
+          // than that word. The preview then lines up with the first line. That
+          // width is the preview, two gaps, "removed" and "Remove": work it out
+          // again if one of them changes.
+          <div className="flex items-center gap-3 @max-[calc(64px+8.02rem)]:items-start">
             {/* A local preview of the file about to be uploaded; nothing is fetched. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={image.previewUrl} alt="" className="size-[64px] shrink-0 rounded-control bg-sunken object-cover" />
-            <div className="min-w-0 flex-1">
-              <p className="text-body-sm">1 image chosen</p>
-              <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="min-w-min flex-1 basis-0">
+                <p className="text-body-sm">1 image chosen</p>
+                <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
+              </div>
+              <Button
+                ref={removeButton}
+                variant="text"
+                onClick={() => {
+                  if (!busy) removeImage();
+                }}
+                aria-disabled={busy || undefined}
+                className="shrink-0 aria-disabled:text-muted"
+              >
+                Remove
+              </Button>
             </div>
-            <Button
-              ref={removeButton}
-              variant="text"
-              onClick={() => {
-                if (!busy) removeImage();
-              }}
-              aria-disabled={busy || undefined}
-              className="aria-disabled:text-muted"
-            >
-              Remove
-            </Button>
           </div>
         ) : (
           <>

@@ -1177,9 +1177,9 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Empty state.** Left aligned, 24px side margins, about 120px below the top bar. Heading in `heading`, one paragraph in `body-sm` colour `muted`, then an optional quiet line with an icon in `meta`. No illustration. The empty home is the guide of USE-107, 40px below the top bar.
 
-**Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 20px top radius, 1px `border` top line, 16px side padding, 32px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 48px close button on the right. Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it. On a phone a handle, 32 by 4px, fully rounded, in `border-strong`, sits centred 12px below the top edge of a sheet that a tap on the scrim closes. It is decoration, `aria-hidden`. A sheet that is never closed that way, such as the token reveal, has no handle and 20px top padding. While a sheet works and can't be closed, only its handle goes (USE-320, [A3](#a3-components)).
+**Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 20px top radius, 1px `border` top line, 16px side padding, 32px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 48px close button on the right. The middle of the cross is level with the middle of the heading's first line, at every text size and however many lines the heading takes (USE-380). Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it. On a phone a handle, 32 by 4px, fully rounded, in `border-strong`, sits centred 12px below the top edge of a sheet that a tap on the scrim closes. It is decoration, `aria-hidden`. A sheet that is never closed that way, such as the token reveal, has no handle and 20px top padding. While a sheet works and can't be closed, only its handle goes (USE-320, [A3](#a3-components)).
 
-**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 64px square. No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 64px square. With a mouse or trackpad the row ends with the same empty space for a Delete as a real row, so the square stands where the thumbnail will (USE-379; [Delete from a row](#delete-from-a-row-use-214)). No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
@@ -1924,6 +1924,11 @@ The Save button opens a sheet. Focus goes to the text field.
 
 - **One field, no kind picker.** The app decides link or note from what was typed and says which in the helper text. The helper is empty while the field is empty.
 - **Image.** "Choose an image" opens the system picker. Once chosen, the button is replaced by the image row with a 64px preview. One image per save.
+- **The image row at large text** (USE-252). The preview is on the left, the row's two lines are in the middle, and "Remove" is on the right, 0.75rem apart (12px at the default text size, 24px at 200%).
+  - **When the longest word of the two lines can't fit beside "Remove",** "Remove" moves to its own line under them. Its label lines up with their left edge, and a 0.25rem gap above the button (4px, growing with the text: 8px at 200%) keeps its focus ring clear of the words. The two lines then take the whole width beside the preview.
+  - **Only that longest word decides,** not a screen width or a text size. The longest word is "removed". For example, "Remove" moves at 320px wide from about 160% text, at 360px from about 185%, and up to 200% not at all at 385px and wider.
+  - **Once "Remove" has moved, the preview lines up with the top of the first line,** "1 image chosen", instead of being centred against the words and "Remove". It takes that place when the row is narrower than 64px + 8.02rem. That's the width at which "Remove" has to move: the preview, two 0.75rem gaps, "removed" (3.216rem) and "Remove" (3.303rem). If the row's words, "Remove" or the preview's size change, the width is worked out again. Where text grows without the rem growing, the preview stays centred, which is acceptable.
+  - **Nothing else changes.** "Remove" keeps its target, at least 3rem (48px) tall and growing with the text, its pressed fill 8px past the label, and its whole focus ring. A screen reader reads the two lines before "Remove", the Tab order doesn't change, and the focus moves below work the same in both layouts.
 - **Where focus goes when the image button goes** (USE-240). Focus never falls to the page. It moves only if it was on the control that goes:
   - **While the chosen image is made smaller,** "Choose an image" stays in place, marked `aria-disabled`, never `disabled`, so it keeps focus. A press does nothing, and it looks as it does today.
   - **Once the image row shows,** focus moves to its "Remove". If the file can't be used, the button stays with focus, and the error is read out as today.
@@ -1953,6 +1958,7 @@ The Save button opens a sheet. Focus goes to the text field.
 - The switch label "Don't analyze" and its helper text, and the switch starting at the owner's setting (off unless "Don't analyze new items" is on).
 - Saved text shown as plain text only, with long titles cut at two lines.
 - No cards, no shadows, no tab bar.
+- The image row's "Remove" moves under the two lines only when their longest word can't fit beside it, never at a set screen width or text size (USE-252).
 
 ### Open points for this issue
 
@@ -2149,7 +2155,7 @@ Where the build settles something the design left open. Each needs the designer'
 * **The row's wrap.** The text column wraps below the icon when it would be narrower than 80px plus 7.5rem, which is 200px at the default text size and 320px at 200%, as section 2 asks.
 * **`/guide` while it loads.** The `h1` is drawn at once; a `sunken` bar 56px tall, 24px below it, stands in for the rest, as on the import page.
 * **Focus after the first save.** When the control that opened the sheet is gone, focus goes to whichever Save button is shown: the floating one on a phone, the top bar's from 768px.
-* **Action buttons: px padding and gap, and long words.** The padding and the gap stay in px (16px a side, 8px), so at 200% text on a 320px phone the label has the room; the 52px minimum height still grows with the text. A word too long for its button breaks at a hyphen first, and anywhere only as a last resort, so nothing is clipped. Only "Import screenshots" has such a word, so only that link hyphenates: at 320px with 200% text it reads "Import / screen- / shots". The other labels aren't hyphenated, so "Set up a capture token" still breaks at a space.
+* **Action buttons: px padding and gap, and long words.** The padding and the gap stay in px (16px a side, 8px), so at 200% text on a 320px phone the label has the room; the 52px minimum height still grows with the text. At least 8px also stays between the words and the button's top and bottom edges, so a label on two or three lines keeps clear of them; a label on one line leaves the height as it is (USE-380). The Play test invitation's two links have the same padding. A word too long for its button breaks at a hyphen first, and anywhere only as a last resort, so nothing is clipped. Only "Import screenshots" has such a word, so only that link hyphenates: at 320px with 200% text it reads "Import / screen- / shots". The other labels aren't hyphenated, so "Set up a capture token" still breaks at a space.
 
 ## Settings and capture tokens (USE-17)
 
@@ -4490,12 +4496,18 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 
 | Part | Spec |
 |---|---|
-| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 60px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved |
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 60px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved. When the row is too narrow, it goes under the thumbnail: see "On a very narrow row" below (USE-379) |
 | Size | 48 by 48px, 10px radius, in px: it does not grow with the text size |
 | Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
 | Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 48px a 98% shrink is under a pixel, and the dialog opens at the click |
 | Keyboard focus | The usual 2px `accent` outline with a 2px offset |
 | No swipe | A drag with a mouse drags the link, as today |
+
+**On a very narrow row** (USE-379). With a mouse or trackpad, a row that has a thumbnail and is narrower than 128px + 7.24rem puts the Delete's space under the thumbnail, so the words beside it always have room for their longest word.
+
+- **Where things stand.** The thumbnail is at the row's end. The Delete is centred under it, 0.25rem below. The two together are centred against the words, or start at the top in a row that isn't saved. The words take the rest of the row, with the usual 0.75rem gap.
+- **The width is the row's own,** its side padding included, not the window's. It is the two paddings (2rem), the thumbnail (64px), the Delete (48px), the two gaps (1.5rem) and the longest word a row can show with its icon: "analyzed", 16px + 3.68rem. The last 0.06rem is for "imported" in the import row, which is a little longer at 200% text. If those words or sizes change, the width is worked out again. At 200% text it is just under 360px, and at the default text size 244px.
+- **What stays.** The Delete keeps its size, look, focus ring and place in the Tab order. Its space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete leaves the same space empty. A note's row has no thumbnail and doesn't change. On a touch screen nothing changes.
 
 ### Keyboard, screen readers and switches
 
@@ -4580,6 +4592,7 @@ Every other row has it: ready, pending, failed, not analyzed, an image whose pic
 - **412px:** the open Delete is 88px wide and 324px of the row stays uncovered: the start of the title and the metadata.
 - **320px:** the same 88px, with 232px uncovered. Nothing scrolls sideways.
 - **320px with 200% text:** the Delete grows with its label to 150px and the label stays whole; the icon stays 20px; 170px of the row stays uncovered. The row is as tall as its text, and the Delete as tall as the row. Nothing scrolls sideways. The confirmation is as in USE-45.
+- **320px with 200% text and a mouse:** the Delete stands under the thumbnail (USE-379), and the words get 168px.
 - **Desktop:** the 640px column, with the 48px icon in its kept space. No swipe.
 - **Dark theme:** tokens only. The Delete is `#F2A69E` with a `#1A1714` icon and label, and a `#1A1714` focus ring inside it.
 - **Not by colour alone:** the Delete has the word and the trash icon; the desktop icon is a trash shape with its name.
@@ -9278,10 +9291,10 @@ Differences between the renders and this specification. Build to the specificati
 
 - The USE-50 renders, all seven checked by eye. The background renders `#FCF9F4`, as everywhere.
   - "Item - Edit title and tags, more than 20 tags" was made as a variant of "Item - Edit title and tags, errors". It pins the sheet to the bottom and lets it run past the top of the screen, so its header row is out of view and no dimmed strip shows. A sheet taller than the screen less 24px leaves a 24px strip of the dimmed page above it and scrolls inside its frame, header row included (USE-50 section 8).
-  - In that render and in "Item - Edit title and tags, errors", the tag list adds 8px between tags and 4px between lines. The space between tags is the crosses' own 44px squares (USE-50 section 10).
+  - In that render and in "Item - Edit title and tags, errors", the tag list adds 8px between tags and 4px between lines. The space between tags is the crosses' own 48px squares (USE-50 section 10).
   - The same two renders' code names each cross and the add field with an `aria-label` ("Remove sourdough", "New tag"). The names are text inside each button and a visually hidden label, "Add a tag" (USE-50 section 2).
   - Behind the three sheet renders the dimmed page is invented: the title "How to keep a sourdough starter alive through winter", a "www.example.com" line, page text, and "Back" without its arrow. The page is "Item - Link, ready, edited".
-  - In the sheet renders the gap between the "Tags" label and the first tag looks larger than 8px: that is the 44px height of the crosses' targets, which is right.
+  - In the sheet renders the gap between the "Tags" label and the first tag looks larger than 8px: that is the 48px height of the crosses' targets, which is right.
   - "Item - Link, ready, edited" and "Item - Link, not analyzed, your title and tags" draw no hairline between "Edit title and tags" and the link block, as the USE-21 renders draw none under the header. Blocks after the header are separated by hairlines (USE-21 Layout).
   - "Item - Edit at the end of the page (variant, not taken)": build nothing from it.
 - "Sign in - Email, security check showing" (USE-103), checked by eye. It was made as a variant of "Sign in - Email" and keeps that render's older helper ("8-digit") and padlock line; the words in their sections are the text. The grey box stands in for Cloudflare's frame, which is Cloudflare's own look and size (65px tall, the column's width). The email field is drawn empty; in this state it holds the typed address.
@@ -9297,7 +9310,7 @@ Differences between the renders and this specification. Build to the specificati
   - In the tall home renders the floating Save button sits over a row; it floats at the bottom of the screen.
   - "Item - Link, being read" and its credit render keep a "Your note" block from the screen they were made from. A link's note shows only when one was saved.
   - "Home - Not saved, the sheet comes back (variant, not taken)": build nothing from it.
-  - "Home - Not saved after a reload, and a hold that ended" leaves about 40px above "Dismiss"; build 4px, with the button's 44px target reaching into it. It draws the floating Save button as a plus alone: it is the plus icon and "Save". Its image row's picture renders broken, as in the other home renders.
+  - "Home - Not saved after a reload, and a hold that ended" leaves about 40px above "Dismiss"; build 4px, with the button's 48px target reaching into it. It draws the floating Save button as a plus alone: it is the plus icon and "Save". Its image row's picture renders broken, as in the other home renders.
 - The USE-162 renders, all eight checked by eye. Most backgrounds render `#FCF9F4`, as everywhere; it is `background`.
   - "Home - Add sheet, Tuckaway is busy" keeps the dimmed page of "Home - Add sheet": an invented list, "Sign out" in the top bar and an older placeholder. Ignore it; only the sheet is the design.
   - "Share - Saving, Tuckaway is busy" draws the still clock in the status line, which is the reduced-motion form; with motion it is the spinner. Its top hairline renders grey-green; it is `border`.
