@@ -8,6 +8,8 @@ import type { SignOutEverywhereResult } from "@/lib/auth/actions";
 import { BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { PROBLEM_TEXT } from "@/lib/auth/sign-out-everywhere";
 
+import { focusWhenDrawn } from "../../../../tests/focus-when-gone";
+import { renderKept } from "../../../../tests/kept-page";
 import { STEP_MARK } from "../page-change";
 import { SignOutEverywhere } from "./sign-out-everywhere";
 
@@ -263,5 +265,24 @@ describe.each([
     });
     expect(dialog.open).toBe(true);
     expect(within(dialog).getByRole("button", { name: "Signing out…" })).toBeTruthy();
+  });
+});
+
+// USE-399, docs/DESIGN.md, Accessibility checks: a page shown again has focus
+// nowhere, and the sheet opens by itself only in a later task.
+describe("Sign out everywhere, on a page shown again while it signs out", () => {
+  it("has focus on its button from the task that shows the page, then on Signing out… in the sheet", async () => {
+    const show = renderKept((mode) => page(mode, false));
+    const button = screen.getByRole("button", { name: "Sign out everywhere" });
+    const dialog = await signOutEverywhere();
+    act(() => show("hidden"));
+    expect(button.closest<HTMLElement>('[style*="none"]')).not.toBeNull();
+    // As a browser does when what has focus is hidden.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    const focused = await focusWhenDrawn(() => button.closest('[style*="none"]') === null, () => show("visible"));
+    expect(focused).toBe(button);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10)));
+    expect(dialog.open).toBe(true);
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Signing out…" }));
   });
 });

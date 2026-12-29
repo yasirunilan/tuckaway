@@ -198,8 +198,11 @@ export function ExportScreen({ owner }: { owner: string }) {
     const arriving = focusCounting.current;
     focusCounting.current = false;
     switch (phase) {
+      // "Stop export" and "Cancel export" go with the export they stop
+      // (USE-399). "Try again" has moved focus itself (`countAgain`).
       case "counting":
         if (arriving) heading.current?.focus({ preventScroll: true });
+        else if (before !== "count_failed") heading.current?.focus();
         break;
       // Counted: focus stays where it is. After "Try again" it moves as `countAgain` says.
       case "ready":

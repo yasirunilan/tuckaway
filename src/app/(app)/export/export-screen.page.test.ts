@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { Activity, createElement, type ActivityProps } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 
 import { BUSY_EXPORT_COUNT_TEXT, BUSY_EXPORT_STATUS, BUSY_EXPORT_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
@@ -601,6 +601,49 @@ describe("the export page moves focus in the task that draws the change (USE-251
     expect(open).toBe(false);
     expect(focused).toBe(h1());
     expect(document.activeElement).toBe(focused);
+  });
+
+  // USE-399: either way the page goes back to counting, whose button is gone too.
+  const COUNTS: [string, () => Response][] = [
+    ["once it has counted", () => Response.json(plan)],
+    ["when counting fails", () => Response.json({ error: "unavailable" }, { status: 503 })],
+  ];
+  /** Back to counting, with focus on its heading, which the page scrolls to; and still there after the count's answer. */
+  async function expectCounting(focused: Element | null, focus: MockInstance<HTMLElement["focus"]>, response: Response) {
+    expect(h1().textContent).toBe("Download everything");
+    expect(focused).toBe(h1());
+    expect(focus.mock.contexts.at(-1)).toBe(h1());
+    expect(focus.mock.lastCall).toEqual([]);
+    focus.mockRestore();
+    await asked("/api/export");
+    const line = screen.getByText("Counting what you've saved…").closest("p")!;
+    expect(await focusWhenGone(line, answer("/api/export", response))).toBe(h1());
+    await settle(100);
+    expect(document.activeElement).toBe(h1());
+  }
+
+  it.each(COUNTS)("to the heading, as Stop export goes back to counting, and stays %s", async (_when, response) => {
+    const cancel = await onCancelExport();
+    act(() => cancel.click());
+    const stop = button("Stop export");
+    act(() => stop.focus());
+    waiting = [];
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await expectCounting(await focusWhenGone(cancel, () => stop.click()), focus, response());
+  });
+
+  it.each(COUNTS)("to the heading, as Cancel export on Export stopped goes back to counting, and stays %s", async (_when, response) => {
+    await started();
+    for (let tries = 0; tries < 20 && h1().textContent !== "Export stopped"; tries += 1) {
+      for (const request of waiting.splice(0)) request.resolve(new Response(null, { status: 500 }));
+      await settle(5_000);
+    }
+    expect(h1().textContent).toBe("Export stopped");
+    const cancel = button("Cancel export");
+    act(() => cancel.focus());
+    waiting = [];
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await expectCounting(await focusWhenGone(cancel, () => cancel.click()), focus, response());
   });
 
   it("to the heading, as the page is shown again, and to counting's own once that is drawn", async () => {

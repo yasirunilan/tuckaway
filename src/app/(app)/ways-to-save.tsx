@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { ComponentType, ReactNode } from "react";
+import { useRef, type ComponentType, type ReactNode, type RefObject } from "react";
 
 import { FOCUS, PRESS } from "@/components/button";
 import { EyeOffIcon, ImagesIcon, InfoIcon, KeyIcon, PhoneIcon, PlusIcon, ShareIcon } from "@/components/icons";
@@ -99,19 +99,24 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   );
 }
 
+type RowProps = { icon: ComponentType<{ size?: 22; className?: string }>; level: Heading; heading: string; headingRef?: RefObject<HTMLHeadingElement | null>; children: ReactNode };
+
 /**
  * One way to save: a 22px icon, then its heading, its sentence and at most
  * one action. Where the text beside the icon would be narrower than 200px
  * (320px at 200% text), the text wraps below the icon and takes the row's
- * full width: 80px plus 7.5rem is both.
+ * full width: 80px plus 7.5rem is both. With `headingRef`, focus can be put
+ * on the heading.
  */
-function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentType<{ size?: 22; className?: string }>; level: Heading; heading: string; children: ReactNode }) {
+function Row({ icon: Icon, level: Level, heading, headingRef, children }: RowProps) {
   return (
     <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
       {/* Top-aligned with the heading's first line. */}
       <Icon size={22} className="mt-px text-muted" />
       <div className="min-w-0 flex-1 basis-[calc(80px+7.5rem)]">
-        <Level className="text-body font-medium text-foreground">{heading}</Level>
+        <Level ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={`text-body font-medium text-foreground${headingRef ? " outline-none" : ""}`}>
+          {heading}
+        </Level>
         {children}
       </div>
     </li>
@@ -121,9 +126,10 @@ function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentT
 /** Row 1. Its words depend on the device, so they are drawn after load; a `sunken` bar stands in until then. */
 function ShareRow({ level }: { level: Heading }) {
   const { place, install } = useInstallPlace();
+  const heading = useRef<HTMLHeadingElement>(null);
   const sentence = useFocusWhenInstalled<HTMLParagraphElement>(place);
   return (
-    <Row icon={ShareIcon} level={level} heading="From any app">
+    <Row icon={ShareIcon} level={level} heading="From any app" headingRef={heading}>
       {place === null ? (
         <div aria-hidden="true" className="mt-1 h-11 rounded-control bg-sunken" />
       ) : (
@@ -133,7 +139,7 @@ function ShareRow({ level }: { level: Heading }) {
         </p>
       )}
       {place === "prompt" ? (
-        <button type="button" onClick={() => void install()} className={`mt-3 ${ACTION}`}>
+        <button type="button" onClick={() => void install(heading.current)} className={`mt-3 ${ACTION}`}>
           <PhoneIcon size={20} />
           Install Tuckaway
         </button>

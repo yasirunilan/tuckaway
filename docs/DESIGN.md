@@ -3328,6 +3328,7 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 | Desktop | Saving from other apps' Share menu works on Android. Open Tuckaway in Chrome on your phone to install it there. | None |
 
 - If the person dismisses Chrome's prompt, the button stays while Chrome still offers it, and is replaced by the second row's text when Chrome stops offering it.
+- **Focus** (USE-399): pressing "Install Tuckaway" moves focus to the section's heading before Chrome's prompt opens, without scrolling, because the button may go. In row 1 of the guide it is the row's heading. It stays there if the person says no. Once Tuckaway is installed, it moves to the sentence that says so.
 - Whether Chrome also shows its own small install bar is the developer's call; the design works either way.
 - Since USE-107, the section ends with the link "All the ways to save" to `/guide`.
 
@@ -5157,6 +5158,7 @@ One polite status region and one alert region, as on the import page. Nothing el
 - Shown again by Back, Forward or a link, the page counts afresh: focus goes to the `h1` once counting is drawn, as on arrival, whatever state was left, Done or a build included (USE-149).
 - Counting finished: focus stays where it is; the status region says so.
 - Counting's "Try again": focus goes to the `h1` as counting is drawn, as on arrival, and stays there once it has counted. Another failure puts it back on "Try again" (USE-250, **"Try again" for something that couldn't be read** in [Components](#components)).
+- "Stop export", and "Cancel export" on the "Export stopped" screen: focus goes to the `h1` as counting is drawn, and stays there once it has counted (USE-399).
 - "Start export", "Build part n", "Try part n again", "Try the 3 again": focus goes to the `h1`, whose text has changed.
 - **A part becomes ready:** focus goes to "Save part n of M". It is the only thing to do, its name says what it does, and the status region has just said why.
 - After "Save part n of M": focus goes to "Build part n+1 of M" (Part saved), or to the `h1` "Export finished" (Done).
