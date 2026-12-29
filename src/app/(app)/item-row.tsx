@@ -545,7 +545,8 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     <SwipeRow
       item={item}
       link={href !== null}
-      className={`${ROW_SHAPE} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
+      // The grid's rows are for a very narrow row alone, which is a grid (src/app/globals.css): the picture's is then no taller than the picture.
+      className={`${ROW_SHAPE} ${tone === "not_saved" ? "grid-rows-[auto_1fr] items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
       attach={rowRef}
       tabIndex={stored && !hasFocus ? undefined : -1}
       onFocus={(event) => {

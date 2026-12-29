@@ -1,5 +1,5 @@
 import { SectionLabel } from "./item-row";
-import { ROW_SHAPE } from "./row-shape";
+import { DELETE_SPACE, ROW_SHAPE } from "./row-shape";
 
 /**
  * What home shows while the list loads: a search box and six rows, each the
@@ -26,6 +26,8 @@ export function ListSkeleton() {
               <span className="loading-bar h-2.5 w-[35%] bg-sunken" />
             </div>
             <span className="loading-bar size-[64px] shrink-0 rounded-control bg-sunken" />
+            {/* The real rows' space for a Delete, so the square stands where the picture will (USE-379). */}
+            <span data-delete-space="" className={DELETE_SPACE} />
           </li>
         ))}
       </ul>
