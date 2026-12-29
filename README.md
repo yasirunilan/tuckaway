@@ -1202,10 +1202,10 @@ Once sign-ups are open, people make their own account on the sign-in page. That 
 - your own account (step A8);
 - the review account ("Google Play's review sign-in (USE-110)");
 - a second account made for one review, while sign-ups are closed ("If Google says some features can't be tried", in the same section);
-- someone you know and invite before sign-ups open;
+- someone you know and invite before sign-ups open, such as a tester in the Play closed test (USE-112);
 - someone moving to a new address while sign-ups are closed, only when the move was asked from their old account's own address and that account is gone ("A new address" under "Requests about an account").
 
-The Play closed test doesn't need it: testers use the account they already have (USE-112).
+A tester who already has an account uses that one. Once sign-ups are open, a new tester makes their own account on the sign-in page.
 
 1. **Check for a place.** In the SQL Editor:
    ```sql
