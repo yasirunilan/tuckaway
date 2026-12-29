@@ -7,6 +7,8 @@ import { clientWithJar, cookieHeader, signIn, type Jar, type SessionUser } from 
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "../db/helpers";
 import { totp } from "../db/totp";
 
+import { startBuiltApp, type BuiltApp } from "./start-app";
+
 // The session cookie of a production build (USE-70, threat 185). The build
 // reads only `__Host-tuckaway-auth-token`. The same session sent under the
 // unprefixed name or the name of earlier versions (`sb-<ref>-auth-token`),
@@ -14,10 +16,13 @@ import { totp } from "../db/totp";
 // session; the earlier versions' cookie is deleted; and every cookie the
 // build writes is Secure, Path=/ and has no Domain. These requests are sent
 // from Node over plain http, which applies no browser cookie rules, so they
-// show what the server accepts, not what a browser would store.
+// show what the server accepts, not what a browser would store. They are sent
+// to a server of this file's own, with this run's made-up main key, so the
+// owner's items are its saved items, not items that can't be read (USE-274).
 // Needs `pnpm build` and the local Supabase stack.
 
-const BASE = inject("builtApp");
+let app: BuiltApp;
+let BASE: string;
 const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 const PRODUCTION = sessionCookieOptions(true);
 const SESSION = PRODUCTION.name!;
@@ -33,6 +38,8 @@ let otherComplete: SessionUser;
 let otherHalf: SessionUser;
 
 beforeAll(async () => {
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
+  BASE = app.base;
   owner = await createUserWithData("cookie-owner");
   other = await createUserWithData("cookie-other");
   await parkQueuedJobs(owner, other);
@@ -47,6 +54,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
+  app?.stop();
   await deleteUser(owner);
   await deleteUser(other);
   await sql.end();

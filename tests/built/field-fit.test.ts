@@ -20,7 +20,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   at 150% and 200% it ends in an ellipsis. While the box has focus, where
 //   Chrome draws no ellipsis, it is hidden exactly when it doesn't fit.
 // 200% text is the root at 200%, as the design's renders were made. The
-// shared app draws sign-in and home; a second app has sign-ups open for the
+// shared app draws sign-in. Home is drawn by an app with this run's made-up
+// main key, so that its rows are the account's saved items, not rows that
+// can't be read (USE-274). A third app has sign-ups open for the
 // create-account step. Needs `pnpm build`, the local stack, and Google Chrome
 // or Chromium (README, "Checks").
 
@@ -30,10 +32,12 @@ const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
 
 let chrome: Chrome;
+let app: BuiltApp;
 let open: BuiltApp;
 let user: SessionUser;
 
 beforeAll(async () => {
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
   open = await startBuiltApp(OPEN_SIGN_UPS);
   user = await signIn(await createUserWithData("field-fit"), { secure: true });
   await parkQueuedJobs(user);
@@ -42,6 +46,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await chrome?.close();
+  app?.stop();
   open?.stop();
   if (user) await deleteUser(user);
 });
@@ -194,8 +199,8 @@ const TRANSPARENT = "rgba(0, 0, 0, 0)";
 describe("home's search placeholder at 320px (USE-185)", () => {
   async function placeholderAt(theme: Theme, percent: number, focused = false): Promise<PlaceholderLayout> {
     const tab = await phone(theme);
-    await tab.setCookies(SHARED, user.jar);
-    await tab.open(`${SHARED}/`, { until: `!!document.getElementById("search-box")` });
+    await tab.setCookies(app.base, user.jar);
+    await tab.open(`${app.base}/`, { until: `!!document.getElementById("search-box")` });
     await textAt(tab, percent);
     if (focused) {
       // Of several tabs only the one in front has focus; this one is given it.
