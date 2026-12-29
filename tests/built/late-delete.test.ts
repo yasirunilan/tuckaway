@@ -1,3 +1,4 @@
+import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, inject, it } from "vitest";
 
 import { signIn, type SessionUser } from "../db/app-session";
@@ -15,6 +16,7 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // Chrome or Chromium (README, "Checks").
 
 const local = inject("supabase");
+const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 
 let app: BuiltApp;
 let chrome: Chrome;
@@ -37,6 +39,7 @@ afterEach(async () => {
 afterAll(async () => {
   app?.stop();
   for (const account of accounts) await deleteUser(account);
+  await sql.end();
 });
 
 async function account(name: string): Promise<SessionUser> {
@@ -200,4 +203,33 @@ it("a row's delete that lands while home is hidden: once home is shown the row i
     dialogs: ${OPEN_DIALOGS},
   })`)) as { kept: boolean; row: boolean; first: string; focused: string; dialogs: number };
   expect(seen).toEqual({ kept: true, row: false, first: seen.first, focused: `page ${seen.first}`, dialogs: 0 });
+}, 90_000);
+
+it("an item page's delete still out, its item found unreadable as its row opens it again: the confirmation stays open on Deleting…, shows the failure, and the next delete goes through (USE-376)", async () => {
+  const user = await account("unreadable");
+  const tab = await phone(user, "/", `Boolean(${ROW(user.itemId)})`);
+  await tab.run(`(${ROW(user.itemId)}.click(), true)`);
+  await tab.waitFor(`location.pathname === "/items/${user.itemId}" && [...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.getAttribute("tabindex") === "-1")`, "the item page");
+  await sleep(400);
+  await tab.run(`([...document.querySelectorAll("button")].find((button) => button.textContent.trim() === "Delete item" && button.checkVisibility()).click(), true)`);
+  await confirm(tab);
+  await step(tab, "back", HOME_SHOWN);
+
+  // The title is now a value sealed as another field, so the server can't open the item.
+  await sql`update public.item_content set title_sealed = summary_sealed where item_id = ${user.itemId}`;
+  await tab.run(`(${ROW(user.itemId)}.click(), true)`);
+  const TURNED = `[...document.querySelectorAll("main article h1")].some((h) => h.checkVisibility() && h.textContent.includes("This item can't be shown"))`;
+  await tab.waitFor(`${TURNED} && ${OPEN_DIALOGS} === 1`, "the page turned, with the confirmation open");
+  await sleep(300);
+  const SHEET = `({ title: document.querySelector("dialog[open] bdi").textContent, modal: document.querySelector("dialog[open]").matches(":modal"), focused: ${FOCUSED} })`;
+  expect(await tab.run(SHEET)).toEqual({ title: "This item can't be shown", modal: true, focused: "sheet Deleting…" });
+
+  await release(tab, "busy");
+  await tab.waitFor(BUSY_WORDS, "the failure's words");
+  expect(await tab.run(SHEET)).toEqual({ title: "This item can't be shown", modal: true, focused: "sheet Delete" });
+
+  await confirm(tab);
+  await release(tab, "send");
+  await tab.waitFor(`${HOME_SHOWN} && ${DELETED_SAID}`, "home, saying Item deleted.");
+  expect(await tab.run(`({ row: Boolean(${ROW(user.itemId)}), dialogs: ${OPEN_DIALOGS} })`)).toEqual({ row: false, dialogs: 0 });
 }, 90_000);

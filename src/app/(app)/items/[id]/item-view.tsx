@@ -370,6 +370,10 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
     setDeleteRefused(true);
     dispatch({ type: "account_changed" });
   };
+  // Last on both pages below, under one key: a page that turns into "This
+  // item can't be shown" keeps the same "Delete item" and confirmation, and
+  // so a delete that is out and what it answers (USE-376).
+  const deleteItem = <DeleteItem key="delete" item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />;
   if (item.unreadable) {
     // Its saved content can't be read (USE-136, docs/DESIGN.md "This item
     // can't be read (USE-136)"): the header, one paragraph by kind and
@@ -380,7 +384,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         <UnreadableHeader ref={unreadableTitle} item={item} />
         {/* Where a status block would be. */}
         <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
-        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
+        {deleteItem}
       </article>
     );
   }
@@ -485,7 +489,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
+      {deleteItem}
     </article>
   );
 }

@@ -557,6 +557,199 @@ describe.each([
       confirmation();
     });
 
+    // USE-376: the item turns into "This item can't be shown" (USE-136) while its delete is out.
+    describe("whose item turns out not to be readable meanwhile", () => {
+      const CANT_BE_SHOWN = "This item can't be shown";
+      const PICTURE = detail({ kind: "image", title: "A made-up picture", note: null, image: { url: `/api/items/${ID}/image` } });
+      const UNREADABLE = detail({ unreadable: true, title: null, note: null });
+      const screenOf = (initial: ItemDetail) => createElement(ItemScreen, { owner: OWNER, initial });
+      const pictureUnreadable = () => Response.json({ error: "unreadable", message: "This image can't be read." }, { status: 404 });
+      type View = ReturnType<typeof render>;
+      type Network = ReturnType<typeof heldFetch>;
+
+      /** The confirmation over the page that has turned, on "Deleting…": nothing in it sends a second delete or closes it. */
+      async function expectDeleting(network: Network): Promise<HTMLElement> {
+        expect(screen.getByRole("heading", { level: 1, hidden: true }).textContent).toMatch(/: This item can't be shown$/);
+        const sheet = confirmation();
+        expect(sheet.querySelector("bdi")!.textContent).toBe(CANT_BE_SHOWN);
+        expect(sheet.textContent).not.toContain("made-up");
+        const danger = within(sheet).getByRole("button", { name: "Deleting…" });
+        expect(document.activeElement).toBe(danger);
+        const sent = network.stub.mock.calls.length;
+        await user().click(danger);
+        await user().keyboard("{Enter}{Escape}");
+        await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+        await user().click(within(sheet).getByRole("button", { name: "Close" }));
+        expect(confirmation()).toBe(sheet);
+        expect(network.stub).toHaveBeenCalledTimes(sent);
+        act(() => danger.focus());
+        return sheet;
+      }
+
+      /**
+       * From now on: each time words went into the sheet's alert region, how
+       * often focus was on the page itself, and how often the sheet was taken
+       * out of the page or moved in it, which in a browser ends an open
+       * modal dialog and lets its focus go.
+       */
+      function watched(sheet: HTMLElement) {
+        const alert = alertIn(sheet);
+        const seen = { said: [] as string[], lost: 0, moved: 0 };
+        let before = alert.textContent;
+        new MutationObserver((records) => {
+          if (records.some((record) => [...record.removedNodes].some((node) => node.contains(sheet)))) seen.moved++;
+          if (document.activeElement === document.body) seen.lost++;
+          if (alert.textContent && alert.textContent !== before) seen.said.push(alert.textContent);
+          before = alert.textContent;
+        }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+        return seen;
+      }
+
+      // Each way leaves the delete out, the page shown and turned, and its confirmation open.
+      const WAYS: [string, (network: Network) => Promise<View>][] = [
+        [
+          "on screen, by its picture",
+          async (network) => {
+            answer = screenOf(PICTURE);
+            const view = open(true);
+            await deleteIt();
+            const sheet = confirmation();
+            const seen = watched(sheet);
+            await network.answer(pictureUnreadable());
+            expect(confirmation()).toBe(sheet);
+            expect(seen).toEqual({ said: [], lost: 0, moved: 0 });
+            return view;
+          },
+        ],
+        [
+          "while the page is hidden, by its picture, and shown again by Forward",
+          async (network) => {
+            answer = screenOf(PICTURE);
+            const view = open(true);
+            await deleteIt();
+            await go(view, "hidden", "/");
+            await network.answer(pictureUnreadable());
+            expect(openDialogs()).toEqual([]);
+            await go(view, "visible", ITEM);
+            return view;
+          },
+        ],
+        [
+          "in the answer that shows the page again from its row",
+          async () => {
+            const view = open(true, ROW);
+            await deleteIt();
+            await go(view, "hidden", "/");
+            noteOpened(ID, ROW);
+            answer = screenOf(UNREADABLE);
+            await go(view, "visible", ITEM);
+            return view;
+          },
+        ],
+        [
+          "in the answer that comes after the page is shown again from its row",
+          async () => {
+            const view = open(true, ROW);
+            await deleteIt();
+            await go(view, "hidden", "/");
+            const arrive = await tapRowWithFrame(view, () => screenOf(UNREADABLE));
+            const sheet = confirmation();
+            expect(sheet.querySelector("bdi")!.textContent).toBe("A made-up note");
+            const seen = watched(sheet);
+            await arrive();
+            expect(confirmation()).toBe(sheet);
+            expect(seen).toEqual({ said: [], lost: 0, moved: 0 });
+            return view;
+          },
+        ],
+      ];
+
+      it.each(WAYS)("%s: a failure shows in the confirmation and is read out once, with focus kept", async (_way, turn) => {
+        const network = heldFetch();
+        await turn(network);
+        const sheet = await expectDeleting(network);
+        const seen = watched(sheet);
+        await network.answer(sessionBusyResponse());
+        await wait(1_000);
+        expect(confirmation()).toBe(sheet);
+        expect(seen).toEqual({ said: [expect.stringContaining(BUSY_DELETE_ITEM_TEXT)], lost: 0, moved: 0 });
+        expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Delete" }));
+        noNavigation();
+
+        // Tried again from there, it says what that try met.
+        await user().click(within(sheet).getByRole("button", { name: "Delete" }));
+        await network.answer(new Response("down", { status: 500 }));
+        expect(alertIn(sheet).textContent).toContain(DELETE_FAILED);
+        await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+        expect(openDialogs()).toEqual([]);
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete item" }));
+      });
+
+      it.each(WAYS)("%s: a delete that succeeds leaves the page, and home says Item deleted.", async (_way, turn) => {
+        const network = heldFetch();
+        await turn(network);
+        await expectDeleting(network);
+        await network.answer(reply({ result: "deleted", owner: OWNER }));
+        expect(openDialogs()).toEqual([]);
+        expect(router.back).toHaveBeenCalledTimes(1);
+        expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+        expect(deletedFor(OWNER).has(ID)).toBe(true);
+      });
+
+      it("a confirmation whose delete isn't asked for yet when the item turns: it stays open, on Cancel, with the fixed words as its title, and Cancel closes it", async () => {
+        const network = heldFetch();
+        answer = screenOf(PICTURE);
+        open(true);
+        await user().click(screen.getByRole("button", { name: "Delete item" }));
+        const sheet = confirmation();
+        const seen = watched(sheet);
+        await network.answer(pictureUnreadable());
+        expect(confirmation()).toBe(sheet);
+        expect(sheet.querySelector("bdi")!.textContent).toBe(CANT_BE_SHOWN);
+        expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
+        expect(seen).toEqual({ said: [], lost: 0, moved: 0 });
+
+        // "Cancel" closes it and deletes nothing: the picture's check is still the one request.
+        await user().click(within(sheet).getByRole("button", { name: "Cancel" }));
+        expect(openDialogs()).toEqual([]);
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete item" }));
+        expect(network.stub).toHaveBeenCalledTimes(1);
+        noNavigation();
+      });
+
+      it("a confirmation whose delete isn't asked for yet when the item turns: Delete in it deletes", async () => {
+        const network = heldFetch();
+        answer = screenOf(PICTURE);
+        open(true);
+        await user().click(screen.getByRole("button", { name: "Delete item" }));
+        await network.answer(pictureUnreadable());
+        await user().click(within(confirmation()).getByRole("button", { name: "Delete" }));
+        expect(network.stub).toHaveBeenCalledTimes(2);
+        await network.answer(reply({ result: "deleted", owner: OWNER }));
+        expect(openDialogs()).toEqual([]);
+        expect(router.back).toHaveBeenCalledTimes(1);
+        expect(deletedNoticeFor(OWNER)?.mode).toBe("announce");
+      });
+
+      it("a failure that lands while the page is hidden: shown again with the item turned, it opens by itself on Cancel, and its words go in once, a moment after", async () => {
+        const network = heldFetch();
+        const view = open(true, ROW);
+        await deleteIt();
+        await go(view, "hidden", "/");
+        await network.answer(sessionBusyResponse());
+        noteOpened(ID, ROW);
+        answer = screenOf(UNREADABLE);
+        await go(view, "visible", ITEM);
+        const sheet = confirmation();
+        expect(sheet.querySelector("bdi")!.textContent).toBe(CANT_BE_SHOWN);
+        expect(alertIn(sheet).textContent).toBe("");
+        const seen = watched(sheet);
+        await wait(1_000);
+        expect(seen).toEqual({ said: [expect.stringContaining(BUSY_DELETE_ITEM_TEXT)], lost: 0, moved: 0 });
+        expect(document.activeElement).toBe(within(sheet).getByRole("button", { name: "Cancel" }));
+      });
+    });
+
     it("a page the app drew afresh shows the item and nothing else", async () => {
       const network = heldFetch();
       const view = open(true);
