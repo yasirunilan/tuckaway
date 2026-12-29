@@ -476,7 +476,7 @@ Not form changes, but the privacy policy and the deletion page change first:
 
 ### Submitting the Data safety form
 
-The owner enters the answers and QA checks them. Fill the form in and save it as a draft at any time. The form has no "Submit" button (Play Console, 29 December 2026). Sending it takes two presses: "Save" on the form's last page, then "Submit … changes for review" on Publishing overview. A number stands where the dots are: how many changes are waiting.
+The owner enters the answers and QA checks them. Fill the form in and save it as a draft at any time. The form has no "Submit" button (Play Console, 29 December 2026). Sending it takes three presses: "Save" on the form's last page, then "Submit … changes for review" on Publishing overview, then "Send changes for review" in the box that opens. A number stands where the dots are: how many changes are waiting.
 
 **On the day, before you press "Save",** the owner and QA check each of these and record the results on USE-111. If one differs, stop: the answer it supports changes first. If you send the changes for review on a later day, do all of them again that day, before you send them.
 
@@ -505,7 +505,7 @@ The owner enters the answers and QA checks them. Fill the form in and save it as
 2. Press "Save" on that page. This is not "Save as draft": the page says "If you save, changes will be saved in Publishing overview, ready for you to send for review". It can be pressed even when nothing has changed, so don't press it by mistake. The page then says "Change saved. Send for review in Publishing overview." and a box asks "Go to Publishing overview?". Press "Not now" until QA has compared the export (step 4).
 3. Export the answers to a CSV file from the Data safety page.
 4. Add the CSV and the screenshots to USE-111. QA compares both with this section, line by line: every data type, each answer about it and each purpose, the deletion answers, and the preview against "What the listing will show". QA records the result there. If anything differs, stop and correct it before the next step.
-5. Only then, open Publishing overview. "Submit … changes for review" sends all the changes waiting there, not only this form, so read the list first. Press it on the owner's yes.
+5. Only then, open Publishing overview. "Submit … changes for review" sends all the changes waiting there, not only this form, so read the list first. Press it on the owner's yes. A box asks "Send … changes for review?". Nothing is sent until you press "Send changes for review" in it.
 
 **After the first release exists,** check the telemetry switch (step 5) and record the result on USE-74.
 
@@ -575,7 +575,7 @@ It is off until you set the code. Anyone who has the code can see everything in 
 2. Look in Vercel's logs for `"event":"review_sign_in"` lines at the time of their try. `over_limit` means the review sign-ins were used up: the minute's 2, or the store of 30, which gets one back every 2 hours 24 minutes. To refill the store at once, run `update private.review_account set sign_ins = 0;` in the SQL Editor. `stopped` means the account is stopped (above). `not_review` means the address on Vercel isn't the marked account's: mark it again (step 4). `failed` or `busy` is the sign-in service: try again in a few minutes, and tell the team if it stays. No line at all means what was typed didn't match the settings.
 3. Check that the code on Vercel and the password in Play Console are the same.
 4. Save the details again, up to "Save" on the page ("To change the sign-in details in Play Console", above).
-5. Send the release again from Publishing overview, with "Submit … changes for review". The number is how many changes are waiting, and the button sends all of them.
+5. Send the release again from Publishing overview, with "Submit … changes for review". The number is how many changes are waiting, and the button sends all of them. A box asks "Send … changes for review?". Nothing is sent until you press "Send changes for review" in it.
 
 **If Google says some features can't be tried.** Capture tokens, the authenticator app and account deletion are off for the review account, so that one visitor can't lock out the next, and text 1 says so. They stay off. How a reviewer can try them depends on whether sign-ups are open. Don't open sign-ups only to answer a rejection.
 
