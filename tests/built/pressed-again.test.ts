@@ -2,6 +2,8 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { SIGNED_OUT_EVERYWHERE_PATH } from "@/lib/auth/ended-marker";
+import { SESSION_CHECK_PATH } from "@/lib/auth/page-account";
+import { RETRY_WAITS_MS } from "@/lib/import/run";
 
 import { clientWithJar, signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "../db/helpers";
@@ -16,7 +18,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // message above it, at 320px with 200% text, with its sheet or page scrolled
 // to the end and partway, and at 1280px. Where a button has others next to
 // it, they stay put as well, also at 768px and with 150% and 200% text, on a
-// first press too.
+// first press too. So do a running import's, while one reads "Checking…"
+// (USE-393).
 //
 // Each request is held in the page, so the wait lasts as long as the test
 // needs, and answered there as the server or the proxy answers it: nothing
@@ -107,17 +110,22 @@ type Answer = "busy" | "lost" | "real" | { status: number; body?: unknown };
 /**
  * `again.hold(what)`: the next request that changes something, a server
  * function's ("action") or one whose address holds `what`, waits for
- * `again.answer`. `again.watch(place)`: reads `place` at every change of the
+ * `again.answer`. So does the next question whether the tab is still signed
+ * in, for `SESSION_CHECK_PATH`. `again.uploads(how)`: from now on an import's
+ * uploads never end ("wait"), or fail at once, each try as the one before
+ * ("fail"). `again.watch(place)`: reads `place` at every change of the
  * page and in every frame, until `again.watched()` returns each different
  * thing it read.
  */
 const KIT = `(() => {
   const real = window.fetch.bind(window);
-  let holding = null, held = null, seen = null, watching = null;
+  let holding = null, held = null, seen = null, watching = null, uploads = null;
   window.fetch = (input, init) => {
     const method = init?.method ?? input.method ?? "GET";
     const action = new Headers(init?.headers).has("next-action");
-    const wanted = holding !== null && method !== "GET" && method !== "HEAD" && (holding === "action" ? action : String(input.url ?? input).includes(holding));
+    const asks = method === "GET" || method === "HEAD";
+    const wanted = holding !== null && asks === (holding === ${JSON.stringify(SESSION_CHECK_PATH)}) && (holding === "action" ? action : String(input.url ?? input).includes(holding));
+    if (!wanted && uploads !== null && !asks && String(input.url ?? input).includes("/api/capture")) return uploads === "wait" ? new Promise(() => {}) : Promise.resolve(Response.json({}, { status: 500 }));
     if (!wanted) return real(input, init);
     holding = null;
     return new Promise((resolve, reject) => { held = { action, resolve, reject, go: () => resolve(real(input, init)) }; });
@@ -125,6 +133,7 @@ const KIT = `(() => {
   window.again = {
     hold(what) { holding = what; },
     isHeld: () => held !== null,
+    uploads(how) { uploads = how; },
     answer(how) {
       const { action, resolve, reject, go } = held;
       held = null;
@@ -662,6 +671,69 @@ describe("a busy button with others next to it keeps its size, so none of them m
     );
     await answer(tab, "lost");
     await appears(tab, /^Send a new code$/);
+  }, 60_000);
+});
+
+// "Checking…" is wider than "Resume" and "Try now", and narrower than "Try 9 again".
+describe("a running import's buttons stay where they are while one of them reads 'Checking…' (USE-393)", () => {
+  const WIDE = BESIDE.filter(({ width }) => width >= 768);
+  const FIRST = /^(Pause|Resume|Try now|Checking…)$/;
+  const FAILED = /^(Try \d+ again|Checking…)$/;
+  const goesOn: Answer = { status: 204 };
+
+  /** An import of so many images, started: no image reaches the server. */
+  async function importing(count: number, uploads: "wait" | "fail"): Promise<ChromeTab> {
+    const tab = await openAt({ ...PLACES["the import page, Import 1 image"], path: "/import", who: () => user });
+    // The waits between a file's tries go by at once.
+    await tab.run(`(() => {
+      const wait = window.setTimeout.bind(window);
+      window.setTimeout = (run, ms, ...rest) => wait(run, ${JSON.stringify(RETRY_WAITS_MS)}.includes(ms) ? 0 : ms, ...rest);
+      return true;
+    })()`);
+    await choose(count)(tab);
+    await tab.run(`(again.uploads(${JSON.stringify(uploads)}), again.hold("/api/imports"))`);
+    await press(tab, /^Import \d+ images?$/);
+    // Not analyzed, so the server isn't asked how reading goes.
+    await answer(tab, { status: 201, body: { skipAi: true } });
+    return tab;
+  }
+
+  it("Resume and Try now, and from 768px Cancel import has one place whatever they say", async () => {
+    const tab = await importing(20, "wait");
+    await appears(tab, /^Pause$/);
+    for (const window of [WINDOWS[0], ...WIDE]) {
+      const at = window.name;
+      const rows: Record<string, Box[]> = {};
+      const read = async (label: string) => {
+        await appears(tab, new RegExp(`^${label}$`));
+        rows[label] = (await tab.run(rowOf(FIRST))) as Box[];
+      };
+      await press(tab, /^Pause$/);
+      await appears(tab, /^Resume$/);
+      await setWindow(tab, window, FIRST);
+      await read("Resume");
+      await rowStaysPut(tab, `${at}, Resume`, { button: FIRST, sends: SESSION_CHECK_PATH });
+      await answer(tab, goesOn);
+      await read("Pause");
+      await tab.run(`window.dispatchEvent(new Event("offline"))`);
+      await read("Try now");
+      await rowStaysPut(tab, `${at}, Try now`, { button: FIRST, sends: SESSION_CHECK_PATH });
+      await answer(tab, goesOn);
+      await appears(tab, /^Pause$/);
+      // The lines above the buttons aren't the same in each state, so only their places across are.
+      const across = Object.entries(rows).map(([label, row]) => ({ label, row: row.map(({ left, width, height }) => ({ left, width, height })) }));
+      if (window.width >= 768) expect({ at, across }).toEqual({ at, across: across.map(({ label }) => ({ label, row: across[0].row })) });
+    }
+  }, 60_000);
+
+  it.each([1, 20])("Try %i again", async (count) => {
+    const tab = await importing(count, "fail");
+    for (const window of [WINDOWS[0], ...WIDE]) {
+      await appears(tab, new RegExp(`^Try ${count} again$`));
+      await setWindow(tab, window, FAILED);
+      await rowStaysPut(tab, window.name, { button: FAILED, sends: SESSION_CHECK_PATH });
+      await answer(tab, goesOn);
+    }
   }, 60_000);
 });
 

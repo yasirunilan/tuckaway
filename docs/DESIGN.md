@@ -1222,7 +1222,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
   * **In a sheet, the heading and the sheet's top edge stay too.** On a phone a sheet is pinned to the bottom of the screen, so without the kept space a message that goes would leave the button in place and drop everything above it. From 768px the sheet is centred, and both would move by half. A sheet that the answer closes keeps the space as it slides out.
   * **A line that says what couldn't be read doesn't go.** Above "Try again" in Settings and on the import page it is still true during the wait, so the same line stays, in the same words and colour, until the answer.
   * **A button with others next to it keeps its size.** On the delete-account and import pages the buttons stand side by side from 768px, each as wide as its label, and under each other on a phone. Until the answer, the pressed button stays as wide and as tall as it was, with its busy label in the middle. The buttons next to it keep their size too, also when the countdown on "Send a new code" ends meanwhile.
-  * **Not covered yet: a running import's "Resume", "Try now" and "Try 9 again"** (USE-393). They turn into "Checking…", which has another width, so from 768px the button beside them moves sideways.
+  * **A running import's first button is always as wide as "Checking…"** (USE-393). "Pause", "Resume" and "Try now" are narrower, so from 768px the button has room for "Checking…" whatever it says, with its label in the middle, and "Cancel import" beside it never moves sideways. "Try 9 again" keeps its size, as the buttons above do.
   * **A message below the button isn't covered,** such as the item page's "Check now" or sign-in's "Send a new code". It can go at the press: the button and what is above it don't move.
   * **The first exception: what the press changes on purpose still shows at once,** such as "Save" adding a tag still typed in the edit sheet (USE-50).
   * **The second exception: the security check's box.** It shows above the button only when the check needs the person, so no space is kept for it ([Security check (USE-103)](#security-check-use-103)).
@@ -3516,7 +3516,7 @@ Not in the add sheet: the sheet is for one thing at a time, and a second image b
 | Counts (Running, Paused, Finished) | 12px below the bar. New component, see below |
 | Notes | 16px below. Quiet lines: 16px icon, 8px gap, `meta` `muted`, 8px between lines |
 | Switch (Start, Chosen) | 24px below the paragraph. The settings-row Switch (Components), at least 56px tall |
-| Buttons | 24px below the last element above. Phone: stacked, full width, 12px apart, primary first. From 768px: side by side, as wide as their labels plus 20px side padding, 12px apart, left aligned |
+| Buttons | 24px below the last element above. Phone: stacked, full width, 12px apart, primary first. From 768px: side by side, as wide as their labels plus 20px side padding, 12px apart, left aligned. A running import's first button is always as wide as "Checking…" |
 | Lists (failures) | 32px below the buttons. Section label in `label` `muted`, as "Recent" on home, then rows 8px below |
 | Bottom padding | 40px plus the safe area |
 
@@ -9204,7 +9204,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
-- When the app moves focus, it does so in the same task as the change, before anything is painted (USE-240, USE-251). So focus never rests on the page in between, where a screen reader could land. The rule is for every screen; each screen's design says where focus goes.
+- When the app moves focus, it does so in the same task as the change, before anything is painted (USE-240, USE-251). So focus never rests on the page in between, where a screen reader could land. The rule is for every screen; each screen's design says where focus goes. An exception: when Back or Forward shows home again, focus reaches its place a moment after home is drawn ([Focus when home is shown again (USE-188)](#focus-when-home-is-shown-again-use-188)).
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.

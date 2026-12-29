@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { keptLabel, keptText, shownText } from "../../tests/kept-space";
 
-import { KeptMessage, KeptSize } from "./kept-message";
+import { KeptMessage, KeptSize, SizedAs } from "./kept-message";
 import { TextField } from "./text-field";
 
 // A message's space, kept while the button below it waits for an answer
@@ -144,6 +144,23 @@ describe.each([
     expect(pressed().textContent).toBe("Send");
     to(false, "Send");
     expect(pressed().innerHTML).toBe("Send");
+  });
+});
+
+describe("a button as wide as its widest label", () => {
+  it("has that label's room whatever it says, and says only its own", () => {
+    const element = (label: string) => {
+      const props = { label: "Checking…", children: label };
+      return createElement("button", { type: "button" }, createElement(SizedAs, props));
+    };
+    const view = render(element("Pause"));
+    const button = screen.getByRole("button");
+    for (const label of ["Pause", "Checking…", "Resume"]) {
+      view.rerender(element(label));
+      expect(keptLabel(button)).toBe("Checking…");
+      expect(button.textContent).toBe(label);
+      expect(screen.getByRole("button", { name: label })).toBe(button);
+    }
   });
 });
 
