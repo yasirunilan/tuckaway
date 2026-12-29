@@ -301,11 +301,16 @@ if (how === "answer" || how === "answer-then-exit") {
     }
   };
   const warnings = () => warned.mock.calls.map((args) => args.join(" "));
-  /** Nothing of `start` runs, and its profile folder is gone. */
-  const goneEntirely = (start: Start) => {
-    expect(alive(start.pid)).toBe(false);
-    if (start.helper !== null) expect(alive(start.helper)).toBe(false);
-    expect(existsSync(start.profile)).toBe(false);
+  /**
+   * Nothing of `start` runs, and its profile folder is gone. A killed helper is
+   * no child of this process, so its id lasts until the system collects it, a
+   * moment after launchChrome's own look for it by command line finds nothing.
+   * One left running lasts far longer than this waits.
+   */
+  const goneEntirely = async ({ pid, helper, profile }: Start) => {
+    expect(alive(pid)).toBe(false);
+    if (helper !== null) await vi.waitFor(() => expect(alive(helper)).toBe(false), { timeout: 5_000 });
+    expect(existsSync(profile)).toBe(false);
   };
 
   it("starts Chrome once, and says nothing, when it answers", async () => {
@@ -327,7 +332,7 @@ if (how === "answer" || how === "answer-then-exit") {
     expect(starts()).toHaveLength(2);
     const [first, second] = starts();
     expect(first.helper).not.toBeNull();
-    goneEntirely(first);
+    await goneEntirely(first);
     expect(second.profile).not.toBe(first.profile);
     expect(existsSync(second.profile)).toBe(true);
     expect(chrome.version).toBe("Made-up/1");
@@ -357,7 +362,7 @@ made-up Chrome, start 2
 `,
     });
     expect(starts()).toHaveLength(2);
-    for (const start of starts()) goneEntirely(start);
+    for (const start of starts()) await goneEntirely(start);
     expect(warnings()).toHaveLength(1);
     expect(readdirSync(temp)).toEqual([]);
   });
