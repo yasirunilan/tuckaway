@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
+import { UNREADABLE_TITLE } from "@/lib/items/summary";
+
 import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
@@ -25,9 +27,11 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - sign-in, its code step and "Create an account" start with the 48px app
 //   icon, 6rem from the top, the wordmark 1rem below it and the tagline
 //   0.5rem below that, all at the same place on each step.
-// 200% text is the root at 200%, as the design's renders were made. Needs
-// `pnpm build`, the local stack, and Google Chrome or Chromium (README,
-// "Checks").
+// 200% text is the root at 200%, as the design's renders were made. The pages
+// with the top bar are drawn by an app with this run's made-up main key, so
+// that home's rows and the item page are the account's saved items, not items
+// that can't be read (USE-274). Needs `pnpm build`, the local stack, and
+// Google Chrome or Chromium (README, "Checks").
 
 const SHARED = inject("builtApp");
 const OPEN_SIGN_UPS = { SIGN_UPS: "open", TERMS_URL: "https://example.com/terms", PRIVACY_URL: "https://example.com/privacy", TERMS_VERSION: "2026-12-01" };
@@ -40,21 +44,23 @@ const TILE = "rgb(47, 93, 80)";
 const MARK = "rgb(250, 247, 242)";
 // The focus ring's colour in each theme: `accent`.
 const ACCENT: Record<Theme, string> = { light: "rgb(47, 93, 80)", dark: "rgb(143, 199, 180)" };
+const NOTE = "Made-up note for the item page";
 const HOME_LINK = `header a[aria-label="Tuckaway, home"]`;
 
+let app: BuiltApp;
 let open: BuiltApp;
 let chrome: Chrome;
 let user: SessionUser;
 let item: string;
 
 beforeAll(async () => {
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
   open = await startBuiltApp(OPEN_SIGN_UPS);
   const made = await createUserWithData("app-icon");
-  // One item, for its page's top bar. The shared app has its own made-up
-  // key, so the item shows as one that can't be shown, under the same bar.
+  // One item, for its page's top bar.
   const { data, error } = await admin
     .from("items")
-    .insert(await sealedItem({ user_id: made.id, kind: "note", user_note: "Made-up note", skip_ai: true }))
+    .insert(await sealedItem({ user_id: made.id, kind: "note", user_note: NOTE, skip_ai: true }))
     .select("id")
     .single();
   if (error || !data) throw new Error(`the item: ${error?.message}`);
@@ -74,6 +80,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
+  app?.stop();
   open?.stop();
   if (user) await deleteUser(user);
 });
@@ -83,7 +90,7 @@ async function phone(signedOut = false): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
   await inTheme(tab, "light");
-  if (!signedOut) await tab.setCookies(SHARED, user.jar);
+  if (!signedOut) await tab.setCookies(app.base, user.jar);
   return tab;
 }
 
@@ -238,9 +245,14 @@ describe("the top bar (USE-315, USE-273)", () => {
     ["the share page", () => "/share", null],
   ];
 
-  it.each(PAGES)("on %s: the icon before the name, the ring whole, and nothing cut off, at 320px in both themes at 100% and 200% text", async (_page, path, action) => {
+  it.each(PAGES)("on %s: the icon before the name, the ring whole, and nothing cut off, at 320px in both themes at 100% and 200% text", async (page, path, action) => {
     const tab = await phone();
-    await tab.open(`${SHARED}${path()}`, { until: `!!document.querySelector(${JSON.stringify(HOME_LINK)}) && document.fonts.status === "loaded"` });
+    await tab.open(`${app.base}${path()}`, { until: `!!document.querySelector(${JSON.stringify(HOME_LINK)}) && document.fonts.status === "loaded"` });
+    // The item page is the saved note's own, and home has its row: neither is drawn as an item that can't be read.
+    if (path() === "/" || path() === `/items/${item}`) {
+      await tab.waitFor(`document.body.innerText.includes(${JSON.stringify(NOTE)})`, `the saved note on ${page}`);
+      expect(await tab.run(`document.body.innerText.includes(${JSON.stringify(UNREADABLE_TITLE)})`), `an item that can't be read, on ${page}`).toBe(false);
+    }
     for (const theme of THEMES) {
       await inTheme(tab, theme);
       for (const size of SIZES) {

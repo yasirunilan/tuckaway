@@ -224,7 +224,9 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * labels in sentence case, larger titles and headings, and serif section headings in Settings (USE-314);
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
+  * the AI note's block and the ways to save on the empty home and `/guide` (USE-316), and the magnifier on search's reason line (USE-317);
   * moments 4 and 5 for every other sheet (USE-332);
+  * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
   * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
@@ -265,7 +267,7 @@ The owner's choice keeps accessibility as it is: TalkBack, large text, focus, co
 | Token | Use | Light | Dark |
 |---|---|---|---|
 | `tile` | A link's site tile (USE-323) | `#EDE6DA` | `#2E2924` |
-| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home (USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
+| `accent-tint` | Tag chips (USE-321); the AI note block on the empty home and on `/guide` (built in USE-316); the first moment of a row that has just arrived (USE-312); the circle behind the share page's "Saved" check (built in USE-325) | `#E4EEE9` | `#24352F` |
 
 In dark, `tile` and `sunken` are the same colour. A link's tile and an image's placeholder then differ by what is in them, a letter or the image icon. That is enough, because neither one is a status.
 
@@ -404,7 +406,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | The tag chip | USE-321 | Nothing moves |
 | The Save pill's shape | USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
-| A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
+| A swiped row settling (moment 13) | Built in USE-318 | It follows the finger, then goes to where it settles at once |
 | Labels and headings | Built in USE-314 | Nothing moves |
 
 **Top bar** (built in USE-315).
@@ -619,8 +621,8 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The date groups (A4, USE-319). "Recent" goes.
 * "Show more" as a 3.25rem outlined button, and the Save button as a pill (USE-320).
 
-**Empty home: the guide** (USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
-* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding.
+**Empty home: the guide** (built in USE-316; [First screen: ways to save (USE-107)](#first-screen-ways-to-save-use-107)). The same on home and on `/guide`.
+* The AI note sits on an `accent-tint` block, with 10px corners and 16px padding. Both are in px, so they don't grow with the text.
   * Its 16px icon is in `accent`.
   * Line 1 stays an `h3` (an `h2` on `/guide`), in `label` weight 500, `foreground`. A's render 02 leaves line 1 out; it stays.
   * Line 2 stays in `body-sm`, `muted`. Its links stay `accent` and underlined.
@@ -628,7 +630,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
   * This replaces "No box and no colour" in the guide's section 3.
 * **Each way is a step of its own.** The three rows keep their order, words, icons and hairlines (above the first, between them and below the last). Each row's top and bottom padding grows from 16px to **20px**, and its icon from 20px to **22px**, so each step stands apart. The text column keeps its 12px gap from the icon. The buttons are 3.25rem outlined, with 10px corners (USE-320).
 * When the text column would be narrower than 200px, the icon moves above the heading, as today.
-* **Not measured:** whether row 1's button still fits the first screen at 390×844 with the block and the taller rows. It did without them. USE-316 checks it. If it doesn't fit, the rows' padding goes back to 16px first, then the block's padding drops to 12px.
+* **Measured in USE-316:** at 390×844 row 1's button still shows on the first screen without scrolling, with the block's 16px and the rows' 20px. In the longest state it ends 616px from the top on home and 600px on `/guide`, so neither padding was reduced.
 
 **Add sheet.**
 * The sheet with its handle (A3).
@@ -636,9 +638,9 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 * The "Don't analyze" switch row sits in its block (A3), where the row is today: 16px below "Choose an image" or the picture, with Save 16px below the block. The label, the helper line and the switch keep their places inside it, and the helper line wraps inside the block at 320px with 200% text.
 * While "Saving…" shows, the block is `aria-disabled` with its switch and does nothing, as the row is today.
 
-**Search** (USE-317).
+**Search.** The reason line is built in USE-317.
 * The pill, and the count line as a label (A3).
-* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart. The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
+* **The reason line** ("Found in your note", "Similar in meaning") gets a 16px magnifier, the app's search icon, in `muted`, before its words, 6px apart (0.375rem, as the icons in the metadata line). The icon sits on the first line of the words, centred on it, and the words wrap beside it, not under it.
   * The same icon for every reason. The words say which reason it is.
   * The line moves 4px below the metadata line (was 2px).
   * Its words and their colour, `muted`, stay, so its contrast is today's: 5.6 to 1 in light and 6.9 in dark.
@@ -753,7 +755,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
-| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | Built in USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312, and the share page's circle in USE-325 |
 | 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 
@@ -815,12 +817,12 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 9 | USE-321 | The item page | A3's tag chip; A5's item page | Yes | USE-201, USE-226 |
 | 10 | USE-315, built | The logo tile and the gear in the top bar, and the tile on sign-in | A3's top bar; A5's sign-in | Yes | – |
 | 11 | USE-322 | Each "Don't analyze" switch in its own block | A3's block; A5's add sheet, Settings and import page | Yes. The owner's heading is in A8 | USE-162, USE-226; USE-311, for the add sheet |
-| 12 | USE-316 | The empty home | A5's empty home | Yes | – |
-| 13 | USE-317 | Search's reason line | A5's search | Yes | – |
+| 12 | USE-316, built | The empty home | A5's empty home | Yes | – |
+| 13 | USE-317, built | Search's reason line | A5's search | Yes | – |
 | 14 | USE-325, built | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
 | Later | USE-332 | The six other sheets move as the add sheet does. **Built** | Moments 4 and 5; "Which sheets move" | No | USE-311 |
 | Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
-| Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
+| Later | USE-318 | A swiped row settles. **Built** | Moment 13 | No | USE-214 |
 | Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
 
 * After USE-320 and again after USE-323, run the checks of USE-184, USE-258 and USE-297 again. "Show more", "Try again" and the rows get taller, though the rules and the Save button don't change.
@@ -1079,7 +1081,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is. It leaves as it was at its last moment open: since USE-172 Save closes it at the tap, so it leaves reading "Save", with what was in it, and only a sheet that came back to copy first leaves reading "Saving…", after its own Save (USE-172 section 6).
   - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
-  - **A swiped row** (USE-214) settles open or closed in 150ms, `ease-out`: the one length and curve outside the tokens, until USE-318 gives it the 180ms `ease-arrive` of moment 13.
+  - **A swiped row** (USE-214, USE-318) follows the finger exactly. When the finger lifts, it settles open or closed over 180ms `ease-arrive`.
   - The pending spinner turns once a second.
   - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, a swiped row settles at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
@@ -1990,7 +1992,7 @@ No search box and no section label, as in today's empty state. The top bar and t
 
 ### 2. The rows
 
-Each row: 16px top and bottom padding. On the left, a 20px icon in `muted`, top-aligned with the row's heading. 12px gap. Then the text column:
+Each row: 20px top and bottom padding (was 16px before USE-316). On the left, a 22px icon in `muted` (was 20px), top-aligned with the row's heading. 12px gap. Then the text column:
 
 | Part | Style |
 | -- | -- |
@@ -2033,7 +2035,7 @@ When the text column would be narrower than 200px (320px at 200% text), the icon
 
 ### 3. The AI note
 
-The done line's pattern: a 16px icon, aligned with line 1, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. No box and no colour. Line 1 is an `h3`.
+The done line's pattern: a 16px icon, centred on line 1's first line, then an 8px gap. Line 1 is in `label` weight 500, `foreground`. Line 2 sits 4px below line 1's text, in `body-sm` `muted`. Line 1 is an `h3`. Since USE-316 the note sits on an `accent-tint` block with 10px corners and 16px padding, and its icon is in `accent`. The padding and the gap are in px, so at 200% text the words have the room.
 
 | Line 1 | What's sent to an AI provider |
 | -- | -- |
@@ -2081,11 +2083,11 @@ Line 2 by state. Bracketed words are links. Since USE-175 (18 December 2026), "N
 
 ### 7. Phone, desktop, 320px, 200% text and dark theme
 
-* **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search. In any state it is 3 to 6 lines. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
-* **320px.** The column is 272px, and each row's text column is 240px. Every sentence wraps, and nothing scrolls sideways.
-* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays aligned with line 1.
+* **390px.** The column is 342px. The heading, the paragraph, the AI note and row 1 with its button fit in the first screen of an 844px-tall phone. While the deployment has a privacy policy address, the note's line 2 alone is 6 lines in every state that mentions search, or 7 when the setting isn't known. Rows 2 and 3 don't have to fit in the first screen. The floating Save button sits over the space at the bottom, not over a button.
+* **320px.** The column is 272px, and each row's text column is 238px. Every sentence wraps, and nothing scrolls sideways.
+* **200% text.** The side margins grow with the text, as the empty state's do. At 320px the column is 224px, so the icon moves above each row's heading (section 2). Buttons grow and never clip their labels. Icons keep their size. The AI note's icon stays centred on line 1's first line.
 * **Desktop.** The 640px column. Buttons are as wide as their labels. The Save button is in the top bar, and row 2's button opens the 480px dialog.
-* **Dark theme.** Tokens only. The sentences and line 2 are `muted` `#A99F92`, 6.9 to 1. The links are `accent` `#8FC7B4`, 9.4 to 1. Hairlines are `border` `#3A342D`.
+* **Dark theme.** Tokens only. The sentences are `muted` `#A99F92`, 6.9 to 1. On the AI note's block, line 2 is 4.96 to 1 and its links, `accent` `#8FC7B4`, are 6.8 to 1. Hairlines are `border` `#3A342D`.
 
 ### 8. Do not approximate
 
@@ -2997,7 +2999,7 @@ The section label is the same element and style as "Recent": an `h2` in `label` 
 
 ### Why a row matched
 
-A third line in the row, under the metadata line with a 2px gap: `meta` size (13px), colour `muted`, plain text, no icon. It wraps. It is part of the row's text, so a screen reader reads it after the metadata.
+A third line in the row, under the metadata line with a 4px gap (was 2px before USE-317): `meta` size (13px), colour `muted`, plain text after a 16px magnifier in `muted`, the same for every reason. The icon is 6px before the words, centred on their first line, and is hidden from screen readers. The words wrap beside it, never under it. It is part of the row's text, so a screen reader reads it after the metadata.
 
 Rules, applied in this order:
 
@@ -3099,7 +3101,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 - No "Show more", paging or automatic loading in results.
 - The 300 ms wait before "Searching…" shows, and the 400 ms pause before a search starts, are both kept.
 - The content on screen is never dimmed or replaced by skeletons while searching.
-- The reason line is words in `muted`; it is never a chip, a badge or an icon.
+- The reason line is words in `muted`, after the magnifier (USE-317); it is never a chip or a badge, and the icon never says which reason it is.
 
 ### Decided
 
@@ -4414,11 +4416,12 @@ Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`
 | A touch starts within 24px of the screen's left or right edge | Never a row swipe. On a phone with gesture navigation it is Android's Back |
 | A touch starts within 150ms after the page last scrolled | It only stops the list. It never becomes a swipe |
 | The first 10px of movement | Decide the touch, once: a swipe when the movement so far is toward the row's start (left) and at least twice as far sideways as up or down. Anything else is a scroll or nothing, and the row does not move again during that touch |
+| A touch that sets off more sideways than up or down | Never scrolls the page, whether or not it becomes a swipe, and the next tap works at once (USE-318) |
 | Swiping | The Delete comes in from the row's end edge, its leading edge under the finger, over the row's end. It stops at its full width: no further travel and no full-swipe action. The row's pressed fill goes |
 | Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
 | Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |
 | A flick | Let go while moving at 0.5px per millisecond or faster, over the last 100ms: toward the start opens the row and toward the end closes it, however much shows |
-| Settling | 150ms, ease-out, until USE-318 makes it 180ms `ease-arrive` (look A's moment 13). With reduced motion, at once |
+| Settling | 180ms, `ease-arrive` (look A's moment 13, USE-318). With reduced motion, at once |
 | A second finger, or the system takes the touch | The swipe ends and the row closes |
 | A touch that became a swipe | Never opens the item, even if it ends where it started |
 | A tap (under 10px of movement) | Opens the item, as today |
@@ -4429,7 +4432,7 @@ An open row is swiped closed the same way, toward its end.
 ### An open row
 
 - **One at a time.** A swipe on another row closes the open one at once.
-- **What closes it,** with the 150ms slide (at once with reduced motion):
+- **What closes it,** with the 180ms slide (at once with reduced motion):
   - a swipe toward the row's end, by the half-way and flick rules above;
   - a tap anywhere except its Delete. A tap on a row, the open one included, only closes it. A tap on another control (the search box, "Show more", "Settings", the wordmark) closes it and also does what that control does;
   - the page scrolling;
@@ -4490,7 +4493,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 |---|---|---|
 | The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
 | Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
-| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
+| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline); if neither shows, as when the last row above "Couldn't load your items" goes, home's heading "Saved items" (USE-188) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
 | A failure, Tuckaway being busy included, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region. When busy, it is B30 (USE-226) |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
 | The row goes while its Delete has focus and no sheet is open: a delete that an item page left running finishes, or home reads its list again | As for any row that is gone (USE-188, rule 3): the link of the row now in its place, else the row above, else the empty state's heading or the "No matches" heading | After a delete, "Item deleted." once. Otherwise nothing |
@@ -4541,7 +4544,7 @@ Every other row has it: ready, pending, failed, not analyzed, an image whose pic
 ### Reduced motion
 
 - The Delete still follows the finger while it moves: that is the owner's own movement, like scrolling.
-- When the finger lifts, the row opens or closes at once, without the 150ms slide.
+- When the finger lifts, the row opens or closes at once, without the 180ms slide.
 - In every mode, keyboard focus opens and closes a row at once, and the desktop icon, the floating Save button and a deleted row show and go at once. The sheet and its scrim fade in and out over 100ms with no slide, as every sheet does (USE-332).
 
 ### Phone, desktop, 320px, 200% text and dark theme
@@ -7198,7 +7201,7 @@ Header, paragraph, "Delete item". Nothing else.
 - **The confirmation** is Delete's, with one change: its title line reads "This item can't be shown", as the `h1` does. Its paragraph, pending line and provider line keep their own rules, and so do its answers and what happens after deleting.
 - **Tab title:** "Saved item · Tuckaway", as for every item.
 - **Unchanged:** loading, "Couldn't load this item", "Page not found", signed out and the out-of-date notice. "Couldn't load this item" is a fault to try again. This state is not, and the two share no words.
-- **A reply that brings the item back in this state** (after "Check now", "Try again", "Analyze this", or the read after a save): the page redraws as above, an open edit sheet closes and keeps nothing, and focus goes to the `h1` (tabindex -1, no visible outline), which is read out. Nothing else is announced.
+- **A reply that brings the item back in this state** (after "Check now", "Try again", "Analyze this", or the read after a save): the page redraws as above, an open edit sheet closes and keeps nothing, and focus goes to the `h1` (tabindex -1, no visible outline), which is read out. Nothing else is announced. If "Delete this item?" is open, it stays open and keeps focus, so focus doesn't go to the `h1`, and its title line becomes "This item can't be shown". A delete that is out still says "Deleting…", and its answer lands there as on any item page (USE-376).
 
 ### 3. Export, the Done screen
 

@@ -2,7 +2,7 @@
 // the app; none are loaded from another site. All are decorative: the words
 // next to an icon carry the meaning.
 
-type IconProps = { size?: 16 | 20 | 24; className?: string };
+type IconProps = { size?: 16 | 20 | 22 | 24; className?: string };
 
 function Icon({ size = 16, className, children }: IconProps & { children: React.ReactNode }) {
   return (
