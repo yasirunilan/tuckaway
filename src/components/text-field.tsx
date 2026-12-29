@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 
 import { ClockIcon, ErrorIcon, InfoIcon } from "./icons";
+import { KeptSpace, useKept } from "./kept-message";
 import { LateAlert } from "./late-alert";
 
 /** A field that can be refused says which answer its error came with, so that the same words are said again after another press (`LateAlert`). */
@@ -29,6 +30,12 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    * field is not marked invalid.
    */
   info?: string;
+  /**
+   * The button below waits for an answer. A message that went at the press
+   * keeps its space until then, and the helper doesn't come back in it
+   * (USE-241).
+   */
+  waiting?: boolean;
   inputClassName?: string;
 } & FieldError;
 
@@ -64,14 +71,29 @@ export function withAddressBreaks(message: string): ReactNode[] {
   });
 }
 
+type FieldMessageProps = { look: "refused" | "notice" | "info"; text: string };
+
+/** The message under a field: its icon and colour say what kind of answer it is. */
+function FieldMessage({ look, text }: FieldMessageProps) {
+  const Icon = { refused: ErrorIcon, notice: ClockIcon, info: InfoIcon }[look];
+  const tone = { refused: "text-danger", notice: "text-pending", info: "text-foreground" }[look];
+  return (
+    <p data-fade-in className={`flex items-start gap-2 text-label ${tone}`}>
+      <Icon className="mt-0.5" />
+      <span className="min-w-0 wrap-break-word">{withAddressBreaks(text)}</span>
+    </p>
+  );
+}
+
 /**
  * The text field of docs/DESIGN.md: label above, helper, error or notice
  * below. `error` replaces the helper text and turns the border red.
  */
-export function TextField({ id, label, helper, error, answer, notice, refusal, info, inputClassName, ...props }: TextFieldProps) {
+export function TextField({ id, label, helper, error, answer, notice, refusal, info, waiting = false, inputClassName, ...props }: TextFieldProps) {
   const noteId = `${id}-note`;
   const refused = error || refusal;
-  const message = refused || notice || info;
+  const message: FieldMessageProps | null = refused ? { look: "refused", text: refused } : notice ? { look: "notice", text: notice } : info ? { look: "info", text: info } : null;
+  const kept = useKept(waiting, message);
   // The side padding is in px, not rem, so it does not double with the text
   // size: at 200% text on a 320px screen a 6-digit code still fits (USE-75).
   // One pixel less padding with the 2px border, so the text does not move. A
@@ -88,7 +110,7 @@ export function TextField({ id, label, helper, error, answer, notice, refusal, i
       </label>
       <input
         id={id}
-        aria-describedby={message || helper ? noteId : undefined}
+        aria-describedby={message || (helper && !kept) ? noteId : undefined}
         aria-invalid={error ? true : undefined}
         // The height is in rem so the field grows with the person's text size.
         className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
@@ -98,22 +120,15 @@ export function TextField({ id, label, helper, error, answer, notice, refusal, i
           no error when it appears. An error is said later, by the region below it (USE-362).
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
       <div id={noteId} role={message && !error ? "alert" : undefined} className="mt-2 empty:hidden">
-        {refused ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-            <ErrorIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{withAddressBreaks(refused)}</span>
-          </p>
-        ) : notice ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-            <ClockIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{withAddressBreaks(notice)}</span>
-          </p>
-        ) : info ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-            <InfoIcon className="mt-0.5" />
-            <span className="min-w-0 wrap-break-word">{withAddressBreaks(info)}</span>
-          </p>
-        ) : helper ? (
+        {/* Its own element, never the one an answer is drawn in. */}
+        {kept ? (
+          <KeptSpace>
+            <FieldMessage {...kept} />
+          </KeptSpace>
+        ) : null}
+        {message ? (
+          <FieldMessage {...message} />
+        ) : helper && !kept ? (
           <p className="text-meta text-muted">{helper}</p>
         ) : null}
       </div>

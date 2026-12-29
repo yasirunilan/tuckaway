@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { LateAlert } from "@/components/late-alert";
 import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -63,6 +64,21 @@ function ErrorLine({ children }: { children: ReactNode }) {
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>
+  );
+}
+
+/** Why the last press saved nothing. */
+function ProblemWords({ problem }: { problem: SaveProblem }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_EDIT_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
+    </>
   );
 }
 
@@ -460,19 +476,9 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : view.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : view.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_EDIT_TEXT}</BusyLine>
-                ) : view.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[view.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={busy} shown={quiet ? null : view.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={save} variant="primary" onClick={() => void saveIt()} aria-disabled={busy || undefined} className={BUSY}>
                 {busy ? "Saving…" : "Save"}

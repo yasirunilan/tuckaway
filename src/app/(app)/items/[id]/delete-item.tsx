@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { BUSY_DELETE_ITEM_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
@@ -63,6 +64,21 @@ function ErrorLine({ children }: { children: ReactNode }) {
       <ErrorIcon className="mt-0.5" />
       <span>{children}</span>
     </p>
+  );
+}
+
+/** Why the last press deleted nothing. */
+function ProblemWords({ problem }: { problem: NonNullable<Problem> }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_DELETE_ITEM_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
+    </>
   );
 }
 
@@ -347,19 +363,9 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : shown.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : shown.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_DELETE_ITEM_TEXT}</BusyLine>
-                ) : shown.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={shown.busy} shown={quiet ? null : shown.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={shown.busy || undefined} className={BUSY}>
                 {shown.busy ? "Deleting…" : "Delete"}

@@ -4,6 +4,7 @@ import type { FormEvent, KeyboardEvent, RefObject } from "react";
 
 import { Button, FOCUS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CopyIcon, WarningIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { TextField } from "@/components/text-field";
 import { BUSY_TOKEN_CREATE_TEXT, BUSY_TOKEN_REVOKE_TEXT } from "@/lib/auth/busy-words";
 import { isLabelProblem, type CreateError, type Focus, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
@@ -188,6 +189,7 @@ function CreateStep({ sheet, focus, act, onCreate }: { sheet: Extract<Sheet, { s
           helper="A name for the device that will use it, so you can tell your tokens apart."
           error={labelError}
           answer={focus}
+          waiting={sheet.busy}
           value={sheet.label}
           onChange={(event) => act({ type: "label", label: event.target.value })}
           readOnly={sheet.busy}
@@ -197,15 +199,19 @@ function CreateStep({ sheet, focus, act, onCreate }: { sheet: Extract<Sheet, { s
       <div className="mt-6">
         {/* Always present, so a screen reader announces an error when it appears. */}
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? (
-            <SignedOut />
-          ) : sheet.error === "review_account" ? (
-            <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
-          ) : sheet.error === "session_busy" ? (
-            <BusyLine>{BUSY_TOKEN_CREATE_TEXT}</BusyLine>
-          ) : sheet.error && !isLabelProblem(sheet.error) ? (
-            <ErrorLine>{CREATE_ERRORS[sheet.error]}</ErrorLine>
-          ) : null}
+          <KeptMessage waiting={sheet.busy} shown={isLabelProblem(sheet.error) ? null : sheet.error}>
+            {(error) =>
+              error === "signed_out" ? (
+                <SignedOut />
+              ) : error === "review_account" ? (
+                <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
+              ) : error === "session_busy" ? (
+                <BusyLine>{BUSY_TOKEN_CREATE_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>{CREATE_ERRORS[error]}</ErrorLine>
+              )
+            }
+          </KeptMessage>
         </div>
         <Button type="submit" variant="primary" aria-disabled={sheet.busy || undefined} className={BUSY}>
           {sheet.busy ? "Creating…" : "Create token"}
@@ -293,13 +299,17 @@ function RevokeStep({ sheet, label, act, onRevoke }: RevokeStepProps) {
       </p>
       <div className="mt-6">
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? (
-            <SignedOut />
-          ) : sheet.error === "session_busy" ? (
-            <BusyLine>{BUSY_TOKEN_REVOKE_TEXT}</BusyLine>
-          ) : sheet.error === "failed" ? (
-            <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine>
-          ) : null}
+          <KeptMessage waiting={busy} shown={sheet.error}>
+            {(error) =>
+              error === "signed_out" ? (
+                <SignedOut />
+              ) : error === "session_busy" ? (
+                <BusyLine>{BUSY_TOKEN_REVOKE_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine>
+              )
+            }
+          </KeptMessage>
         </div>
         <button
           type="button"

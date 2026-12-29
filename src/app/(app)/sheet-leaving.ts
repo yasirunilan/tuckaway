@@ -3,6 +3,8 @@
 import { useEffect, useLayoutEffect, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
 
+import { sameFields } from "@/lib/same-fields";
+
 /** How long a closing sheet slides down, and how long it fades with "Remove animations" on: `--motion-sheet-out` and `--motion-fast` in globals.css. */
 export const SLIDE_OUT_MS = 180;
 export const FADE_OUT_MS = 100;
@@ -97,10 +99,4 @@ export function useLeavingSheet<T extends object>(dialog: RefObject<HTMLDialogEl
 
 function reducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-}
-
-function sameFields(a: object, b: object): boolean {
-  const keys = Object.keys(a);
-  if (keys.length !== Object.keys(b).length) return false;
-  return keys.every((key) => Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }

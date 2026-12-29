@@ -5,6 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type F
 import { BUTTON_LINK, Button, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { TextField } from "@/components/text-field";
 import { BUSY_SECOND_STEP_TEXT, BUSY_SETUP_KEY_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -849,6 +850,7 @@ function AppCodeField({ value, field, answer, wrongs, againMessage, busy, select
         if (selectOnFocus) event.currentTarget.select();
       }}
       readOnly={busy}
+      waiting={busy}
       inputMode="numeric"
       autoComplete="one-time-code"
       autoCapitalize="none"
@@ -858,18 +860,24 @@ function AppCodeField({ value, field, answer, wrongs, againMessage, busy, select
   );
 }
 
-/** The error area above the primary button: empty until a request fails. */
-function ProblemArea({ problem, words }: { problem: CodeProblem | null; words: Record<CodeProblem, string> }) {
+/** The error area above the primary button: empty until a request fails. While the button waits, `busy`, a problem's space stays. */
+function ProblemArea({ problem, busy, words }: { problem: CodeProblem | null; busy: boolean; words: Record<CodeProblem, string> }) {
   return (
     // Always present, so a screen reader announces a problem when it appears.
     <div role="alert" className="mb-3 empty:hidden">
-      {problem ? <ErrorLine>{words[problem]}</ErrorLine> : null}
-      {problem === "signed_out" ? (
-        // A plain link, so the sign-in page loads as a new document.
-        <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-          Sign in again
-        </a>
-      ) : null}
+      <KeptMessage waiting={busy} shown={problem}>
+        {(said) => (
+          <>
+            <ErrorLine>{words[said]}</ErrorLine>
+            {said === "signed_out" ? (
+              // A plain link, so the sign-in page loads as a new document.
+              <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+                Sign in again
+              </a>
+            ) : null}
+          </>
+        )}
+      </KeptMessage>
     </div>
   );
 }
@@ -903,7 +911,7 @@ function CodeView({ sheet, focus, act, onSubmit, onGiveUp }: CodeProps) {
         />
       </div>
       <div className="mt-6">
-        <ProblemArea problem={sheet.problem} words={TURN_ON_PROBLEMS} />
+        <ProblemArea problem={sheet.problem} busy={busy} words={TURN_ON_PROBLEMS} />
         <Button id={FOCUS_IDS.primary} type="submit" variant="primary" aria-disabled={busy || undefined} className={BUSY}>
           {busy ? "Turning on…" : "Turn on"}
         </Button>
@@ -1005,7 +1013,7 @@ function OffView({ sheet, focus, activeTokens, act, onSubmit }: OffProps) {
         />
       </div>
       <div className="mt-6">
-        <ProblemArea problem={sheet.problem} words={TURN_OFF_PROBLEMS} />
+        <ProblemArea problem={sheet.problem} busy={busy} words={TURN_OFF_PROBLEMS} />
         <Button id={FOCUS_IDS.primary} type="submit" variant="primary" aria-disabled={busy || undefined} className={BUSY}>
           {busy ? "Turning off…" : "Turn off"}
         </Button>
