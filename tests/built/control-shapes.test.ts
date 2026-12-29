@@ -1,5 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
+import { PAGE_SIZE } from "@/lib/items/list";
+
 import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
 
@@ -12,7 +14,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // at 100% text in light, a 320px phone at 200% in dark, and a 1024px computer:
 // - every control is at least 48px tall and wide, but for links in a
 //   sentence, and the ring of each, focused in turn, shows whole on the
-//   screen and in its sheet;
+//   screen and in its sheet, also when Shift+Tab goes back up to one that is
+//   half above the screen;
 // - fields and buttons have 10px corners, and the search box and both Save
 //   buttons are pills;
 // - a text button's fill reaches 8px past its label, which stays in line with
@@ -33,7 +36,7 @@ const SCREENS = [
   { name: "a 320px phone, 200% text, dark", width: 320, percent: 200, theme: "dark" },
   { name: "a 1024px computer, 100% text, light", width: 1024, percent: 100, theme: "light" },
 ] as const;
-type Screen = (typeof SCREENS)[number];
+type Screen = { name: string; width: number; percent: number; theme: "light" | "dark" };
 const HEIGHT = 640;
 
 let app: BuiltApp;
@@ -200,6 +203,68 @@ describe("every control is at least 48px, and its focus ring shows whole", () =>
       })()`);
       expect([screen.name, ends]).toEqual([screen.name, [48, 48, 4, true]]);
     }
+  }, 90_000);
+});
+
+describe("the ring of a control that Shift+Tab goes back up to", () => {
+  let reader: SessionUser;
+  beforeAll(async () => {
+    const owner = await createUserWithData("controls-back");
+    // More than home's first page, so that it ends with "Show more".
+    for (let n = 1; n <= PAGE_SIZE + 1; n++) {
+      const { error } = await admin.from("items").insert(await sealedItem({ user_id: owner.id, kind: "note", user_note: `Made-up note ${n}`, skip_ai: true }));
+      if (error) throw new Error(`note ${n}: ${error.message}`);
+    }
+    await parkQueuedJobs(owner);
+    reader = await signIn(owner, { secure: true });
+  }, 90_000);
+  afterAll(async () => {
+    if (reader) await deleteUser(reader);
+  });
+
+  /** Tab, or Shift+Tab, as a keyboard presses it, and two frames for the page to settle. */
+  async function press(tab: ChromeTab, back: boolean) {
+    for (const type of ["rawKeyDown", "keyUp"]) await tab.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
+    await tab.run(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))`);
+  }
+
+  const LOGO = `document.querySelector('header a[aria-label="Tuckaway, home"]')`;
+  const LARGE_PHONE = { name: "a 412px phone, 100% text, light", width: 412, percent: 100, theme: "light" } as const;
+
+  it.each([...SCREENS, LARGE_PHONE])("shows whole when the control was half above the screen, on $name", async (screen) => {
+    const tab = await open(screen, "/", `document.querySelectorAll("main li a").length >= ${PAGE_SIZE}`, reader);
+    await tab.run(FAIL_SAVES);
+    await openSheet(tab, button("Save"));
+    await tab.run(`(document.getElementById("save-text").focus(), true)`);
+    await tab.send("Input.insertText", { text: "A made-up note that isn't saved" });
+    await tab.run(`(document.querySelector('dialog:modal button[type="submit"]').click(), true)`);
+    await tab.waitFor(`Boolean(${button("Discard")}) && ![...document.querySelectorAll("dialog")].some((one) => one.checkVisibility())`, "the row that wasn't saved, with the sheet gone");
+    // Room under the list, or its last control could never be scrolled up to the screen's top edge.
+    await tab.run(`(document.body.style.paddingBottom = "100vh", true)`);
+
+    const controls = [["Try again", button("Try again")], ["Discard", button("Discard")], ["Show more", button("Show more")], ["the logo", LOGO]];
+    const cut: [string, number][] = [];
+    for (const [words, control] of controls) {
+      // On to whatever comes after it, then the page is scrolled until its top half is off the screen, then back.
+      await tab.run(`(${control}.focus({ preventScroll: true }), true)`);
+      await press(tab, false);
+      const before = await tab.run(`(() => {
+        const box = ${control}.getBoundingClientRect();
+        window.scrollTo({ top: scrollY + box.top + box.height / 2, behavior: "instant" });
+        return { left: document.activeElement !== ${control}, above: ${control}.getBoundingClientRect().top < -20 };
+      })()`);
+      expect([words, before]).toEqual([words, { left: true, above: true }]);
+      await press(tab, true);
+      const { focused, ring, top } = (await tab.run(`(() => {
+        const style = getComputedStyle(${control});
+        const ring = style.outlineStyle === "none" ? 0 : parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth);
+        return { focused: document.activeElement === ${control}, ring, top: ${control}.getBoundingClientRect().top - ring };
+      })()`)) as { focused: boolean; ring: number; top: number };
+      expect([words, focused, ring]).toEqual([words, true, 4]);
+      // Chrome scrolls by whole pixels, so an edge can be up to half of one out.
+      if (top < -0.5) cut.push([words, top]);
+    }
+    expect(cut).toEqual([]);
   }, 90_000);
 });
 
