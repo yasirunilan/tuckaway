@@ -7,7 +7,7 @@ import { WARM_EVERY_MS, WARM_PATHS } from "@/lib/save/warm";
 
 import { bundleShareWorker } from "../../../scripts/build-share-worker.mjs";
 import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
-import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
+import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
 
 // The share worker as `pnpm build` writes it to public/sw.js, built here from
 // src/lib/share/worker/ by the same function, and run in a worker-like global
@@ -279,10 +279,18 @@ describe("pruning", () => {
     expect(old.id).not.toBe(next.id);
   });
 
-  it("drops a share dated in the future and anything that is not a share", async () => {
+  it("keeps a share dated up to a minute ahead", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    const ahead = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+    await cache.put(metaKey(ahead), Response.json({ id: ahead, receivedAt: NOW + MAX_AHEAD_MS }));
+    const next = await share(worker, { text: "new" });
+    expect(cache.paths()).toEqual([metaKey(ahead), metaKey(next.id)].sort());
+  });
+
+  it("drops a share dated further ahead and anything that is not a share", async () => {
     const cache = await worker.storage.open(SHARE_CACHE);
     const future = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
-    await cache.put(`${INBOX_PREFIX}${future}/meta`, Response.json({ id: future, receivedAt: NOW + 60_000 }));
+    await cache.put(metaKey(future), Response.json({ id: future, receivedAt: NOW + MAX_AHEAD_MS + 1 }));
     await cache.put("/somewhere/else", new Response("x"));
     await cache.put(`${INBOX_PREFIX}not-an-id/meta`, new Response("x"));
     const next = await share(worker, { text: "new" });
@@ -497,8 +505,8 @@ describe("the script that is built", () => {
     expect([...worker.listeners.keys()].sort()).toEqual(["activate", "fetch", "install"]);
   });
 
-  it("keeps a share for ten minutes, at most three of them, and starts a function at most once a minute", () => {
-    expect([MAX_AGE_MS, MAX_ENTRIES, WARM_EVERY_MS]).toEqual([10 * 60 * 1000, 3, 60_000]);
+  it("keeps a share for ten minutes, or dated up to a minute ahead, at most three of them, and starts a function at most once a minute", () => {
+    expect([MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, WARM_EVERY_MS]).toEqual([10 * 60 * 1000, 60_000, 3, 60_000]);
     expect(WARM_PATHS).toEqual({ capture: "/api/capture", upload: "/api/capture/upload" });
     expect([SHARE_CACHE, INBOX_PREFIX, MAX_FIELD_LENGTH]).toEqual(["tuckaway-share-v1", "/share/inbox/", 100_000]);
   });

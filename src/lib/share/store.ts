@@ -25,6 +25,8 @@ const HOME_PREFIX = "/share/home/";
 const UNTIL_HEADER = "x-tuckaway-until";
 export const MAX_ENTRIES = 3;
 export const MAX_AGE_MS = 10 * 60 * 1000;
+/** How far ahead of the clock a share may be dated and stay: the phone's clock may just have been put right. */
+export const MAX_AHEAD_MS = 60 * 1000;
 export const MAX_FIELD_LENGTH = 100_000;
 
 export const SHARE_PROBLEMS = ["several_files", "too_large", "unsupported_type", "too_long", "unreadable"] as const;
@@ -99,18 +101,44 @@ async function drop(cache: Cache, ids: Iterable<string>): Promise<void> {
 }
 
 /**
- * Drops held shares older than MAX_AGE_MS, dated in the future or unreadable,
- * and keeps the newest `keep` of the rest. A file without its description
- * goes too. What is kept to be saved later stays, as does what was added on
- * home until its time, and neither counts towards `keep`. `receivedAt` reads
- * when a share arrived from its description, and gives NaN for one that can't
- * be read.
+ * Stores a share that arrives: its description first, then its file. A
+ * cleaning can run between the two, a page's or another share's, and it drops
+ * a file with no description. In this order that is never the file of a share
+ * that is just arriving (USE-400).
+ *
+ * If the description is gone once the file is stored, at a sign-out, the file
+ * goes too. If either can't be stored, neither stays, and this throws.
  */
-export async function pruneShares(cache: Cache, now: number, keep: number, receivedAt: (description: unknown) => number): Promise<void> {
-  const held = await heldShares(cache, now);
+export async function storeShare(cache: Cache, id: string, description: object, file: File | null): Promise<void> {
+  try {
+    await cache.put(metaKey(id), new Response(JSON.stringify(description), { headers: { "content-type": "application/json" } }));
+    if (!file) return;
+    await cache.put(fileKey(id), new Response(file, { headers: { "content-type": file.type } }));
+    if (!(await cache.match(metaKey(id)))) await cache.delete(fileKey(id));
+  } catch (error) {
+    await drop(cache, [id]);
+    throw error;
+  }
+}
+
+/**
+ * Drops held shares older than MAX_AGE_MS, dated more than MAX_AHEAD_MS ahead
+ * or unreadable, and keeps the newest `keep` of the rest. A file without its
+ * description goes too: it was left behind (`storeShare`). What is kept to be
+ * saved later stays, as does what was added on home until its time, and
+ * neither counts towards `keep`. `receivedAt` reads when a share arrived from
+ * its description, and gives NaN for one that can't be read.
+ *
+ * The time is read from `clock` once every description has been. A share can
+ * arrive while they are read, and by an earlier time it would be dated ahead
+ * (USE-400).
+ */
+export async function pruneShares(cache: Cache, clock: () => number, keep: number, receivedAt: (description: unknown) => number): Promise<void> {
+  const held = await heldShares(cache, clock());
+  const now = clock();
   const live = [...held]
     .map(([id, description]) => [id, receivedAt(description)] as const)
-    .filter(([, at]) => Number.isFinite(at) && at <= now && now - at <= MAX_AGE_MS)
+    .filter(([, at]) => Number.isFinite(at) && at - now <= MAX_AHEAD_MS && now - at <= MAX_AGE_MS)
     .sort((a, b) => b[1] - a[1]);
   for (const [id] of live.slice(0, Math.max(0, keep))) held.delete(id);
   await drop(cache, held.keys());

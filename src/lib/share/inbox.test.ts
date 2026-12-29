@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { FakeCacheStorage } from "./fake-caches";
-import { clearInbox, deleteEntry, fileKey, isHeld, isShareId, markOpened, MAX_AGE_MS, metaKey, pruneInbox, readEntry, SHARE_CACHE } from "./inbox";
+import { clearInbox, deleteEntry, fileKey, isHeld, isShareId, markOpened, MAX_AGE_MS, MAX_AHEAD_MS, metaKey, pruneInbox, readEntry, SHARE_CACHE } from "./inbox";
 
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 const OTHER = "1c8e2b0d-3a5f-4d6e-9b7c-8a9b0c1d2e3f";
@@ -55,6 +55,18 @@ describe("reading a share", () => {
   ])("returns nothing for %s", async (_what, part) => {
     const { storage } = await withEntries([ID, part]);
     expect(await readEntry(storage.asCacheStorage(), ID)).toBeNull();
+  });
+
+  it("returns nothing for a picture whose file isn't there, whatever words came with it, and leaves its description", async () => {
+    const { storage, cache } = await withEntries([ID, { text: "shot.png", fileCount: 1, fileType: "image/png", fileSize: 3 }]);
+    expect(await readEntry(storage.asCacheStorage(), ID)).toBeNull();
+    expect(cache.paths()).toEqual([metaKey(ID)]);
+  });
+
+  it("returns a refused picture, whose file was never stored, so the page can say why", async () => {
+    const refused = { problem: "too_large", fileCount: 1, fileType: "image/png", fileSize: 60_000_000 };
+    const { storage } = await withEntries([ID, refused]);
+    expect(await readEntry(storage.asCacheStorage(), ID)).toEqual({ meta: meta(ID, refused), file: null });
   });
 
   it("returns nothing when there is no inbox", async () => {
@@ -117,7 +129,7 @@ describe("a share kept to be saved later", () => {
 
   it.each(KINDS)("is left alone by a page's cleaning, with its record and the remembered account (%s)", async (_what, kept) => {
     const { storage, cache, keys, newest } = await withKept(kept);
-    await pruneInbox(storage.asCacheStorage(), NOW);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
     // The three newest held shares stay beside it, and the rest go.
     expect(cache.paths()).toEqual([...keys, ...newest].sort());
   });
@@ -134,7 +146,7 @@ describe("a share kept to be saved later", () => {
     const entry = (await readEntry(storage.asCacheStorage(), KEPT))!;
     await markOpened(storage.asCacheStorage(), entry.meta, NOW);
     expect(await (await cache.match(metaKey(KEPT)))!.json()).toEqual({ ...kept, openedAt: NOW });
-    await pruneInbox(storage.asCacheStorage(), NOW);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
     expect(cache.paths()).toEqual([...keys, ...newest].sort());
   });
 });
@@ -146,7 +158,7 @@ describe("an item from home that waits to be saved", () => {
   const key = `/share/home/${AT_HOME}/item`;
   const until = (value: string | null) => new Response("a made-up item", { headers: value === null ? {} : { "x-tuckaway-until": value } });
   const CLEANINGS: [string, (storage: CacheStorage, now: number) => Promise<void>][] = [
-    ["a page's cleaning", pruneInbox],
+    ["a page's cleaning", (storage, now) => pruneInbox(storage, () => now)],
     ["the sign-in page's", clearInbox],
   ];
 
@@ -172,7 +184,7 @@ describe("an item from home that waits to be saved", () => {
     const ids = ["a", "b", "c"].map((letter) => `${letter.repeat(8)}-0000-4000-8000-000000000000`);
     const { storage, cache } = await withEntries(...ids.map((id) => [id, {}] as [string, Record<string, unknown>]));
     await cache.put(key, until(String(NOW + 1000)));
-    await pruneInbox(storage.asCacheStorage(), NOW);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
     expect(cache.paths()).toEqual([key, ...ids.map(metaKey)]);
   });
 });
@@ -186,16 +198,23 @@ describe("pruning", () => {
       [ids[2], { receivedAt: NOW - 2000 }],
       [ids[3], { receivedAt: NOW - 1000 }],
       [ID, { receivedAt: NOW - MAX_AGE_MS - 1 }, new Blob(["old"])],
-      [OTHER, { receivedAt: NOW + 1000 }],
+      [OTHER, { receivedAt: NOW + MAX_AHEAD_MS + 1 }],
     );
     await cache.put("/share/inbox/not-an-id/meta", new Response("x"));
-    await pruneInbox(storage.asCacheStorage(), NOW);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
     expect(cache.paths()).toEqual([fileKey(ids[1]), metaKey(ids[1]), metaKey(ids[2]), metaKey(ids[3])].sort());
+  });
+
+  // The phone's clock may have been put right since the share arrived.
+  it("keeps a share dated up to a minute ahead", async () => {
+    const { storage, cache } = await withEntries([ID, { receivedAt: NOW + MAX_AHEAD_MS }]);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
+    expect(cache.paths()).toEqual([metaKey(ID)]);
   });
 
   it("makes no inbox where there was none", async () => {
     const storage = new FakeCacheStorage();
-    await pruneInbox(storage.asCacheStorage(), NOW);
+    await pruneInbox(storage.asCacheStorage(), () => NOW);
     expect(await storage.keys()).toEqual([]);
   });
 });

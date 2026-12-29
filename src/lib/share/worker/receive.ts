@@ -1,4 +1,4 @@
-import { fileKey, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, pruneShares, SHARE_CACHE, type ShareProblem } from "../store";
+import { MAX_ENTRIES, MAX_FIELD_LENGTH, pruneShares, SHARE_CACHE, type ShareProblem, storeShare } from "../store";
 import { offlinePage } from "./offline-page";
 import type { WorkerScope } from "./scope";
 
@@ -17,8 +17,8 @@ const TEXT_FIELDS = ["title", "text", "url"] as const;
 type Shared = { title: string; text: string; url: string; problem: ShareProblem | null; fileType: string | null; fileSize: number | null; fileCount: number };
 
 /** Drops held shares past their time and keeps the newest `keep` (../store.ts). */
-export function prune(cache: Cache, now: number, keep: number): Promise<void> {
-  return pruneShares(cache, now, keep, (description) => (typeof description === "object" && description !== null && "receivedAt" in description ? Number(description.receivedAt) : NaN));
+export function prune(cache: Cache, clock: () => number, keep: number): Promise<void> {
+  return pruneShares(cache, clock, keep, (description) => (typeof description === "object" && description !== null && "receivedAt" in description ? Number(description.receivedAt) : NaN));
 }
 
 /**
@@ -72,15 +72,15 @@ async function read(request: Request): Promise<{ entry: Shared; file: File | nul
  * will upload.
  */
 export async function receive(scope: WorkerScope, request: Request, picture: () => void): Promise<Response> {
-  const now = Date.now();
+  const receivedAt = Date.now();
   const id = scope.crypto.randomUUID();
   const { entry, file } = await read(request);
   if (file) picture();
   try {
     const cache = await scope.caches.open(SHARE_CACHE);
-    await prune(cache, now, MAX_ENTRIES - 1);
-    if (file) await cache.put(fileKey(id), new Response(file, { headers: { "content-type": file.type } }));
-    await cache.put(metaKey(id), new Response(JSON.stringify({ id, receivedAt: now, ...entry }), { headers: { "content-type": "application/json" } }));
+    // By a time of its own: reading a large picture takes a while, and another share may have arrived since (USE-400).
+    await prune(cache, Date.now, MAX_ENTRIES - 1);
+    await storeShare(cache, id, { id, receivedAt, ...entry }, file);
   } catch {
     // Nothing could be kept. The page finds no entry and says nothing was saved.
   }
