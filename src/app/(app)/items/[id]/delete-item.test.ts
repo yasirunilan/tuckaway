@@ -86,7 +86,7 @@ describe("Delete item, on the item page", () => {
 
   it("is an outlined danger button with a trash icon and its own words as its name", () => {
     const html = sheet(detail(), { open: false });
-    expect(html).toMatch(/<button type="button" class="inline-flex min-h-12[^"]*text-danger[^"]*"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg>Delete item<\/button>/);
+    expect(html).toMatch(/<button type="button" class="inline-flex min-h-\[3\.25rem\][^"]*text-danger[^"]*"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg>Delete item<\/button>/);
   });
 
   it("draws nothing of the sheet until it is opened", () => {

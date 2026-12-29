@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
+import { Button, TEXT_LINK } from "@/components/button";
+import { ClockIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
 import { signOutEverywhere } from "@/lib/auth/actions";
 import { BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -27,6 +27,7 @@ import { explainFailure } from "@/lib/tokens/call";
 import { BusyLine } from "../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../page-shown";
 import { useLeavingSheet } from "../sheet-leaving";
+import { SHEET_BODY, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine } from "./messages";
 
@@ -49,7 +50,7 @@ export function SignOutEverywhereLoading() {
     <>
       {/* Whether the authenticator app is on is not known yet, so the words promise neither. */}
       <p className={PARAGRAPH_CLASS}>{pageParagraph("unknown")}</p>
-      <div aria-hidden="true" className="mx-4 mt-3 h-12 w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
+      <div aria-hidden="true" className="mx-4 mt-3 h-[3.25rem] w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
     </>
   );
 }
@@ -264,15 +265,14 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         {shown ? (
-          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-            {/* The heading wraps and may break its long word, so at 200% text the close button stays inside the sheet. */}
+          <div className={SHEET_BODY}>
+            <SheetHandle closes={!shown.busy} />
+            {/* At 200% text the heading's long word breaks at a syllable, with a hyphen, as in the authenticator sheets, so the close button stays inside the sheet. */}
             <div className="flex items-start justify-between gap-3">
-              <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium wrap-anywhere">
+              <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium hyphens-auto [hyphenate-limit-chars:8_4_4] wrap-break-word">
                 Sign out everywhere?
               </h2>
-              <button type="button" onClick={() => close()} aria-label="Close" aria-disabled={shown.busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-                <CloseIcon size={20} />
-              </button>
+              <SheetClose onClose={() => close()} busy={shown.busy} />
             </div>
             <p id={ids.text} className="mt-3 text-body-sm">
               {sheetParagraph(shown.authenticator)}

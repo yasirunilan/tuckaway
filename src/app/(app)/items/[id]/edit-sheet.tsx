@@ -27,6 +27,7 @@ import { correctItem, type Fetcher } from "@/lib/items/detail-client";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
+import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
 // docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
@@ -272,7 +273,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
 
   return (
     <>
-      <button ref={opener} type="button" onClick={openIt} className={`mt-1 inline-flex min-h-11 items-start gap-1.5 rounded-control py-3 text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
+      <button ref={opener} type="button" onClick={openIt} className={`-mx-2 mt-1 inline-flex min-h-12 items-start gap-1.5 rounded-control px-2 py-[calc((3rem-1lh)/2)] text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
         <PencilIcon className="mt-0.5" />
         <span>Edit title and tags</span>
       </button>
@@ -314,14 +315,13 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         {view ? (
-          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+          <div className={SHEET_BODY}>
+            <SheetHandle closes={!busy} />
             <div className="flex items-center justify-between gap-3">
               <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
                 Edit title and tags
               </h2>
-              <button type="button" onClick={close} aria-label="Close" aria-disabled={busy || undefined} className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-                <CloseIcon size={20} />
-              </button>
+              <SheetClose onClose={close} busy={busy} />
             </div>
 
             <div className="mt-4 flex flex-col">
@@ -371,7 +371,8 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                 <ul aria-labelledby={ids.tags} className="mt-2 flex flex-wrap text-body-sm">
                   {view.tags.map((tag, index) => (
                     <li key={`${index}:${tag}`} className="flex max-w-full items-start">
-                      <bdi className="py-3 wrap-anywhere">{tag}</bdi>
+                      {/* The cross is 48px at every text size, and level with the tag's first line whichever of the two is taller. */}
+                      <bdi className="py-[max(0px,calc((48px-1lh)/2))] wrap-anywhere">{tag}</bdi>
                       <button
                         ref={(element) => {
                           crosses.current[index] = element;
@@ -379,7 +380,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                         type="button"
                         onClick={() => edit((now) => removeTag(now, index))}
                         aria-disabled={busy || undefined}
-                        className={`flex size-11 shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:text-foreground ${PRESS} ${FOCUS}`}
+                        className={`mt-[max(0px,calc((1lh-48px)/2))] flex size-[48px] shrink-0 items-center justify-center rounded-control text-muted hover:bg-sunken hover:text-foreground active:text-foreground ${PRESS} ${FOCUS}`}
                       >
                         <span className="sr-only">
                           Remove <bdi>{tag}</bdi>
@@ -431,7 +432,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
                   variant="outlined"
                   onClick={() => edit(addTyped)}
                   aria-disabled={busy || undefined}
-                  className="min-h-[3.25rem] w-auto! shrink-0 aria-disabled:text-muted"
+                  className="w-auto! shrink-0 aria-disabled:text-muted"
                 >
                   Add<span className="sr-only"> tag</span>
                 </Button>

@@ -2,8 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
-import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
+import { Button, FOCUS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
+import { ClockIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
@@ -38,6 +38,7 @@ import { useDialogClosed } from "./dialog-closed";
 import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
 import { useSheetOverHome } from "./sheet-over-home";
+import { SHEET_BODY, SheetClose, SheetHandle } from "./sheet-parts";
 import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words, in a sheet that came back with what
@@ -59,7 +60,7 @@ const UNUSABLE_IMAGE = "That file can't be saved as an image. Choose a different
 // never has to refuse a note for its length.
 const MAX_NOTE_LENGTH = 10_000;
 
-const SAVE_BUTTON = `items-center gap-2 rounded-control bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
+const SAVE_BUTTON = `items-center gap-2 rounded-full bg-accent font-medium text-on-accent hover:bg-accent-hover ${PRESS_FILLED} ${FOCUS}`;
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /**
@@ -99,7 +100,7 @@ export function floatingSaveRoomKept(): boolean {
 export function TopBarSave() {
   const { dispatch } = useSave();
   return (
-    <button type="button" ref={saveButton} onClick={() => dispatch({ type: "open" })} className={`hidden min-h-11 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
+    <button type="button" ref={saveButton} onClick={() => dispatch({ type: "open" })} className={`hidden min-h-12 px-4 text-body-sm md:inline-flex ${SAVE_BUTTON}`}>
       <PlusIcon size={20} />
       Save
     </button>
@@ -445,14 +446,14 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
   }
 
   return (
-    <form onSubmit={submit} noValidate className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
-      <div className="flex items-center justify-between">
+    <form onSubmit={submit} noValidate className={SHEET_BODY}>
+      {/* Always: this sheet can be closed while it saves. */}
+      <SheetHandle />
+      <div className="flex items-center justify-between gap-[12px]">
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
-        <button type="button" onClick={onClose} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-          <CloseIcon size={20} />
-        </button>
+        <SheetClose onClose={onClose} />
       </div>
 
       <div className="mt-4">

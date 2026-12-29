@@ -26,7 +26,7 @@ export function Wordmark() {
         // From another page the link is followed, and a search that home still holds is cleared when home shows.
         else if (window.location.pathname !== "/") askForList();
       }}
-      className={`flex min-h-11 items-center gap-2.5 font-serif text-wordmark font-medium ${FOCUS}`}
+      className={`flex min-h-12 items-center gap-2.5 font-serif text-wordmark font-medium ${FOCUS}`}
     >
       <AppIcon size={32} />
       Tuckaway

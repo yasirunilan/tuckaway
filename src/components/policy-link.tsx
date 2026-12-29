@@ -20,7 +20,7 @@ export function PolicyLink({ href, tone, children }: { href: string; tone: Polic
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={`inline-flex min-h-11 items-center text-label font-medium ${TONES[tone]} underline underline-offset-2 ${FOCUS}`}
+      className={`inline-flex min-h-12 items-center text-label font-medium ${TONES[tone]} underline underline-offset-2 ${FOCUS}`}
     >
       {/* One run of text, so when the words wrap the icon follows the last word, not the column's edge. */}
       <span>
@@ -39,7 +39,7 @@ export function hasPolicyLink(links: PolicyLinks): boolean {
 /**
  * "Privacy policy", then "Terms of use", in `muted`: each only when its
  * address is set, and nothing at all, not even the line, when neither is.
- * Each link is already 44px tall, so rows that wrap need no gap.
+ * Each link is already 48px tall, so rows that wrap need no gap.
  */
 export function PolicyLinksLine({ links, className = "" }: { links: PolicyLinks; className?: string }) {
   if (!hasPolicyLink(links)) return null;
