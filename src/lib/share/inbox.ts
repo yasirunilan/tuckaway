@@ -8,7 +8,7 @@ import { dropHeld, fileKey, isShareId, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, p
 // (./store.ts). What is stored came from another app or another site, so it
 // is read through a schema and treated as untrusted (threat 98).
 
-export { fileKey, INBOX_PREFIX, isShareId, MAX_AGE_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, SHARE_CACHE, SHARE_PROBLEMS, type ShareProblem } from "./store";
+export { fileKey, INBOX_PREFIX, isShareId, MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, SHARE_CACHE, SHARE_PROBLEMS, type ShareProblem } from "./store";
 
 const field = z.string().max(MAX_FIELD_LENGTH);
 
@@ -34,7 +34,12 @@ export function browserCaches(): CacheStorage | null {
   return typeof caches === "undefined" ? null : caches;
 }
 
-/** The share with this id, or null when it is not held (expired, handled, never stored, malformed). */
+/**
+ * The share with this id, or null when it is not held (expired, handled,
+ * never stored, malformed). Null too for a picture whose file isn't there:
+ * the words that came with it, often the file's name, are not a note
+ * (USE-400). Its description stays, as the file may still be on its way.
+ */
 export async function readEntry(storage: CacheStorage, id: string): Promise<ShareEntry | null> {
   if (!isShareId(id)) return null;
   try {
@@ -44,6 +49,7 @@ export async function readEntry(storage: CacheStorage, id: string): Promise<Shar
     const parsed = metaSchema.safeParse(await response.json());
     if (!parsed.success || parsed.data.id !== id) return null;
     const file = await cache.match(fileKey(id));
+    if (!file && parsed.data.problem === null && parsed.data.fileType !== null) return null;
     return { meta: parsed.data, file: file ? await file.blob() : null };
   } catch {
     return null;
@@ -92,11 +98,11 @@ function receivedAt(description: unknown): number {
   return parsed.success ? parsed.data.receivedAt : NaN;
 }
 
-/** The same rule as the worker's: drop what is too old, dated ahead or unreadable, and keep the newest MAX_ENTRIES. */
-export async function pruneInbox(storage: CacheStorage, now: number): Promise<void> {
+/** The same rule as the worker's: drop what is too old, dated far ahead or unreadable, and keep the newest MAX_ENTRIES. */
+export async function pruneInbox(storage: CacheStorage, clock: () => number = Date.now): Promise<void> {
   try {
     if (!(await storage.has(SHARE_CACHE))) return;
-    await pruneShares(await storage.open(SHARE_CACHE), now, MAX_ENTRIES, receivedAt);
+    await pruneShares(await storage.open(SHARE_CACHE), clock, MAX_ENTRIES, receivedAt);
   } catch {
     // Tried again at the next visit.
   }

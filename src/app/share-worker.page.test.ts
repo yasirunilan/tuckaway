@@ -2,6 +2,9 @@ import { act, render } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FakeCacheStorage } from "@/lib/share/fake-caches";
+import { MAX_AGE_MS, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
+
 import { SHARE_WORKER_SCOPE, SHARE_WORKER_URL, ShareWorker } from "./share-worker";
 
 // Every page of the app registers the share worker, and in a browser that has
@@ -19,6 +22,7 @@ beforeEach(() => {
 
 afterEach(() => {
   Reflect.deleteProperty(navigator, "serviceWorker");
+  vi.unstubAllGlobals();
 });
 
 const load = () => act(async () => render(createElement(ShareWorker)));
@@ -68,5 +72,25 @@ describe("the share worker's registration", () => {
   it("draws nothing and throws nothing in a browser with no service workers", async () => {
     Reflect.deleteProperty(navigator, "serviceWorker");
     expect((await load()).container.innerHTML).toBe("");
+  });
+});
+
+describe("the shares that wait on the device", () => {
+  it("are tidied as the page loads: one past its time goes, one that has just arrived stays (USE-400)", async () => {
+    register.mockResolvedValue({ active: null, update });
+    const [old, arriving] = ["0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", "1c8e2b0d-3a5f-4d6e-9b7c-8a9b0c1d2e3f"];
+    const description = (id: string, receivedAt: number) => Response.json({ id, receivedAt, title: "", text: "a made-up note", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 });
+    const storage = new FakeCacheStorage();
+    const cache = await storage.open(SHARE_CACHE);
+    await cache.put(metaKey(old), description(old, Date.now() - MAX_AGE_MS - 1));
+    vi.stubGlobal("caches", storage.asCacheStorage());
+    const keys = cache.keys.bind(cache);
+    vi.spyOn(cache, "keys").mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await cache.put(metaKey(arriving), description(arriving, Date.now()));
+      return keys();
+    });
+    await load();
+    await vi.waitFor(() => expect(cache.paths()).toEqual([metaKey(arriving)]));
   });
 });

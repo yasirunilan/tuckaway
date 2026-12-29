@@ -35,7 +35,7 @@ export function ShareWorker() {
         });
     }
     const storage = browserCaches();
-    if (storage) void pruneInbox(storage, Date.now());
+    if (storage) void pruneInbox(storage);
     // Chrome's install offer can come before settings is open; it is kept for it.
     watchInstallEvents(window);
   }, []);

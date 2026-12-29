@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FakeCacheStorage } from "@/lib/share/fake-caches";
+
 // The sign-in page's SessionSignal, run as the browser would run it: its
 // effect is called at once (React is mocked so that useEffect runs the
 // effect), with the Cache Storage and the cross-tab announcement replaced.
@@ -25,12 +27,19 @@ vi.mock("@/lib/security/picture-cache", async (original) => ({
     return new Promise(() => {});
   },
 }));
-vi.mock("@/lib/share/inbox", () => ({
-  browserCaches: () => storage,
-  clearInbox: async (from: unknown) => {
-    calls.clear.push(from);
-  },
-}));
+/** A device's Cache Storage, for the one test that lets the real cleaning run. */
+let device: FakeCacheStorage | null = null;
+vi.mock("@/lib/share/inbox", async (original) => {
+  const real = await original<typeof import("@/lib/share/inbox")>();
+  return {
+    ...real,
+    browserCaches: () => device ?? storage,
+    clearInbox: async (from: CacheStorage, now: number) => {
+      calls.clear.push(from);
+      if (device) await real.clearInbox(from, now);
+    },
+  };
+});
 
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 
@@ -51,6 +60,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  device = null;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -72,6 +83,23 @@ describe("the sign-in page", () => {
       expect(calls.announce).toBe(1);
     },
   );
+
+  // A later version keeps what was added on home and couldn't be saved, each with the time until which it is kept (USE-374, planned).
+  it("leaves an item from home that waits to be saved until its time, by the clock as the page loads", async () => {
+    const now = Date.parse("2026-12-29T21:00:00Z");
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    device = new FakeCacheStorage();
+    const { SHARE_CACHE } = await import("@/lib/share/inbox");
+    const cache = await device.open(SHARE_CACHE);
+    const kept = (until: number) => new Response("a made-up item", { headers: { "x-tuckaway-until": String(until) } });
+    await cache.put("/share/home/waits/item", kept(now + 60_000));
+    await cache.put("/share/home/is-over/item", kept(now - 1));
+    await signInPageAt("");
+    await vi.waitFor(() => expect(cache.paths()).toEqual(["/share/home/waits/item"]));
+    vi.setSystemTime(now + 60_000);
+    await signInPageAt("");
+    await vi.waitFor(() => expect(cache.paths()).toEqual([]));
+  });
 
   it("clears this device's import records, the marker first, when the proxy found the session ended from elsewhere", async () => {
     calls.notice = "ended";
