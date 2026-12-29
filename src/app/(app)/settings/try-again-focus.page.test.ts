@@ -85,6 +85,8 @@ const signInAgain = (section: HTMLElement) => within(section).getByRole("link", 
 /** The setting's empty block, which takes the place of "Try again" while the setting is read. */
 const loadingBlock = (section: HTMLElement) => section.querySelector<HTMLElement>(':scope > div > [aria-hidden="true"]')!;
 const answer = (result: unknown) => () => server.waiting.shift()?.(result);
+/** The pretend browser gives focus to any element. Chrome gives it only to a control, or to one with a tab index. */
+const takesFocus = (element: Element | null) => element !== null && element.matches('button, a[href], [tabindex="-1"]');
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 
 /** One "Sign in again", said once: it isn't in the alert that says why. */
@@ -120,6 +122,7 @@ describe('"Try again" under "Don\'t analyze new items"', () => {
     const { focused } = await pressed();
     expect(focused).toBe(heading());
     expect(document.activeElement).toBe(heading());
+    expect(takesFocus(heading())).toBe(true);
     const calls = focus.mock.contexts.flatMap((element, at) => (element === heading() ? [focus.mock.calls[at]] : []));
     expect(calls).toEqual([[{ preventScroll: true }]]);
     focus.mockRestore();
@@ -203,7 +206,7 @@ describe('"Try again" that stays while it reads', () => {
   it.each(PLACES)("moves focus in the task that draws what was read: %s", async (_name, unread, result, target) => {
     const { section, button } = await pressed(unread);
     const focused = await focusWhenGone(button, answer(result));
-    expect(target(section)).not.toBeNull();
+    expect(takesFocus(target(section))).toBe(true);
     expect(focused).toBe(target(section));
     expect(document.activeElement).toBe(target(section));
   });
@@ -214,6 +217,7 @@ describe('"Try again" that stays while it reads', () => {
   ] as [string, Unread, unknown, string][])("on the review account, which has nothing there to focus, moves to the section's heading: %s", async (_name, unread, result, heading) => {
     const { button } = await pressed(unread, true);
     const focused = await focusWhenGone(button, answer(result));
+    expect(takesFocus(document.getElementById(heading))).toBe(true);
     expect(focused).toBe(document.getElementById(heading));
     expect(document.activeElement).toBe(document.getElementById(heading));
   });

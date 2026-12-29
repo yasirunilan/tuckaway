@@ -400,27 +400,57 @@ describe('"Try again" after a count that failed, and where focus goes (USE-250)'
   const DAY = () => Response.json({ error: "slow_down", retryAfter: 6 * 60 * 60 }, { status: 429, headers: { "retry-after": String(6 * 60 * 60) } });
   let waiting: ((response: Response) => void)[];
 
-  /** The count failed on arrival, and "Try again" was pressed: the next count waits for the test. */
-  async function pressed() {
+  /** The count on arrival has failed, and nothing was pressed. */
+  async function failedOnArrival() {
     waiting = [];
     vi.mocked(fetch).mockImplementation((input: RequestInfo | URL) =>
       String(input) === "/api/export" ? new Promise<Response>((resolve) => waiting.push(resolve)) : Promise.reject(new Error(`unexpected request ${String(input)}`)),
     );
-    render(page("visible"));
+    const view = render(page("visible"));
     await settle();
+    expect(document.activeElement).toBe(heading());
     await act(async () => waiting.shift()!(FAILURE()));
     await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+    return view;
+  }
+
+  /** The count failed on arrival, and "Try again" was pressed: the next count waits for the test. */
+  async function pressed() {
+    const view = await failedOnArrival();
     const button = tryAgain();
     act(() => button.focus());
     const focused = await focusWhenGone(button, () => button.click());
     expect(waiting).toHaveLength(1);
-    return { focused };
+    return { view, focused };
   }
   const answer = (response: () => Response) => () => waiting.shift()!(response());
 
   it("goes to the heading in the task that puts the counting line in its place", async () => {
     const { focused } = await pressed();
     expect(focused).toBe(heading());
+    expect(document.activeElement).toBe(heading());
+    // The pretend browser gives focus to any element, Chrome to a heading only with this.
+    expect(heading().getAttribute("tabindex")).toBe("-1");
+  });
+
+  it('isn\'t moved to "Try again" when the count on arrival fails', async () => {
+    await failedOnArrival();
+    await settle(100);
+    expect(document.activeElement).toBe(heading());
+  });
+
+  it("isn't moved to it either when the page was left after a press, and the count as it is shown again fails", async () => {
+    const { view } = await pressed();
+    view.rerender(page("hidden"));
+    await settle();
+    waiting.length = 0;
+    view.rerender(page("visible"));
+    await settle();
+    expect(waiting).toHaveLength(1);
+    expect(document.activeElement).toBe(heading());
+    await act(async () => answer(FAILURE)());
+    await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+    await settle(100);
     expect(document.activeElement).toBe(heading());
   });
 
