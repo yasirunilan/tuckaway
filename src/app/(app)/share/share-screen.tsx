@@ -252,8 +252,9 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
   // Nothing to draw until the share has been read from the device: a moment at most.
   if (phase.name === "loading") return null;
 
+  // At 320px with 200% text "Tuckaway?" is wider than the column, so on a phone the heading may use a little of the right margin, as the status line does.
   const title = (text: string) => (
-    <h1 ref={heading} tabIndex={-1} className="mt-2 font-serif text-heading font-medium outline-none">
+    <h1 ref={heading} tabIndex={-1} className="mt-2 -mr-2 font-serif text-heading font-medium outline-none md:mr-0">
       {text}
     </h1>
   );
@@ -282,7 +283,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status key={phase.name} icon={<CheckIcon size={24} />} circled>Saved</Status>
           {title("Saved to Tuckaway")}
-          <ul className="mt-6 -mx-4 border-t border-border md:-mx-3">
+          <ul className="mt-6 -mx-4 md:-mx-3">
             {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
             <ImagesPaused value={phase.imageWaitsUntil !== null}>
               <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
@@ -433,9 +434,9 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
       <div className="flex items-center gap-3">
         {preview ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={preview} alt="" className="size-[56px] shrink-0 rounded-control bg-sunken object-cover" />
+          <img src={preview} alt="" className="size-[64px] shrink-0 rounded-control bg-sunken object-cover" />
         ) : (
-          <span className="size-[56px] shrink-0 rounded-control bg-sunken" />
+          <span className="size-[64px] shrink-0 rounded-control bg-sunken" />
         )}
         <p className="text-body-sm">1 image</p>
       </div>
@@ -462,7 +463,7 @@ function SharedBlock({ shared, preview, checking = false }: { shared: Shared; pr
   }
   return (
     <section aria-labelledby="shared-label" className="mt-6 border-y border-border py-3">
-      <h2 id="shared-label" className="mb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+      <h2 id="shared-label" className="mb-2 text-label font-medium text-muted">
         What was shared
       </h2>
       {content}

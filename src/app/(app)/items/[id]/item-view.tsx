@@ -3,8 +3,8 @@
 import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
-import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
-import { ClockIcon, CloseIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
+import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { PICTURE_FADE } from "@/components/motion";
 import { BUSY_CHECK_NOW_TEXT, BUSY_NOT_STARTED_TEXT, BUSY_PICTURE_TEXT, BUSY_SHOW_ALL_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -28,7 +28,7 @@ import {
   UNREADABLE_PARAGRAPH,
 } from "@/lib/items/detail-view";
 import type { WaitingItemWatch } from "@/lib/items/live";
-import { dropHandOff, goneFor, noteDeleted, noteGone, noteSeen, openedFromList, watchSeen } from "@/lib/items/opened";
+import { dropHandOff, goneFor, noteDeleted, noteGone, notePictureShape, noteSeen, openedFromList, pictureShapeFor, watchSeen } from "@/lib/items/opened";
 import { offersTryAgain } from "@/lib/items/read-failure";
 import { displayTitle, rowView, toListItem, UNREADABLE_TITLE, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 import type { DataBudget } from "@/lib/limits/data-budget";
@@ -47,6 +47,7 @@ import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
 import { useSave } from "../../save-provider";
 import { checkSessionNow } from "../../session-watch";
+import { SheetClose } from "../../sheet-parts";
 import { SlowDownLine } from "../../slow-down-line";
 import { StaleNotice } from "../../stale-notice";
 import { DeleteItem } from "./delete-item";
@@ -128,7 +129,7 @@ function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
 
 function SectionLabel({ id, children }: { id?: string; children: string }) {
   return (
-    <h2 id={id} className="scroll-mt-4 text-caps font-medium tracking-[0.06em] text-muted uppercase">
+    <h2 id={id} className="scroll-mt-4 text-label font-medium text-muted">
       {children}
     </h2>
   );
@@ -370,6 +371,10 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
     setDeleteRefused(true);
     dispatch({ type: "account_changed" });
   };
+  // Last on both pages below, under one key: a page that turns into "This
+  // item can't be shown" keeps the same "Delete item" and confirmation, and
+  // so a delete that is out and what it answers (USE-376).
+  const deleteItem = <DeleteItem key="delete" item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />;
   if (item.unreadable) {
     // Its saved content can't be read (USE-136, docs/DESIGN.md "This item
     // can't be read (USE-136)"): the header, one paragraph by kind and
@@ -380,7 +385,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         <UnreadableHeader ref={unreadableTitle} item={item} />
         {/* Where a status block would be. */}
         <p className="mt-5 text-body-sm text-muted">{UNREADABLE_PARAGRAPH[item.kind]}</p>
-        <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
+        {deleteItem}
       </article>
     );
   }
@@ -485,7 +490,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         </section>
       ) : null}
       {/* Last on the page, in every status. */}
-      <DeleteItem item={item} owner={owner} onDeleted={leaveDeleted} onAccountChanged={onAccountChangedOnDelete} backups={backups} />
+      {deleteItem}
     </article>
   );
 }
@@ -1181,19 +1186,15 @@ function Described({ item, owner, settle, described }: { item: ItemDetail; owner
       {item.tags.length > 0 ? (
         <section className={BLOCK}>
           <SectionLabel id={tagsLabel}>Tags</SectionLabel>
-          {/* Plain words in a list, so a screen reader says how many there are. Not buttons, links or chips. */}
-          <div className="mt-2 overflow-hidden text-body-sm">
-            <ul aria-labelledby={tagsLabel} className="-ml-4 flex flex-wrap">
-              {item.tags.map((tag, index) => (
-                <li key={index} className="relative max-w-full pl-4 wrap-anywhere">
-                  <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
-                    ·
-                  </span>
-                  <bdi>{tag}</bdi>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {/* Words in a list, so a screen reader says how many there are. Not controls: nothing about a chip answers a tap, a pointer or the keyboard (USE-321). */}
+          <ul aria-labelledby={tagsLabel} className="mt-2 flex flex-wrap gap-2">
+            {item.tags.map((tag, index) => (
+              // 1rem is half a one-line chip's height, so its ends are round, and a long tag's lines stay inside the corners of a taller one.
+              <li key={index} className="flex min-h-8 max-w-full items-center rounded-[1rem] bg-accent-tint px-3 py-1 text-label wrap-anywhere">
+                <bdi>{tag}</bdi>
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
       {described && item.text && readLabel ? (
@@ -1345,6 +1346,18 @@ const SHOW_FULL_NAME: Record<AddressRole, { collapsed: string; expanded: string 
   final: { collapsed: " it led to", expanded: " of the address it led to" },
 };
 
+// "Open" and "Copy" side by side, each half the column, or stacked at full
+// width when either one's widest label doesn't fit its half on one line
+// (USE-321; docs/DESIGN.md, A5 "Item page"). `min-w-fit` makes a button that
+// needs more than its half take it, so the two no longer fit one line; `grow`
+// then fills each line.
+const HALF = "min-w-fit grow basis-[calc(50%-0.375rem)]";
+// A copy button is as wide as the widest words it can show, so nothing moves
+// when they change. These lines hold them: they take no height, and
+// `invisible` keeps them from screen readers.
+const COPY_LINK_WIDTH = `before:invisible before:block before:h-0 before:overflow-hidden before:content-["Couldn't_copy"]`;
+const COPY_ADDRESS_WIDTH = `${COPY_LINK_WIDTH} after:invisible after:block after:h-0 after:overflow-hidden after:content-["Copy_address"]`;
+
 /**
  * One address of the link block: its host, the address itself, its own
  * "Open" and its own copy button. The host, the link and the text shown and
@@ -1391,8 +1404,9 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         <bdi>{full || short === null ? written : short}</bdi>
         {short === null ? null : (
           <>
-            {" "}
-            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`inline-flex min-h-11 items-center rounded-control text-label font-medium text-accent underline ${PRESS} ${FOCUS}`}>
+            {/* With the space, room for the 8px of the button's box and pressed fill before its label, so that neither lies on the address. It stays at the end of the address when the button wraps. */}
+            <span className="mr-2" />{" "}
+            <button type="button" onClick={() => setFull((now) => !now)} aria-expanded={full} className={`${TEXT_LINK} underline`}>
               {full ? "Show less" : "Show full address"}
               {showFullName ? <span className="sr-only">{showFullName}</span> : null}
             </button>
@@ -1400,52 +1414,47 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         )}
       </p>
       {target && final ? <p className="mt-2 text-meta text-muted">Opening the link yourself may lead somewhere else.</p> : null}
-      {target ? (
-        // A link out of the app. It opens in a new tab that cannot reach this
-        // one, and the site it opens is told nothing about where the visitor
-        // came from. The saved address has the filled button; the one it led
-        // to has the outlined one.
-        <a
-          href={target.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          referrerPolicy="no-referrer"
-          className={
-            final
-              ? `mt-4 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
-              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover md:w-auto md:min-w-48 ${PRESS_FILLED} ${FOCUS}`
-          }
-        >
-          {part === "only" ? (
-            <span>
-              Open link
-              <span className="sr-only">
-                {" "}
-                to <bdi>{target.host}</bdi> in a new tab
+      {target ? null : <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>}
+      <div className="mt-4 flex flex-wrap gap-3">
+        {target ? (
+          // A link out of the app. It opens in a new tab that cannot reach this
+          // one, and the site it opens is told nothing about where the visitor
+          // came from. The saved address has the filled button; the one it led
+          // to has the outlined one.
+          <a
+            href={target.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerPolicy="no-referrer"
+            className={`${final ? BUTTON_LINK.outlined : BUTTON_LINK.primary} gap-2 ${HALF}`}
+          >
+            {part === "only" ? (
+              <span>
+                Open link
+                <span className="sr-only">
+                  {" "}
+                  to <bdi>{target.host}</bdi> in a new tab
+                </span>
               </span>
-            </span>
-          ) : (
-            // Two ways out: each names, in words, the host it opens. The name
-            // is one hidden span, because Chrome puts a space before a hidden
-            // span when it builds a name, and here the hidden part starts with
-            // a comma (USE-84). The visible words are not read twice.
-            <>
-              <span aria-hidden="true" className="min-w-0 wrap-anywhere">
-                Open <bdi>{target.host}</bdi>
-              </span>
-              <span className="sr-only">
-                Open <bdi>{target.host}</bdi>
-                {final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}
-              </span>
-            </>
-          )}
-          <ExternalLinkIcon className="shrink-0" />
-        </a>
-      ) : (
-        <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>
-      )}
-      <div className="mt-1">
-        <Button variant="text" onClick={() => void copyAddress()}>
+            ) : (
+              // Two ways out: each names, in words, the host it opens. The name
+              // is one hidden span, because Chrome puts a space before a hidden
+              // span when it builds a name, and here the hidden part starts with
+              // a comma (USE-84). The visible words are not read twice.
+              <>
+                <span aria-hidden="true" className="min-w-0 wrap-anywhere">
+                  Open <bdi>{target.host}</bdi>
+                </span>
+                <span className="sr-only">
+                  Open <bdi>{target.host}</bdi>
+                  {final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}
+                </span>
+              </>
+            )}
+            <ExternalLinkIcon className="shrink-0" />
+          </a>
+        ) : null}
+        <Button variant="outlined" className={`${HALF} ${final ? COPY_ADDRESS_WIDTH : COPY_LINK_WIDTH}`} onClick={() => void copyAddress()}>
           {copy === "copied" ? (
             "Copied"
           ) : copy === "failed" ? (
@@ -1549,6 +1558,12 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   // A press brought the picture: focus moves to "View full size" once it is drawn.
   const focusView = useRef(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  // The picture's shape, which its box is drawn in (USE-338): noted by the
+  // row tapped for it, or by this page the last time it showed the picture.
+  // Null after a reload, as on the server, until the picture arrives. Once
+  // there it stays: the row's small copy has rounded sides, so changing to
+  // the picture's exact shape could move what is below by a pixel.
+  const [shape, setShape] = useState(() => pictureShapeFor(id));
   // Whether the page is shown: false while the router keeps it, hidden.
   const pageShown = useRef(false);
   // The small copy has been tried on this page (USE-115).
@@ -1601,6 +1616,13 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     setPhase("loading");
   }
 
+  /** The picture is drawn from now on, in a box of its shape. */
+  function show({ naturalWidth, naturalHeight }: HTMLImageElement) {
+    notePictureShape(id, naturalWidth, naturalHeight);
+    setShape((known) => known ?? pictureShapeFor(id));
+    setPhase("shown");
+  }
+
   function failedToLoad() {
     if (askedAlone.current) {
       fail("failed");
@@ -1616,7 +1638,7 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     // and then no event arrives here.
     const element = image.current;
     if (!element?.complete) return;
-    if (element.naturalWidth > 0) setPhase("shown");
+    if (element.naturalWidth > 0) show(element);
     else failedToLoad();
     // Only for the state the page arrived in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1695,13 +1717,22 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   const kept = busy ? pressedUnder : null;
   // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
   const held = phase === "failed" ? overAllowance : null;
+  // From the first line that takes the picture's place until the picture
+  // shows, the box is never taller than 4:3, so that the line and "Try again"
+  // aren't pushed off the screen (USE-338).
+  const refused = !shown && (offered || phase === "signed_out");
+  const box = refused && shape && shape.height * 4 > shape.width * 3 ? { width: 4, height: 3 } : shape;
   return (
     <section className={BLOCK}>
       <h2 className="sr-only">Image</h2>
       {/* Sized in px and viewport units: the picture box does not grow with the text size. */}
-      <div className={`relative flex items-center justify-center overflow-hidden rounded-control bg-sunken text-muted ${shown ? "min-h-[120px]" : "aspect-4/3"}`}>
+      <div className={`relative overflow-hidden rounded-control bg-sunken text-muted ${box ? "" : "aspect-4/3"}`}>
+        {/* Its height comes from an empty svg of the picture's shape, at the column's width and at most 70% of the screen's height: the page's policy refuses a style attribute. */}
+        {box ? <svg aria-hidden="true" viewBox={`0 0 ${box.width} ${box.height}`} className="block h-auto max-h-[70vh] min-h-[120px] w-full" /> : null}
         {/* 24px, as the picture's own icon: on hold while the image allowance is reached (USE-166). */}
-        {shown ? null : held ? <PauseCircleIcon size={20} className="scale-[1.2]" /> : <ImageIcon size={20} className="scale-[1.2]" />}
+        {shown ? null : (
+          <span className="absolute inset-0 flex items-center justify-center">{held ? <PauseCircleIcon size={20} className="scale-[1.2]" /> : <ImageIcon size={20} className="scale-[1.2]" />}</span>
+        )}
         {link && (phase === "loading" || phase === "shown") ? (
           // No key: when the page is shown again, the same element takes the
           // new address and keeps the picture on screen while it does. A new
@@ -1717,23 +1748,23 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onLoad={() => {
+            onLoad={(event) => {
               setArrived(true);
-              setPhase("shown");
+              show(event.currentTarget);
             }}
             onError={failedToLoad}
-            // Whole and uncropped at the column's width, at most 70% of the
-            // screen's height. Arriving, it fades in from the loading state's
-            // nothing, at once with reduced motion.
-            className={shown ? `max-h-[70vh] min-h-[120px] w-full object-contain ${arrived ? PICTURE_FADE : ""}` : "absolute size-px opacity-0"}
+            // Whole and uncropped in its box. Arriving, it fades in from the
+            // loading state's nothing, at once with reduced motion.
+            className={`absolute inset-0 size-full object-contain ${shown ? (arrived ? PICTURE_FADE : "") : "opacity-0"}`}
           />
         ) : null}
       </div>
-      {shown ? (
-        <Button ref={viewButton} variant="text" onClick={viewFull} className="mt-1">
+      {/* While the page loads the picture by itself, the button's space is kept, so it moves nothing when it shows (USE-338): `invisible`, it can't be focused, pressed or read out. */}
+      {refused ? null : (
+        <Button ref={viewButton} variant="text" onClick={viewFull} className={shown ? "mt-1" : "invisible mt-1"}>
           View full size
         </Button>
-      ) : null}
+      )}
       {/* Always present, so a screen reader announces a problem when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
         {kept ? (
@@ -1777,9 +1808,7 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
         className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none flex-col bg-background text-foreground open:flex"
       >
         <div className="flex min-h-14 shrink-0 items-center justify-end px-4">
-          <button type="button" onClick={() => setFull(false)} aria-label="Close" className={`-mr-2 flex size-11 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}>
-            <CloseIcon size={20} />
-          </button>
+          <SheetClose onClose={() => setFull(false)} />
         </div>
         {/* Scrolls both ways and starts at the top left; a picture narrower than the screen is centred. */}
         <div className="min-h-0 flex-1 overflow-auto">

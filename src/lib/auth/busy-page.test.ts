@@ -42,7 +42,8 @@ describe("the busy page", () => {
   it("says Tuckaway is busy, offers Try again as a reload of the same address, and Sign out as a form post", () => {
     const html = busyPage(false);
     expect(html).toContain("<title>Busy · Tuckaway</title>");
-    expect(html).toContain('<p class="bar">Tuckaway</p>');
+    // The app icon, then the word, not a link (src/components/app-icon.test.ts checks the icon).
+    expect(html).toMatch(/<header><p class="bar"><svg [^>]*aria-hidden="true"[^>]*>(?:(?!<svg).)*<\/svg>Tuckaway<\/p><\/header>/);
     expect(html).toContain("<h1>Tuckaway is busy</h1>");
     expect(html).toContain('<p class="body">Wait a minute, then try again.</p>');
     expect(html).toContain('<a class="button" href="">Try again</a>');
@@ -57,6 +58,20 @@ describe("the busy page", () => {
     expect(html).toMatch(/<p class="status"><svg [^>]*aria-hidden="true"[^>]*>.*<\/svg>Not saved yet<\/p><h1>Tuckaway is busy<\/h1>/);
     expect(html).toContain('<p class="body">What was shared is kept on this device for up to 10 minutes. Wait a minute, then try again.</p>');
     expect(html).not.toContain("<p class=\"body\">Wait a minute, then try again.</p>");
+  });
+
+  // The app's shared styles don't reach this page (USE-341). In Chrome: tests/built/static-pages.test.ts.
+  it("gives both buttons the app's corners, size and press", () => {
+    const rule = (selector: string) => BUSY_PAGE_STYLE.split("}").find((one) => one.startsWith(`${selector}{`)) ?? "";
+    for (const [selector, height, fill] of [
+      [".button", "3.25rem", "accent-hover"],
+      [".quiet", "3rem", "sunken"],
+    ]) {
+      expect(rule(selector)).toContain(`;min-height:${height};`);
+      expect(rule(selector)).toContain(";border-radius:10px;");
+      expect(rule(`${selector}:active`)).toBe(`${selector}:active{background:var(--${fill})`);
+    }
+    expect(BUSY_PAGE_STYLE).toContain("@media (prefers-reduced-motion:no-preference){.button:active,.quiet:active{scale:0.98}}");
   });
 
   // W1, the recommended choice: nothing says whether the person is signed in or out.

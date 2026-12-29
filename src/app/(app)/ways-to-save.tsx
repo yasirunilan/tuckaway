@@ -33,7 +33,7 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * ture token"). The invitation to the Play test (USE-174) draws its links
  * with it too.
  */
-export const ACTION = `inline-flex min-h-12 max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
+export const ACTION = `inline-flex min-h-[3.25rem] max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
 
 type Heading = "h2" | "h3";
 
@@ -71,7 +71,7 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   const note = aiNote(facts);
   const Icon = note.icon === "eye-off" ? EyeOffIcon : InfoIcon;
   return (
-    <div className="mt-5 flex items-start gap-[8px] rounded-[10px] bg-accent-tint p-[16px]">
+    <div className="mt-5 flex items-start gap-[8px] rounded-control bg-accent-tint p-[16px]">
       {/* Centred on line 1's first line at any text size: `text-label` gives the icon that line's height. */}
       <Icon className="mt-[calc((1lh_-_16px)/2)] text-label text-accent" />
       <div className="min-w-0">
@@ -81,7 +81,7 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
             typeof part === "string" ? (
               part
             ) : part.link === "skip-ai" ? (
-              // To Settings, with the "New items" heading at the top and focused.
+              // To Settings, with its "What's sent to an AI provider" heading at the top and focused.
               <Link key={index} href="/settings#new-items" prefetch={false} onNavigate={() => noteLeftBy("/settings#new-items")} className={TEXT_IN_LINE}>
                 Don&apos;t analyze new items
               </Link>

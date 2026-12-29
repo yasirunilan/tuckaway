@@ -210,11 +210,11 @@ describe("2a, turn on the authenticator app?", () => {
 });
 
 describe("2b, add Tuckaway to your authenticator app", () => {
-  it("keeps the close button at 44px, and its gap at 12px, at every text size, leaving the heading the room", () => {
+  it("keeps the close button at 48px, and its gap at 12px, at every text size, leaving the heading the room", () => {
     const html = sheet(render(withKey()));
     const row = html.match(/<div class="([^"]*)"><h2 id="second-step-sheet-heading"[^>]*>Add Tuckaway to your authenticator app<\/h2><button[^>]*>/);
     expect(row?.[1]).toBe("flex items-start justify-between gap-[12px]");
-    expect(row?.[0]).toMatch(/aria-label="Close"[^>]*class="-mr-\[8px\] flex size-\[44px\] shrink-0 /);
+    expect(row?.[0]).toMatch(/aria-label="Close"[^>]*class="-mr-\[10px\] flex size-\[48px\] shrink-0 /);
   });
 
   it("while the key is made: the line and stand-ins, no copy and no Next", () => {
@@ -449,7 +449,7 @@ describe("the sheet's own status region", () => {
 });
 
 describe("the sheet's headings at 320px with 200% text", () => {
-  it("break a word only at a syllable, with a hyphen, and keep the 44px close button", () => {
+  it("break a word only at a syllable, with a hyphen, and keep the 48px close button", () => {
     const html = sheet(render(withKey()));
     expect(html).toMatch(/<h2 id="second-step-sheet-heading" tabindex="-1" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word outline-none">/);
   });

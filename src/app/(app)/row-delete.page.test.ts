@@ -1009,7 +1009,7 @@ describe("right to left", () => {
 
 /**
  * Whether `row` ends with the space a Delete takes with a mouse or trackpad,
- * left empty: shown on such a device alone, 44px after the row's 12px gap,
+ * left empty: shown on such a device alone, 48px after the row's 12px gap,
  * and never focused or read out.
  */
 function endsWithDeleteSpace(row: Element): boolean {
@@ -1017,7 +1017,7 @@ function endsWithDeleteSpace(row: Element): boolean {
   if (!last?.hasAttribute("data-delete-space")) return false;
   expect(last.getAttribute("aria-hidden")).toBe("true");
   expect(last.childNodes).toHaveLength(0);
-  expect(last.className.split(" ")).toEqual(expect.arrayContaining(["hidden", "fine:block", "fine:size-[44px]", "shrink-0"]));
+  expect(last.className.split(" ")).toEqual(expect.arrayContaining(["hidden", "fine:block", "fine:size-[48px]", "shrink-0"]));
   return true;
 }
 

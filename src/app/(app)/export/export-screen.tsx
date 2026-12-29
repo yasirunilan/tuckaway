@@ -877,7 +877,7 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
       </div>
       <NotEncrypted>These files aren&apos;t encrypted. Anyone who opens them can read everything you&apos;ve saved, including your notes and images.</NotEncrypted>
       <p className={`mt-8 ${SECTION_LABEL}`}>Your export</p>
-      <div className="mt-4">
+      <div className="mt-2">
         {counting ? (
           <>
             <p className="flex items-start gap-2 text-label text-pending">

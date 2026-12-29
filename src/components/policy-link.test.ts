@@ -23,7 +23,7 @@ describe("PolicyLink", () => {
     const html = renderToStaticMarkup(PolicyLink({ href: PRIVACY, tone, children: "Privacy policy" }));
     expect(html).toMatch(new RegExp(`^<a href="${PRIVACY}" target="_blank" rel="noopener noreferrer" class="[^"]*">`));
     const classes = html.match(/class="([^"]*)"/)![1].split(" ");
-    expect(classes).toEqual(expect.arrayContaining(["inline-flex", "min-h-11", "items-center", "text-label", "font-medium", colour, "underline", "underline-offset-2"]));
+    expect(classes).toEqual(expect.arrayContaining(["inline-flex", "min-h-12", "items-center", "text-label", "font-medium", colour, "underline", "underline-offset-2"]));
     expect(classes).toEqual(expect.arrayContaining(["focus-visible:outline-2", "focus-visible:outline-offset-2", "focus-visible:outline-accent"]));
     expect(classes).not.toContain(tone === "accent" ? "text-muted" : "text-accent");
     expect(nameOf(html)).toBe("Privacy policy (opens in a new tab)");

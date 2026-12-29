@@ -58,6 +58,19 @@ describe("the add sheet", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Link or note" }));
   });
 
+  it("has the \"Don't analyze\" switch on a block, which is one press target (USE-322)", async () => {
+    const user = userEvent.setup();
+    const page = draw();
+    await user.click(page.floating);
+    const toggle = screen.getByRole<HTMLInputElement>("switch", { name: /Don't analyze/ });
+    const block = page.dialog.querySelector<HTMLElement>(".bg-sunken")!;
+    expect(block.contains(toggle)).toBe(true);
+    await user.click(block);
+    expect(toggle.checked).toBe(true);
+    await user.click(screen.getByText("Never sent to AI. Search will only match what you typed."));
+    expect(toggle.checked).toBe(false);
+  });
+
   it("is gone through in the design's order: close, field, image button, switch, then Save once it can be pressed", async () => {
     const user = userEvent.setup();
     const page = draw();
@@ -859,6 +872,13 @@ describe("the add sheet's image buttons, when one takes the other's place", () =
     await user.keyboard(" ");
     expect(pick).toHaveBeenCalledTimes(1);
     expect(document.activeElement).toBe(choose);
+  });
+
+  it("draws the chosen image 64px, as a row's picture is, at any text size (USE-323)", async () => {
+    await chosen();
+    await shrunk(SHRUNK);
+    const preview = document.querySelector<HTMLImageElement>('dialog img[src="blob:made-for-this-draft"]');
+    expect(preview?.className.split(" ")).toEqual(expect.arrayContaining(["size-[64px]", "shrink-0", "rounded-control"]));
   });
 
   it("moves focus to Remove in the task that draws the image row, and announces nothing new", async () => {

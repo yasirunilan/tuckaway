@@ -52,6 +52,17 @@ export function LinkIcon(props: IconProps) {
   );
 }
 
+/** A site with no letter for its tile (USE-323): a circle, one meridian and the equator. */
+export function GlobeIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="10" r="7.25" />
+      <path d="M10 2.75a3.25 7.25 0 0 1 0 14.5a3.25 7.25 0 0 1 0-14.5" />
+      <path d="M2.75 10h14.5" />
+    </Icon>
+  );
+}
+
 export function ImageIcon(props: IconProps) {
   return (
     <Icon {...props}>

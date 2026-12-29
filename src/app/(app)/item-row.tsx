@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, GlobeIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
 import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
 import {
   clearDeletedNotice,
@@ -13,7 +13,9 @@ import {
   isItemPath,
   itemPath,
   noteOpened,
+  notePictureShape,
   noticeShown,
+  pictureShapeFor,
   replacementPath,
   seenFor,
   takeReturnFocus,
@@ -23,6 +25,7 @@ import {
   type SeenRow,
 } from "@/lib/items/opened";
 import { clearSeqNow, endedSeqNow, lastSent, subscribeSpell } from "@/lib/auth/busy-spell";
+import { siteCharacter } from "@/lib/items/site-tile";
 import { isStored, rowView, UNREADABLE_TITLE, type ListItem } from "@/lib/items/summary";
 import { midSentence, relativeTime } from "@/lib/items/time";
 import { notSavedView } from "@/lib/save/not-saved";
@@ -31,6 +34,7 @@ import { ImagesPaused } from "./allowance-notice";
 import { WaitingIcon } from "./budget-notice";
 import { AskForItemFrame } from "./item-frame-ask";
 import { HOME_HEADING, RETURN_FOCUS_FALLBACK, SwipeRow, useRowHoldsFocus } from "./row-delete";
+import { ROW_SHAPE } from "./row-shape";
 import { useSave } from "./save-provider";
 import { shownSaveButton } from "./save-buttons";
 import { focusShowsWholeRow } from "./whole-row";
@@ -262,6 +266,28 @@ const failedNow = (was: Failed | null): Failed => ({ at: lastSent(), tried: was 
 const none = () => 0;
 const notListening = () => () => {};
 
+/**
+ * A link's site tile (USE-323; docs/DESIGN.md, A3 "Site tile"): its site's
+ * first letter or digit, or a globe. It is drawn from the saved address alone,
+ * so nothing is loaded for it, and it is there from the row's first paint in
+ * every status. Decoration: the metadata already names the site. Its size and
+ * its letter's are in px, so neither grows with the text size.
+ */
+function SiteTile({ site }: { site: string | null }) {
+  const character = siteCharacter(site);
+  return (
+    <span aria-hidden="true" className="flex size-[64px] shrink-0 items-center justify-center rounded-control bg-tile text-muted">
+      {character === null ? <GlobeIcon size={20} /> : <span className="font-serif text-[24px] leading-none font-medium">{character}</span>}
+    </span>
+  );
+}
+
+/** What stands at the end of a row: an image's picture, a link's site tile, and nothing for a note. */
+function RowPicture({ item }: { item: ListItem }) {
+  if (item.kind === "note") return null;
+  return item.kind === "link" ? <SiteTile site={item.site} /> : <Thumbnail item={item} />;
+}
+
 function Thumbnail({ item }: { item: ListItem }) {
   const [failed, setFailed] = useState<Failed | null>(null);
   // A failed picture doesn't say why, so each one tries once more at the
@@ -281,9 +307,9 @@ function Thumbnail({ item }: { item: ListItem }) {
   // While the image allowance is reached (USE-166), a picture's placeholder
   // reads "on hold", not "missing". The picture is still asked for, and one
   // the browser already holds is drawn over it. A row with no picture to ask
-  // for keeps its kind's icon.
-  const onHold = useContext(ImagesPaused) && item.kind === "image" && item.thumbUrl !== null;
-  const Icon = onHold ? PauseCircleIcon : KIND_ICON[item.kind];
+  // for keeps the image icon.
+  const onHold = useContext(ImagesPaused) && item.thumbUrl !== null;
+  const Icon = onHold ? PauseCircleIcon : ImageIcon;
 
   useEffect(() => {
     // The server-drawn picture can fail before the page's script is running,
@@ -305,7 +331,7 @@ function Thumbnail({ item }: { item: ListItem }) {
 
   return (
     // Sized in px: a thumbnail does not grow with the text size.
-    <span className="relative flex size-[56px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
+    <span className="relative flex size-[64px] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">
       <Icon size={20} />
       {item.thumbUrl && !broken ? (
         // Not next/image: that would pull a private picture through the app
@@ -409,13 +435,21 @@ const TINTED_ITEMS = new Set<string>();
  * `firstFrame` is set: a touch asks for the page's empty frame, which holds
  * no item, where home provides the ask, and the tap hands the page this
  * row's heading. Without it the row only notes that it was opened, as
- * before.
+ * before. Any row's tap also notes the shape of the picture it shows, for
+ * the picture's box on the item page (USE-338): nothing about a picture is
+ * read before the tap.
  */
-function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean) {
+function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean, row: RefObject<HTMLLIElement | null>) {
   const ask = useContext(AskForItemFrame);
   return {
     onPointerDown: firstFrame && href && ask ? () => ask(href) : undefined,
-    onNavigate: () => noteOpened(item.id, firstFrame ? item : undefined),
+    onNavigate: () => {
+      const picture = row.current?.querySelector("img");
+      // One not loaded, or failed, has no size, and is not noted. The item
+      // page's own note is the exact shape, not this small copy's: it stays.
+      if (picture && !pictureShapeFor(item.id)) notePictureShape(item.id, picture.naturalWidth, picture.naturalHeight);
+      noteOpened(item.id, firstFrame ? item : undefined);
+    },
   };
 }
 
@@ -424,8 +458,6 @@ function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean)
 // on hover and press, outlined just inside its own edges when its link has
 // keyboard focus, and has its Delete after everything else in it
 // (`SwipeRow`, USE-214).
-const ROW = "relative flex min-h-16 gap-3 border-b border-border px-4 py-3.5 md:px-3";
-
 // A row that is focused itself, which only "Try again" does (USE-172).
 const ROW_FOCUS = "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent";
 
@@ -474,17 +506,17 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
   useLayoutEffect(() => {
     if (href && row.current !== null && document.activeElement === row.current) link.current?.focus();
   }, [href]);
-  const opens = useFirstFrame(item, href, firstFrame);
+  const opens = useFirstFrame(item, href, firstFrame, row);
   // Its text is called, not drawn as its own component: a row that turns
   // "can't be shown" by itself keeps its `li` and its link, and so focus (USE-336).
   if (item.unreadable) {
     // Its own page even while it uploads, as this row has always had.
     const page = itemPath(item.id);
     return (
-      <SwipeRow item={item} link={page !== null} className={`${ROW} items-center ${tintClass}`} attach={tintRow}>
+      <SwipeRow item={item} link={page !== null} className={`${ROW_SHAPE} items-center ${tintClass}`} attach={tintRow}>
         {unreadableText({ item, page, now, timeZone, opens })}
-        {/* The kind's placeholder, never the picture. */}
-        {item.kind === "note" ? null : <Thumbnail item={{ ...item, thumbUrl: null }} />}
+        {/* An image's placeholder, never the picture, and a link's globe, never its site's letter. */}
+        <RowPicture item={{ ...item, thumbUrl: null, site: null }} />
       </SwipeRow>
     );
   }
@@ -513,7 +545,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     <SwipeRow
       item={item}
       link={href !== null}
-      className={`${ROW} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
+      className={`${ROW_SHAPE} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
       attach={rowRef}
       tabIndex={stored && !hasFocus ? undefined : -1}
       onFocus={(event) => {
@@ -606,7 +638,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
           ) : null}
         </div>
       )}
-      {item.kind === "note" ? null : <Thumbnail item={item} />}
+      <RowPicture item={item} />
     </SwipeRow>
   );
 }
@@ -668,9 +700,9 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
           Not saved
         </p>
         <p className="mt-0.5 text-meta text-foreground">{why.reason}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {why.retry ? (
-            <Button variant="outlined" onClick={tryAgain} aria-describedby={titleId} className="min-h-11! w-auto! text-label!">
+            <Button variant="outlined" onClick={tryAgain} aria-describedby={titleId} className="min-h-12! w-auto! text-label!">
               Try again
             </Button>
           ) : null}
@@ -741,5 +773,5 @@ function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps,
 }
 
 export function SectionLabel({ children = "Recent" }: { children?: string }) {
-  return <h2 className="mt-4 border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-3">{children}</h2>;
+  return <h2 className="mt-4 px-4 pb-2 text-label font-medium text-muted md:px-3">{children}</h2>;
 }

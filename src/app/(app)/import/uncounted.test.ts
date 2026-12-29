@@ -70,6 +70,14 @@ function expectSwitchLines(count: number | null, words: typeof SINGULAR, other: 
 }
 
 describe("the switch and its note on Start and Chosen (lines 4 to 4d)", () => {
+  it("stands on its block, with the note outside it (USE-322)", () => {
+    const { turnedOff } = switchLines(2);
+    const block = turnedOff.match(/<label [\s\S]*?<\/label>/)?.[0] ?? "";
+    expect(block).toMatch(/^<label [^>]*\brounded-control bg-sunken p-\[16px\]/);
+    expect(block).toContain(PLURAL.analyzed);
+    expect(block).not.toContain(PLURAL.off);
+  });
+
   it("with 'Import 1 image': the singular, word for word", () => {
     expectSwitchLines(1, SINGULAR, PLURAL);
   });

@@ -3,13 +3,15 @@ import Link from "next/link";
 import { BUTTON_LINK } from "@/components/button";
 import { DownloadIcon, WarningIcon } from "@/components/icons";
 
+import { SECTION } from "./section-styles";
+
 // Settings, section "Export" (USE-46): the fourth section, after "Import".
 // It reads nothing from the server and shows the same in every state of the
 // settings page. The export itself is the page at /export.
 
 export function ExportSection({ headingClassName }: { headingClassName: string }) {
   return (
-    <section aria-labelledby="export-heading" className="mt-10">
+    <section aria-labelledby="export-heading" className={SECTION}>
       <h2 id="export-heading" className={headingClassName}>
         Export
       </h2>

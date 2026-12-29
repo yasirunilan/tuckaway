@@ -189,6 +189,11 @@ describe("continuing the last import with images that weren't in it", () => {
     expect(draw(2, false)).toContain("They join this import and follow its choice: analyzed.");
   });
 
+  // It says which images join, not whether AI sees them.
+  it("the switch has no block: only a \"Don't analyze\" switch has one (USE-322)", () => {
+    expect(draw(2, false)).toMatch(/<label for="import-extras" class="(?![^"]*bg-sunken)[^"]*">/);
+  });
+
   it("the note when they can't join: 'Import it on its own' for 1, 'Import them on their own' for 2", () => {
     expect(draw(1, true)).toContain("The 1 that wasn&#x27;t in it can&#x27;t join: an import holds up to 1,000 images. Import it on its own afterwards.");
     expect(draw(2, true)).toContain("The 2 that weren&#x27;t in it can&#x27;t join: an import holds up to 1,000 images. Import them on their own afterwards.");

@@ -2,8 +2,8 @@
 
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 
-import { Button, FOCUS, PRESS, PRESS_DANGER } from "@/components/button";
-import { CheckIcon, CloseIcon, CopyIcon, WarningIcon } from "@/components/icons";
+import { Button, FOCUS, PRESS_DANGER } from "@/components/button";
+import { CheckIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { BUSY_TOKEN_CREATE_TEXT, BUSY_TOKEN_REVOKE_TEXT } from "@/lib/auth/busy-words";
 import { isLabelProblem, type CreateError, type Focus, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
@@ -11,6 +11,7 @@ import type { TokenSummary } from "@/lib/tokens/types";
 
 import { BusyLine } from "../busy-line";
 import { useLeavingSheet } from "../sheet-leaving";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 
@@ -141,7 +142,9 @@ export function TokenSheet({ ref, sheet, focus, tokens, act, isHidden, onCreate,
       }}
       className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
-      <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+      {/* A new token, and leaving without it, are never closed by a tap beside the sheet. */}
+      <div className={view?.step === "create" || view?.step === "revoke" ? SHEET_BODY : SHEET_BODY_NO_HANDLE}>
+        <SheetHandle closes={view ? closable(view) : false} />
         {view?.step === "create" ? <CreateStep sheet={view} focus={focus} act={act} onCreate={onCreate} /> : null}
         {view?.step === "reveal" ? <RevealStep sheet={view} act={act} /> : null}
         {view?.step === "leave" ? <LeaveStep act={act} /> : null}
@@ -157,17 +160,12 @@ function Header({ title, onClose, busy = false }: { title: string; onClose(): vo
       <h2 id="token-sheet-heading" tabIndex={-1} className={HEADING}>
         {title}
       </h2>
-      <button
-        type="button"
-        onClick={() => {
+      <SheetClose
+        onClose={() => {
           if (!busy) onClose();
         }}
-        aria-label="Close"
-        aria-disabled={busy || undefined}
-        className={`-mr-2 flex size-11 shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
-      >
-        <CloseIcon size={20} />
-      </button>
+        busy={busy}
+      />
     </div>
   );
 }

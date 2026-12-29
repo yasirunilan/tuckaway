@@ -1,16 +1,16 @@
 import { act, render, screen } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PICTURE_FADE } from "@/components/motion";
 import { observe, requestSent, resetSpell } from "@/lib/auth/busy-spell";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
-import { itemPath, noteDeleted, noteLeftBy, noteOpened, resetOpened } from "@/lib/items/opened";
-import { toListItem, type ListItem } from "@/lib/items/summary";
+import { itemPath, noteDeleted, noteLeftBy, noteOpened, notePictureShape, pictureShapeFor, resetOpened } from "@/lib/items/opened";
+import { toListItem, unreadableListItem, type ListItem } from "@/lib/items/summary";
 
 import { ItemList } from "./item-list";
-import { HomeHeading } from "./item-row";
+import { HomeHeading, ItemRow } from "./item-row";
 import { SaveProvider } from "./save-provider";
 import { SettingsLink } from "./top-bar-actions";
 
@@ -218,6 +218,78 @@ describe("a thumbnail that failed before the page's script ran", () => {
       completeSpy.mockRestore();
       widthSpy.mockRestore();
     }
+  });
+});
+
+// USE-338: the row's small copy is the whole picture, so its sides give the
+// item page the shape of the picture's box. They are read at the tap alone.
+// The simulated page loads no picture, so its sides are stood in for.
+describe("the shape of a row's picture, noted at a tap on the row", () => {
+  const ID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+  const saved = { id: ID, status: "ready" as const, sourceUrl: null, note: null, skipAi: false, createdAt: "2026-12-05T11:00:00+00:00", title: "A made-up title" };
+  const IMAGE = toListItem({ ...saved, kind: "image" }, `/api/items/${ID}/image`);
+  const drawRow = (item: ListItem, firstFrame: boolean) =>
+    act(async () => void render(createElement(SaveProvider, null, createElement("ul", null, createElement(ItemRow, { item, now: NOW, timeZone: "UTC", firstFrame })))));
+  const tap = () => act(async () => screen.getByRole("link").click());
+
+  /** What the browser would say of the row's picture. */
+  function pictureIs(complete: boolean, width: number, height: number) {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(complete);
+    const sides = [vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(width), vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(height)];
+    return () => sides.map((side) => side.mock.calls.length);
+  }
+
+  beforeEach(resetOpened);
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["home's or search's", true],
+    ["the share page's", false],
+  ])("%s row notes it at the tap, and reads nothing of the picture before", async (_whose, firstFrame) => {
+    const read = pictureIs(false, 180, 400);
+    await drawRow(IMAGE, firstFrame);
+    await act(async () => void document.querySelector("li img")!.dispatchEvent(new Event("load")));
+    expect(read()).toEqual([0, 0]);
+    expect(pictureShapeFor(ID)).toBeNull();
+    await tap();
+    expect(pictureShapeFor(ID)).toEqual({ width: 180, height: 400 });
+  });
+
+  it("notes nothing for a picture that hasn't loaded", async () => {
+    pictureIs(false, 0, 0);
+    await drawRow(IMAGE, true);
+    await tap();
+    expect(pictureShapeFor(ID)).toBeNull();
+  });
+
+  it("notes nothing for a picture that failed", async () => {
+    pictureIs(false, 180, 400);
+    await drawRow(IMAGE, true);
+    await act(async () => void document.querySelector("li img")!.dispatchEvent(new Event("error")));
+    await tap();
+    expect(pictureShapeFor(ID)).toBeNull();
+  });
+
+  it.each([
+    ["a link", toListItem({ ...saved, kind: "link", sourceUrl: "https://example.com/a" })],
+    ["a note", toListItem({ ...saved, kind: "note", note: "n" })],
+    ["a picture with no small copy", toListItem({ ...saved, kind: "image" })],
+    ["an item that can't be read", unreadableListItem({ ...saved, kind: "image" })],
+  ])("notes nothing for %s", async (_what, item) => {
+    pictureIs(true, 180, 400);
+    await drawRow(item, true);
+    await tap();
+    expect(pictureShapeFor(ID)).toBeNull();
+  });
+
+  it("leaves the exact shape that the item page has noted", async () => {
+    pictureIs(true, 185, 400);
+    notePictureShape(ID, 1179, 2556);
+    await drawRow(IMAGE, true);
+    await tap();
+    expect(pictureShapeFor(ID)).toEqual({ width: 1179, height: 2556 });
   });
 });
 

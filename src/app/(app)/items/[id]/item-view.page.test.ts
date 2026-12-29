@@ -11,7 +11,7 @@ import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { BudgetStatus } from "@/lib/budget/status";
 import type { ItemDetail } from "@/lib/items/detail";
 import { PENDING_PARAGRAPH } from "@/lib/items/detail-view";
-import { resetOpened, seenFor } from "@/lib/items/opened";
+import { notePictureShape, pictureShapeFor, resetOpened, seenFor } from "@/lib/items/opened";
 import { allowanceTime } from "@/lib/limits/data-budget-words";
 
 import { focusWhenGone } from "../../../../../tests/focus-when-gone";
@@ -729,8 +729,8 @@ describe("the picture's blob: address", () => {
 // back, open, Escape. The view follows whichever of these arrives.
 // Look A's moment 8 (USE-312): a picture that arrives while its box is on
 // screen fades in over it, and one already there when the page's script runs
-// shows at once. The box keeps its loading shape until the picture arrives
-// (S2). The simulated page draws no CSS: what is checked is the picture's classes.
+// shows at once. A box whose picture's shape isn't known is 4:3 until the
+// picture arrives (S2). The simulated page draws no CSS: what is checked is the picture's classes.
 describe("a picture arriving on the item page", () => {
   const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), { status: 200, headers: { "content-type": "image/png" } });
   const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
@@ -749,7 +749,7 @@ describe("a picture arriving on the item page", () => {
     const network = heldFetch();
     render(screenOf());
     await network.answer(PNG());
-    expect(classes()).toEqual(expect.arrayContaining(["absolute", "size-px", "opacity-0"]));
+    expect(classes()).toEqual(expect.arrayContaining(["absolute", "inset-0", "size-full", "object-contain", "opacity-0"]));
     expect(picture()?.parentElement?.className).toContain("aspect-4/3");
 
     vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(160);
@@ -770,6 +770,147 @@ describe("a picture arriving on the item page", () => {
     for (const name of FADE) expect(classes()).not.toContain(name);
     expect(classes()).not.toContain("opacity-0");
     vi.unstubAllGlobals();
+  });
+});
+
+// USE-338: after a tap on a row whose picture has arrived, the box has the
+// picture's shape from its first frame, and nothing below it moves as the
+// picture arrives. The box's height comes from an empty svg of that shape, so
+// what is checked here is its `viewBox`; the sizes themselves are measured in
+// Chrome (tests/built/picture-shape.test.ts).
+describe("the shape of the picture's box", () => {
+  const PNG = () => new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]), { status: 200, headers: { "content-type": "image/png" } });
+  const IMAGE = detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } });
+  const TALL = "0 0 180 400";
+  const picture = () => document.querySelector<HTMLImageElement>('img[alt="Saved image"]');
+  const box = () => screen.getByRole("heading", { name: "Image" }).nextElementSibling!;
+  /** The shape the box is drawn in: its svg's, or 4:3 while the picture's isn't known. */
+  const shape = () => box().querySelector(":scope > svg")?.getAttribute("viewBox") ?? (box().classList.contains("aspect-4/3") ? "unknown" : "none");
+  const fullSize = () => screen.queryByRole("button", { name: "View full size" });
+  const tryAgain = () => screen.getByRole("button", { name: "Try again to show the image" });
+  const drawIt = (item = IMAGE) => render(createElement(SaveProvider, null, createElement(ItemScreen, { owner: OWNER, initial: item })));
+
+  /** The picture arrives, `width` by `height`. */
+  async function arrives(width: number, height: number) {
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(width);
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(height);
+    await act(async () => void picture()!.dispatchEvent(new Event("load")));
+    expect(picture()!.classList).not.toContain("opacity-0");
+  }
+
+  const unauthorized = () => Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 });
+  const overAllowance = () => Response.json({ error: "data_budget", message: "m", resetsAt: "2027-01-01T00:00:00.000Z" }, { status: 429, headers: { "retry-after": "86400" } });
+
+  beforeEach(resetOpened);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetOpened();
+  });
+
+  it("is the one the tapped row noted while the page loads the picture, asks by itself, and shows it", async () => {
+    notePictureShape(ID, 180, 400);
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    const network = heldFetch();
+    drawIt();
+    expect(shape()).toBe(TALL);
+    const drawn = box().querySelector(":scope > svg");
+    expect(drawn?.getAttribute("aria-hidden")).toBe("true");
+    // As wide as the column, no less than 120px tall and no more than 70% of the screen, as the picture has always been drawn.
+    expect([...drawn!.classList]).toEqual(expect.arrayContaining(["w-full", "h-auto", "min-h-[120px]", "max-h-[70vh]"]));
+    await act(async () => void picture()!.dispatchEvent(new Event("error")));
+    expect(picture()).toBeNull();
+    expect(shape()).toBe(TALL);
+    await network.answer(PNG());
+    expect(picture()?.getAttribute("src")).toMatch(/^blob:/);
+    expect(shape()).toBe(TALL);
+    // The row's copy had rounded sides: the box stays as it is, and the exact shape is kept for the next opening.
+    await arrives(1081, 2400);
+    expect(shape()).toBe(TALL);
+    expect(box().querySelector(":scope > svg")).toBe(drawn);
+    expect(pictureShapeFor(ID)).toEqual({ width: 1081, height: 2400 });
+  });
+
+  it("is 4:3 until the picture arrives when it isn't known, as after a reload, then the picture's own", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    notePictureShape("00000000-0000-4000-8000-000000000002", 180, 400);
+    const view = drawIt();
+    expect(shape()).toBe("unknown");
+    await arrives(1080, 2400);
+    expect(shape()).toBe("0 0 1080 2400");
+    // Opened again in the same visit, it is right from the start.
+    view.unmount();
+    drawIt();
+    expect(shape()).toBe("0 0 1080 2400");
+  });
+
+  it("is taken from a picture that was there before the page's script ran", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(1920);
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockReturnValue(1080);
+    drawIt();
+    expect(shape()).toBe("0 0 1920 1080");
+    expect(pictureShapeFor(ID)).toEqual({ width: 1920, height: 1080 });
+  });
+
+  const REFUSED: [string, () => Response][] = [
+    ["a failed load", () => new Response("down", { status: 500 })],
+    ["being signed out", unauthorized],
+    ["the day's limit", dayLimit],
+    ["the image allowance", overAllowance],
+    ["Tuckaway being busy", () => sessionBusyResponse()],
+  ];
+
+  it.each(REFUSED)("is 4:3 for a taller picture from the frame %s takes its place, with no space kept for View full size", async (_what, answer) => {
+    notePictureShape(ID, 180, 400);
+    const network = heldFetch();
+    drawIt();
+    expect(shape()).toBe(TALL);
+    await network.answer(answer());
+    expect(pictureLine().textContent).not.toBe("");
+    // With the limit on its height that a known shape has, which the box for an unknown one doesn't.
+    expect(shape()).toBe("0 0 4 3");
+    expect(box().querySelector(":scope > svg")?.classList).toContain("max-h-[70vh]");
+    expect(fullSize()).toBeNull();
+  });
+
+  it.each(REFUSED)("doesn't change for a wider picture as %s takes its place", async (_what, answer) => {
+    notePictureShape(ID, 400, 225);
+    const network = heldFetch();
+    drawIt();
+    await network.answer(answer());
+    expect(pictureLine().textContent).not.toBe("");
+    expect(shape()).toBe("0 0 400 225");
+  });
+
+  it("stays 4:3 through a press on Try again, until the picture it brings shows", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    notePictureShape(ID, 180, 400);
+    const network = heldFetch();
+    drawIt();
+    await network.answer(new Response("down", { status: 500 }));
+    await user.click(tryAgain());
+    expect(tryAgain().getAttribute("aria-disabled")).toBe("true");
+    expect(shape()).toBe("0 0 4 3");
+    expect(fullSize()).toBeNull();
+    await network.answer(PNG());
+    // The picture is here and not yet drawn: "Try again" is still on screen, and nothing above it has moved.
+    expect(picture()).not.toBeNull();
+    expect(tryAgain()).toBeTruthy();
+    expect(shape()).toBe("0 0 4 3");
+    expect(fullSize()).toBeNull();
+    await arrives(1080, 2400);
+    expect(shape()).toBe(TALL);
+    expect(document.activeElement).toBe(fullSize());
+  });
+
+  it("keeps the space of View full size, which can't be reached, until the picture shows", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(false);
+    drawIt();
+    const button = fullSize()!;
+    // `visibility: hidden`: no focus, no press, and nothing for a screen reader.
+    expect(button.classList).toContain("invisible");
+    await arrives(1080, 2400);
+    expect(fullSize()).toBe(button);
+    expect(button.classList).not.toContain("invisible");
   });
 });
 

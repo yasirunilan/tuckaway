@@ -250,6 +250,8 @@ describe("the home list, rendered", () => {
     expect(html).not.toContain("Save your first item");
     expect(html).toContain("Reading 3 imported images");
     expect(html).toContain("0 of 3 read · Imported just now");
+    // Its picture's place is the size of the rows' own, at any text size, so they line up (USE-323).
+    expect(html).toMatch(/<\/div><span class="flex size-\[64px\] shrink-0 items-center justify-center rounded-control bg-sunken text-muted"><svg/);
   });
 
   it("offers more only when there is more", () => {
@@ -535,7 +537,7 @@ describe("search on home", () => {
     expect(html).toContain("Search didn&#x27;t work");
     expect(html).toMatch(/<button type="button" class="[^"]*">Try again<\/button>/);
     // While the same query is on its way again the button cannot be pressed twice.
-    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" disabled="" class="[^"]*">Try again<\/button>/);
+    expect(show(searched(ALICE, { type: "settle", query: QUERY, outcome: null }, { type: "start", query: QUERY }))).toMatch(/<button type="button" class="[^"]*" disabled="">Try again<\/button>/);
     expect(html).not.toContain("home-row");
     expectOnlyOwnMarkup(html);
   });

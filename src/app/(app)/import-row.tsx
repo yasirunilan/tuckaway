@@ -10,6 +10,7 @@ import { relativeTime } from "@/lib/items/time";
 
 import { ReadingPaused, WaitingIcon } from "./budget-notice";
 import { DeleteSpace } from "./row-delete";
+import { ROW_SHAPE } from "./row-shape";
 import { focusShowsWholeRow } from "./whole-row";
 
 // Home's import row (docs/DESIGN.md, "Home during an import", variant B):
@@ -43,7 +44,7 @@ type ImportRowProps = {
 export function ImportRow({ backlog, paused = false, days = null, now, timeZone }: ImportRowProps) {
   const read = Math.max(0, backlog.total - backlog.waiting);
   return (
-    <li className={`relative flex min-h-16 items-center gap-3 border-b border-border px-4 py-3.5 md:px-3 ${ROW_LINK}`}>
+    <li className={`${ROW_SHAPE} items-center ${ROW_LINK}`}>
       <div className="min-w-0 flex-1">
         <p className="font-sans text-body font-medium">
           {/* The whole row is the link, as item rows are. Its name is line 1; line 2 is read after it. */}
@@ -65,7 +66,7 @@ export function ImportRow({ backlog, paused = false, days = null, now, timeZone 
         </p>
         {days !== null && days >= 1 ? <p className="mt-1 text-meta text-muted">{rowEstimate(days)}</p> : null}
       </div>
-      <span className="flex size-[56px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
+      <span className="flex size-[64px] shrink-0 items-center justify-center rounded-control bg-sunken text-muted">
         <ImagesIcon size={20} />
       </span>
       {/* Not an item, so no Delete: its space, so the thumbnails line up (USE-214). */}

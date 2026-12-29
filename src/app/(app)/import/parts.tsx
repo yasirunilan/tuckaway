@@ -12,6 +12,7 @@ import { displayName } from "@/lib/import/names";
 import { REASON_TEXT, type FailureRow } from "@/lib/import/state";
 
 import { useLeavingSheet } from "../sheet-leaving";
+import { SHEET_BODY, SheetHandle } from "../sheet-parts";
 
 // The pieces of the import screen (docs/DESIGN.md, "Screenshot import"):
 // status line, progress bar, counts, notes, failure lists and the
@@ -22,7 +23,7 @@ export function Page({ children }: { children: ReactNode }) {
   return <div className="px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] md:px-0">{children}</div>;
 }
 
-export const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase";
+export const SECTION_LABEL = "text-label font-medium text-muted";
 
 /** Phone: stacked, full width, 12px apart. From 768px: side by side, as wide as their labels. */
 export const BUTTONS = "mt-6 flex flex-col gap-3 md:flex-row md:flex-wrap";
@@ -215,7 +216,7 @@ export function FailureList({ id, label, rows, showAllName }: { id: string; labe
       <h2 id={`${id}-label`} className={SECTION_LABEL}>
         {label} · {rows.length.toLocaleString("en-GB")}
       </h2>
-      <ul>
+      <ul className="mt-2">
         {shown.map((row, position) => (
           <li
             key={row.index}
@@ -240,7 +241,7 @@ export function FailureList({ id, label, rows, showAllName }: { id: string; labe
             focusNew.current = true;
             setAll(true);
           }}
-          className="mt-3 min-h-11!"
+          className="mt-3"
         >
           Show all {rows.length.toLocaleString("en-GB")}
           <span className="sr-only"> {showAllName}</span>
@@ -330,7 +331,8 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
       className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-3rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
     >
       {shown ? (
-        <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+        <div className={SHEET_BODY}>
+          <SheetHandle />
           <h2 id={ids.heading} className="font-serif text-heading font-medium">
             {shown.heading}
           </h2>

@@ -205,7 +205,7 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
             <ExternalLinkIcon />
           </a>
           {phase.play === "closed" ? null : (
-            <Button variant="text-muted" onClick={noThanks} className="min-w-11 px-2">
+            <Button variant="text-muted" onClick={noThanks} className="mx-0!">
               {WORDS.noThanks}
             </Button>
           )}

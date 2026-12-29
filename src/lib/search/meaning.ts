@@ -32,7 +32,7 @@ export function meaningFromEnv(env: Record<string, string | undefined> = process
  * (`queriesReachProvider`). Not with no embedding model, wrong settings, a
  * daily embed cap of 0 or a per-user daily AI ceiling of 0: search then runs
  * by keyword alone and no query leaves the app's own server. Settings says so
- * in "New items" (USE-55, threat 27).
+ * in "What's sent to an AI provider" (USE-55, threat 27).
  */
 export function searchSendsQueries(env: Record<string, string | undefined> = process.env): boolean {
   return queriesReachProvider(meaningFromEnv(env));

@@ -2,9 +2,9 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
-import { BUTTON_LINK, Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
+import { BUTTON_LINK, Button, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
-import { CheckCircleIcon, CheckIcon, ClockIcon, CloseIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
+import { CheckCircleIcon, CheckIcon, ClockIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
 import { BUSY_SECOND_STEP_TEXT, BUSY_SETUP_KEY_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -48,7 +48,9 @@ import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { BusyLine } from "../busy-line";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
+import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
 
 // The settings page's "Sign-in" section and its sheet (USE-49, docs/DESIGN.md
@@ -174,7 +176,7 @@ type SecondStepProps = {
 /** While the page is read: the label, and a stand-in for the lines. No paragraph and no button. */
 export function SecondStepLoading({ headingClassName }: { headingClassName: string }) {
   return (
-    <section aria-labelledby="sign-in-heading" aria-busy="true" className="mt-10">
+    <section aria-labelledby="sign-in-heading" aria-busy="true" className={SECTION}>
       <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in
       </h2>
@@ -404,7 +406,7 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const section = screen.section;
   const alert = sheet.step === "confirm" || sheet.step === "ended";
   return (
-    <section aria-labelledby="sign-in-heading" className="mt-10">
+    <section aria-labelledby="sign-in-heading" className={SECTION}>
       {/* Focused, without an outline, after "Sign in again" brings the owner back here. */}
       <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in
@@ -509,7 +511,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         className="sheet-motion fixed inset-0 m-0 mt-auto max-h-[calc(100dvh-1.5rem)] w-full max-w-none overflow-y-auto rounded-t-sheet border-t border-border bg-background text-foreground backdrop:bg-scrim md:m-auto md:w-[480px] md:rounded-sheet md:border"
       >
         {shown && drawn ? (
-          <div className="px-4 pt-5 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+          // The setup key and its code are never closed by a tap beside the sheet.
+          <div className={drawn.step === "key" || drawn.step === "code" ? SHEET_BODY_NO_HANDLE : SHEET_BODY}>
+            <SheetHandle closes={closable(drawn)} />
             {drawn.step === "confirm" ? (
               <ConfirmView sheet={drawn} activeTokens={shown.activeTokens} importOnDevice={shown.importOnDevice} act={act} onContinue={() => void startSetup()} />
             ) : null}
@@ -543,7 +547,7 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
 
 function Header({ title, onClose, disabled = false }: { title: string; onClose(): void; disabled?: boolean }) {
   return (
-    // The close button keeps the design's 44px, and its gap 12px, at every text
+    // The close button keeps the design's 48px, and its gap 12px, at every text
     // size: at 200% text and 320px the heading then has room for "Tuckaway".
     // A word still too long for the line breaks at a syllable (HEADING), so
     // the button stays inside the sheet.
@@ -551,17 +555,12 @@ function Header({ title, onClose, disabled = false }: { title: string; onClose()
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>
-      <button
-        type="button"
-        onClick={() => {
+      <SheetClose
+        onClose={() => {
           if (!disabled) onClose();
         }}
-        aria-label="Close"
-        aria-disabled={disabled || undefined}
-        className={`-mr-[8px] flex size-[44px] shrink-0 items-center justify-center rounded-control text-muted ${PRESS} ${FOCUS}`}
-      >
-        <CloseIcon size={20} />
-      </button>
+        busy={disabled}
+      />
     </div>
   );
 }
@@ -718,7 +717,7 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
           <p className="mt-2 text-meta text-muted">Getting your setup key…</p>
           {/* Stand-ins the size of what they stand for. No "Copy setup key" and no "Next" yet. */}
           <div aria-hidden="true" className="mt-4">
-            {phone ? <div className="h-12 rounded-control bg-sunken" /> : <div className="size-[216px] rounded-control bg-sunken" />}
+            {phone ? <div className="h-[3.25rem] rounded-control bg-sunken" /> : <div className="size-[216px] rounded-control bg-sunken" />}
             <div className="mt-5 h-24 rounded-control bg-sunken" />
           </div>
         </>

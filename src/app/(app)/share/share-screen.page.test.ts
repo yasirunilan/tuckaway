@@ -129,6 +129,15 @@ describe("the share page's preview, left and shown again", () => {
     expect(live()).toEqual([made[1]]);
   });
 
+  it("is 64px while saving, as a row's picture is, at any text size (USE-323)", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    const preview = screen.getByRole("region", { name: "What was shared" }).querySelector("img");
+    expect(preview?.className.split(" ")).toEqual(expect.arrayContaining(["size-[64px]", "shrink-0", "rounded-control"]));
+  });
+
   it("is made again for the saved row when the page is left and shown again after the save", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const view = await drawn();

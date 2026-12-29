@@ -63,7 +63,7 @@ import { StaleNotice } from "../stale-notice";
 // between each view's upper and lower parts, in the same place in the tree,
 // so the widget is never drawn again when the view changes.
 
-const SECTION_LABEL = "border-b border-border pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase";
+const SECTION_LABEL = "text-label font-medium text-muted";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /** Full width on a phone; from 768px as wide as the label plus 20px a side, side by side. */
@@ -479,7 +479,7 @@ function WhatGoes({ items, backups }: { items: number | null; backups: boolean }
   return (
     <>
       <p className={`mt-8 ${SECTION_LABEL}`}>Keep a copy</p>
-      <p className="mt-4 text-body-sm text-muted">{EXPORT_LINE}</p>
+      <p className="mt-2 text-body-sm text-muted">{EXPORT_LINE}</p>
       {/* Not prefetched: the export page counts what has been saved as soon as it opens. */}
       <Link href="/export" prefetch={false} className={`mt-3 gap-2 md:w-fit! md:px-5 ${BUTTON_LINK.outlined}`}>
         <DownloadIcon size={20} />
@@ -487,7 +487,7 @@ function WhatGoes({ items, backups }: { items: number | null; backups: boolean }
       </Link>
 
       <p className={`mt-8 ${SECTION_LABEL}`}>What is deleted</p>
-      <ul className="mt-4 space-y-3 text-body-sm">
+      <ul className="mt-2 space-y-3 text-body-sm">
         <Line icon={<ListIcon className="mt-0.5" />}>{itemsLine(items)}</Line>
         <Line icon={<KeyIcon className="mt-0.5" />}>{TOKENS_LINE}</Line>
         <Line icon={<PhoneIcon className="mt-0.5" />}>{SIGN_IN_LINE}</Line>

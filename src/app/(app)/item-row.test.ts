@@ -84,6 +84,53 @@ describe("desktop side padding", () => {
   });
 });
 
+// USE-323; docs/DESIGN.md, A3 "Site tile". The letter's own rules are in
+// src/lib/items/site-tile.test.ts.
+describe("the box at the end of a row", () => {
+  const LINK_ICON = 'd="M8.5 11.5';
+  const GLOBE = 'd="M2.75 10h14.5"';
+  const PICTURE_ICON = 'd="m3.5 14 4-3.5';
+  const draw = (change: Partial<ItemSource>) => renderToStaticMarkup(createElement(ItemRow, { item: toListItem(source(change)), now: NOW, timeZone: "UTC" }));
+  /** A 64px box with the control's corners, whole, by its fill. */
+  const box = (html: string, fill: string) =>
+    new RegExp(`<span aria-hidden="true" class="flex size-\\[64px\\] shrink-0 items-center justify-center rounded-control ${fill} text-muted">([\\s\\S]*?)</span>(?:</span>)?</li>`).exec(html)?.[1];
+
+  it.each(["pending", "ready", "failed"] as const)("is the site's letter for a link, in every status, hidden from screen readers: %s", (status) => {
+    const html = draw({ status, sourceUrl: "https://www.garden.example/roses" });
+    expect(box(html, "bg-tile")).toBe('<span class="font-serif text-[24px] leading-none font-medium">G');
+    // The link icon is in the metadata line only, and the site is named once.
+    expect(html.split(LINK_ICON)).toHaveLength(2);
+    expect(html.split("<bdi class=\"truncate\">garden.example</bdi>")).toHaveLength(2);
+    expect(html).not.toContain("<img");
+  });
+
+  it("is the site's letter for a link that isn't analyzed", () => {
+    expect(box(draw({ skipAi: true, sourceUrl: "https://3d-prints.example/" }), "bg-tile")).toBe('<span class="font-serif text-[24px] leading-none font-medium">3');
+  });
+
+  it.each(["https://b\u00fccher.example/", "https://[2001:db8::1]/", "https://-made-up.example/", "javascript:alert(1)", null])("is a globe, never the link icon, for a site with no letter: %s", (sourceUrl) => {
+    const tile = box(draw({ sourceUrl }), "bg-tile");
+    expect(tile).toContain(GLOBE);
+    expect(tile).not.toContain(LINK_ICON);
+    expect(tile).not.toContain("font-serif");
+  });
+
+  it("is the picture's placeholder for an image, and nothing for a note", () => {
+    const image = draw({ kind: "image", sourceUrl: null });
+    expect(image).toMatch(/<span class="relative flex size-\[64px\] shrink-0 items-center justify-center overflow-hidden rounded-control bg-sunken text-muted">/);
+    expect(image).toContain(PICTURE_ICON);
+    expect(image).not.toContain("bg-tile");
+    expect(draw({ kind: "note", sourceUrl: null, note: "n" })).not.toContain("size-[64px]");
+  });
+
+  it("is a globe for a link that can't be shown, whatever site the row carries", () => {
+    const carried = { ...toListItem(source({ sourceUrl: "https://made-up.example/" })), unreadable: true };
+    const tile = box(renderToStaticMarkup(createElement(ItemRow, { item: carried, now: NOW, timeZone: "UTC" })), "bg-tile");
+    expect(tile).toContain(GLOBE);
+    expect(tile).not.toContain("font-serif");
+  });
+});
+
 // docs/DESIGN.md, "This item can't be read (USE-136)".
 describe("a row whose saved content can't be read", () => {
   beforeEach(() => {

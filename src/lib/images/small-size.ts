@@ -5,7 +5,7 @@
 // attach_small_image and take_small_image_file take 30 to 61,469 bytes
 // (supabase/migrations/20261223000000_small_images.sql).
 
-/** The longest side of a small copy, in pixels. 56 CSS pixels on a 3x screen need 168; 400 keeps a long screenshot sharp in the square crop. */
+/** The longest side of a small copy, in pixels. 64 CSS pixels on a 3x screen need 192; 400 keeps a long screenshot sharp in the square crop. */
 export const SMALL_IMAGE_MAX_SIDE = 400;
 
 /** The most a small copy may be before it is sealed: 60 KiB. 30 of them come to at most 1,843,200 bytes. */

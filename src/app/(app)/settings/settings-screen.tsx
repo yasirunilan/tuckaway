@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { Button, FOCUS, PRESS } from "@/components/button";
+import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { BUSY_TOKENS_TEXT } from "@/lib/auth/busy-words";
@@ -43,19 +43,20 @@ import { BusyLine } from "../busy-line";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
 import { ErrorLine, SignedOut } from "./messages";
-import { NewItems, NewItemsHeading, SettingRowLoading } from "./new-items";
+import { NewItems, NewItemsHeading, SettingLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
+import { SECTION, SECTION_HEADING } from "./section-styles";
 import { DeleteAccountBlock } from "./delete-account-block";
 import { SignOutEverywhere, SignOutEverywhereLoading } from "./sign-out-everywhere";
 import { TokenSheet } from "./token-sheet";
 
-// The settings page below the top bar: the "New items" section (./new-items.tsx),
-// "Save from other apps" (see ../install-guidance.tsx), the capture-token
-// section, the "Sign-in" section (./second-step.tsx, USE-49) and the account
-// section. The wording and measurements are in docs/DESIGN.md,
-// "Settings and capture tokens", and the footer's links in "Policy links
-// (USE-169)". The rules for the token section are in
-// src/lib/tokens/screen.ts; this draws them and makes the calls.
+// The settings page below the top bar: the "What's sent to an AI provider"
+// section (./new-items.tsx), "Save from other apps" (see
+// ../install-guidance.tsx), the capture-token section, the "Sign-in" section
+// (./second-step.tsx, USE-49) and the account section. The wording and
+// measurements are in docs/DESIGN.md, "Settings and capture tokens", and the
+// footer's links in "Policy links (USE-169)". The rules for the token section
+// are in src/lib/tokens/screen.ts; this draws them and makes the calls.
 //
 // A label is text the owner typed, so it is drawn only as a text node inside
 // `bdi`, never in an attribute. A plain token is drawn only by the sheet, and
@@ -67,11 +68,6 @@ import { TokenSheet } from "./token-sheet";
  * owner's approved words. The sheet's refusal is in ./token-sheet.tsx.
  */
 export const REVIEW_TOKENS_LINE = "Capture tokens are turned off for this shared review account. With any other account, you can create them here.";
-
-/** The section label, as "Recent" is on home: its hairline runs to the screen's edges on a phone. */
-const SECTION_LABEL = "border-b border-border px-4 pb-2 text-caps font-medium tracking-[0.06em] text-muted uppercase md:px-0";
-/** An outlined button at list-row size: 44px tall, 16px side padding, `label` text. */
-const ROW_BUTTON =`inline-flex min-h-11 shrink-0 items-center rounded-control border border-border-strong px-4 text-label font-medium text-accent ${PRESS} ${FOCUS}`;
 
 const never = () => () => {};
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
@@ -94,7 +90,7 @@ function Intro() {
   return (
     <>
       {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet. */}
-      <h2 id="tokens-heading" tabIndex={-1} className={`mt-10 outline-none ${SECTION_LABEL}`}>
+      <h2 id="tokens-heading" tabIndex={-1} className={`outline-none ${SECTION_HEADING}`}>
         Capture tokens
       </h2>
       <div className="px-4 md:px-0">
@@ -143,8 +139,8 @@ function SignOutButton() {
  */
 function Account({ email, everywhere, reviewAccount = false }: { email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
-    <section aria-labelledby="account-heading" className="mt-10">
-      <h2 id="account-heading" className={SECTION_LABEL}>
+    <section aria-labelledby="account-heading" className={SECTION}>
+      <h2 id="account-heading" className={SECTION_HEADING}>
         Account
       </h2>
       {/* Narrower than about 320px, at a large text size, the button drops below the address. */}
@@ -185,20 +181,20 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
     <>
       <PageHeading />
       <section aria-labelledby="new-items-heading" aria-busy="true" className="mt-6">
-        <NewItemsHeading className={SECTION_LABEL} />
-        <SettingRowLoading />
+        <NewItemsHeading className={SECTION_HEADING} />
+        <SettingLoading />
       </section>
       <InstallSection />
-      <ImportSection unfinished={null} headingClassName={SECTION_LABEL} />
-      <ExportSection headingClassName={SECTION_LABEL} />
-      <LimitsLoading headingClassName={SECTION_LABEL} />
-      <section aria-labelledby="tokens-heading" aria-busy="true">
+      <ImportSection unfinished={null} headingClassName={SECTION_HEADING} />
+      <ExportSection headingClassName={SECTION_HEADING} />
+      <LimitsLoading headingClassName={SECTION_HEADING} />
+      <section aria-labelledby="tokens-heading" aria-busy="true" className={SECTION}>
         <Intro />
         <p role="status" className="sr-only">
           Loading your tokens…
         </p>
         <div aria-hidden="true">
-          <div className="mx-4 mt-4 h-12 rounded-control bg-sunken md:mx-0 md:w-48" />
+          <div className="mx-4 mt-4 h-[3.25rem] rounded-control bg-sunken md:mx-0 md:w-48" />
           <ul className="mt-6 divide-y divide-border border-t border-border">
             {[0, 1].map((row) => (
               <li key={row} className="flex min-h-16 items-center px-4 py-3.5 md:px-0">
@@ -211,7 +207,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
           </ul>
         </div>
       </section>
-      <SecondStepLoading headingClassName={SECTION_LABEL} />
+      <SecondStepLoading headingClassName={SECTION_HEADING} />
       <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
       <PolicyFooter links={policyLinks} />
     </>
@@ -247,7 +243,7 @@ type SettingsScreenProps = {
   reviewAccount?: boolean;
   /** For tests: the state to start from. In the app it always starts from `initial`. */
   state?: TokenScreenState;
-  /** For tests: the "New items" section's state to start from. */
+  /** For tests: the "What's sent to an AI provider" section's state to start from. */
   skipAiState?: SkipAiSection;
   /** For tests: the "Sign out everywhere" sheet as it is drawn at a given moment. */
   everywhereState?: Parameters<typeof SignOutEverywhere>[0]["initial"];
@@ -419,12 +415,12 @@ function Settings({
   return (
     <>
       <PageHeading />
-      <NewItems owner={owner} initial={skipAiByDefault} searchSendsQueries={searchSendsQueries} headingClassName={SECTION_LABEL} state={skipAiState} />
+      <NewItems owner={owner} initial={skipAiByDefault} searchSendsQueries={searchSendsQueries} headingClassName={SECTION_HEADING} state={skipAiState} />
       <InstallSection />
-      <ImportSection unfinished={unfinished} headingClassName={SECTION_LABEL} />
-      <ExportSection headingClassName={SECTION_LABEL} />
-      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} dataBudget={dataBudget} serverNow={serverNow} headingClassName={SECTION_LABEL} />
-      <section aria-labelledby="tokens-heading">
+      <ImportSection unfinished={unfinished} headingClassName={SECTION_HEADING} />
+      <ExportSection headingClassName={SECTION_HEADING} />
+      <LimitsSection owner={owner} initial={limits ?? null} budget={budget} dataBudget={dataBudget} serverNow={serverNow} headingClassName={SECTION_HEADING} />
+      <section aria-labelledby="tokens-heading" className={SECTION}>
         <Intro />
         <div className="px-4 md:px-0">
           {reviewAccount ? (
@@ -454,7 +450,7 @@ function Settings({
         activeTokens={activeTokenCount(screen.tokens)}
         importOnDevice={importOnDevice ?? unfinished !== null}
         timeZone={timeZone}
-        headingClassName={SECTION_LABEL}
+        headingClassName={SECTION_HEADING}
         onAccountChanged={authenticatorAccountChanged}
         onSeeTokens={showTokens}
         phone={phone}
