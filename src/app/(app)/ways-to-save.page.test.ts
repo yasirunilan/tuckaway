@@ -346,6 +346,20 @@ describe("the guide again, on /guide", () => {
   });
 });
 
+describe("the AI note's block (USE-316)", () => {
+  it.each(["home", "page"] as const)("holds the note alone, on %s: its icon, its heading and its sentences, and none of the ways", async (place) => {
+    await drawGuide(place);
+    const blocks = document.querySelectorAll(".bg-accent-tint");
+    expect(blocks).toHaveLength(1);
+    const heading = screen.getByRole("heading", { name: "What's sent to an AI provider" });
+    expect(blocks[0].textContent).toBe(heading.textContent! + heading.nextElementSibling!.textContent!);
+    expect([...blocks[0].querySelectorAll("svg")].map((icon) => icon.getAttribute("aria-hidden"))).toEqual(["true"]);
+    // Between the paragraph and the ways, as before.
+    expect(blocks[0].previousElementSibling!.textContent).toBe("Keep links, notes and screenshots here. When you need one, search for it.");
+    expect(blocks[0].nextElementSibling).toBe(screen.getByRole("list"));
+  });
+});
+
 describe("the AI note in every state, on home and on /guide (USE-175)", () => {
   // The setting off, on or not known; an embedding model set or not; a privacy policy address or none.
   const STATES: AiNoteFacts[] = [false, true, null].flatMap((skipAi) => [true, false].flatMap((searchSendsQueries) => [POLICY, null].map((privacyUrl) => ({ skipAi, searchSendsQueries, privacyUrl }))));

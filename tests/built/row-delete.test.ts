@@ -15,6 +15,16 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   mouse or trackpad"), and its icon in `danger` while it is pressed;
 // - on a touch screen, a swiped row's slide, and none with "reduce motion",
 //   and an open Delete's own darker red while it is pressed, at once;
+// - the Delete's edge stays under the finger while it moves, and when the
+//   finger lifts goes from there to where it settles, over 180ms with the
+//   arriving curve, or at once with "reduce motion", whatever has focus
+//   (USE-318, look A's moment 13);
+// - the first tap after a quick sideways move works, on the Delete, on the
+//   row closed again and on a row whose Delete never showed: on Linux and
+//   Android, Chrome spends it on stopping the touch's glide unless the row
+//   has cancelled the touch's moves (USE-318). A Mac's Chrome never does, so
+//   there these cases pass either way;
+// - a finger that goes up from a row still scrolls the page;
 // - pressed, nothing in a Delete changes size or place: it is the row's own
 //   end, and doesn't shrink as a button does (look A's moments 2 and 3).
 //
@@ -84,6 +94,94 @@ async function pressDelete(on: ChromeTab): Promise<{ rest: DeleteDrawn; held: De
   await on.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
   return { rest, held };
 }
+
+/** The first row's Delete from now on: how far its red reaches over the row, and each slide that moves it, measured at its two ends. */
+const MEASURE_SLIDES = `(() => {
+  const row = document.querySelector("[data-swipe-row]");
+  const panel = row.querySelector("[data-row-delete] > span");
+  const reach = () => Math.round((row.getBoundingClientRect().right - panel.getBoundingClientRect().left) * 100) / 100;
+  const slides = [];
+  panel.addEventListener("transitionrun", () => {
+    for (const slide of panel.getAnimations()) {
+      const { duration, delay, easing } = slide.effect.getTiming();
+      const at = (ms) => { slide.currentTime = ms; return reach(); };
+      slide.pause();
+      const [from, to] = [at(0), at(duration)];
+      if (from !== to) slides.push({ moves: slide.transitionProperty, duration, delay, easing, from, to });
+      slide.currentTime = 0;
+      slide.play();
+    }
+  });
+  window.__settle = { row, panel, reach, slides };
+  const box = row.getBoundingClientRect();
+  return { x: Math.round(box.left + box.width * 0.6), y: Math.round(box.top + box.height / 2), full: Math.round(row.querySelector("[data-row-delete]").getBoundingClientRect().width * 100) / 100 };
+})()`;
+
+/** The slides since the last read, how far the Delete reaches now, and whether the row is open and anything asks to delete. */
+const SETTLED = `(() => {
+  const { row, reach, slides } = window.__settle;
+  return { slides: slides.splice(0), reach: reach(), open: row.hasAttribute("data-row-open"), asks: document.querySelector("dialog[open]") !== null };
+})()`;
+
+type Settled = { slides: { moves: string; duration: number; delay: number; easing: string; from: number; to: number }[]; reach: number; open: boolean; asks: boolean };
+
+/**
+ * Writes down what happens on the page from now on, for a test that fails to
+ * say: each pointer, touch, mouse, click, scroll and visibility event with
+ * what it hit, and each change of the first row and of a dialog, all with the
+ * time since the page started. It names elements by what they are part of,
+ * never by their words.
+ */
+const RECORD = `(() => {
+  const log = [];
+  const put = (what) => log.push(Math.round(performance.now()) + "ms " + what);
+  const row = document.querySelector("[data-swipe-row]");
+  const button = row.querySelector("[data-row-delete]");
+  const part = (target) => {
+    if (!(target instanceof Element)) return target === document ? "the document" : target === window ? "the window" : "nothing";
+    const home = target.closest("dialog") ? "a dialog" : target.closest("[data-row-delete]") ? "a Delete" : target.closest("[data-swipe-row]") ? "a row" : "neither a row nor a dialog";
+    return target.tagName.toLowerCase() + " in " + home + (row.contains(target) ? " (the first row)" : "");
+  };
+  for (const type of ["pointerdown", "pointerup", "pointercancel", "touchstart", "touchend", "touchcancel", "mousedown", "mouseup", "click", "contextmenu"])
+    window.addEventListener(type, (event) => {
+      put(type + " on " + part(event.target) + (event.clientX === undefined ? "" : " at " + Math.round(event.clientX) + "," + Math.round(event.clientY)));
+      if (type === "click") setTimeout(() => put("that click was " + (event.defaultPrevented ? "stopped" : "let through")), 0);
+    }, true);
+  window.addEventListener("scroll", (event) => put("scroll of " + part(event.target) + ", the page at " + Math.round(scrollY)), true);
+  document.addEventListener("visibilitychange", () => put("the page is " + document.visibilityState));
+  document.addEventListener("focusin", (event) => put("focus on " + part(event.target)));
+  let was = "";
+  const look = () => {
+    const now = "open " + row.hasAttribute("data-row-open") + ", its Delete takes taps " + (getComputedStyle(button).pointerEvents !== "none") + ", the same element " + (document.querySelector("[data-swipe-row]") === row) + ", dialogs open " + document.querySelectorAll("dialog[open]").length;
+    if (now !== was) put("the first row: " + (was = now));
+  };
+  look();
+  new MutationObserver(look).observe(document.body, { attributes: true, childList: true, subtree: true, attributeFilter: ["class", "open", "data-row-open"] });
+  window.__record = { log, put, part };
+  return true;
+})()`;
+
+/** What `RECORD` wrote down, and how the page is now: its path without ids, its dialogs and its focus. */
+const RECORDED = `(() => {
+  const path = location.pathname.replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, "<id>");
+  const record = window.__record;
+  if (!record) return "Another document is shown, at " + path + ".";
+  return [...record.log, "Now: at " + path + ", dialogs open " + document.querySelectorAll("dialog[open]").length + ", focus on " + record.part(document.activeElement)].join("\\n  ");
+})()`;
+
+/** Runs `steps`; when they fail, the error also says what `RECORD` wrote down. */
+async function recorded(on: ChromeTab, steps: () => Promise<void>) {
+  await on.run(RECORD);
+  try {
+    await steps();
+  } catch (error) {
+    const said = await on.run(RECORDED).catch(() => "The page didn't answer.");
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\nWhat happened on the page:\n  ${String(said)}`, { cause: error });
+  }
+}
+
+/** Moment 13's settle, from one reach to another. */
+const slide = (from: number, to: number) => ({ moves: "translate", duration: 180, delay: 0, easing: "cubic-bezier(0.2, 0, 0, 1)", from, to });
 
 let app: BuiltApp;
 let user: SessionUser;
@@ -167,6 +265,159 @@ describe("a row swiped open in Chrome, on a touch screen", () => {
     await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
     await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
     expect(await phone.run("window.__row.slides")).toEqual(slides);
+  });
+
+  // With something focused, home measures the page as it changes: the slide
+  // must still start at the finger.
+  it.each([
+    ["over 180ms with the arriving curve", false, null],
+    ["over 180ms with the arriving curve, with focus on its link", false, `document.querySelector("[data-swipe-row] a[href^='/items/']")`],
+    ["over 180ms with the arriving curve, with focus in the search box", false, `document.getElementById("search-box")`],
+    ["at once with reduce motion", true, null],
+  ])("stays under the finger, then settles onto Delete or back closed %s", async (_, reducedMotion, focused) => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    expect(await phone.run(MOUSE), "a touch screen is the only pointer").toBe(false);
+    if (focused) expect(await phone.run(`(${focused}.focus({ preventScroll: true }), document.activeElement === ${focused})`), "focus is there").toBe(true);
+    const { x, y, full } = (await phone.run(MEASURE_SLIDES)) as { x: number; y: number; full: number };
+    expect(full, "wider than every reach below that is not the whole Delete").toBeGreaterThan(80);
+
+    /**
+     * One touch, `by` px toward the row's start at each step (less than 0,
+     * toward its end), checking the Delete's reach under the finger at each.
+     * It lies still before it lifts, so that it is never a flick, and returns
+     * once the Delete rests at `to`.
+     */
+    const swipe = async (steps: { by: number; reach: number }[], to: number): Promise<Settled> => {
+      await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (const { by, reach } of steps) {
+        await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - by, y }] });
+        await phone.waitFor(`Math.abs(window.__settle.reach() - ${reach}) < 0.5`, `the Delete to reach ${reach}px with the finger ${by}px along`);
+      }
+      await new Promise((done) => setTimeout(done, 200));
+      expect(await phone.run("window.__settle.slides.length"), "slides while the finger is down").toBe(0);
+      await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await phone.waitFor(`Math.abs(window.__settle.reach() - ${to}) < 0.5 && window.__settle.panel.getAnimations().length === 0`, `the Delete to settle at ${to}px`);
+      return (await phone.run(SETTLED)) as Settled;
+    };
+    const slides = (from: number, to: number) => (reducedMotion ? [] : [slide(from, to)]);
+
+    // Less than half of it showing: back closed.
+    expect(await swipe([{ by: 20, reach: 20 }, { by: 38, reach: 38 }, { by: 30, reach: 30 }], 0)).toEqual({ slides: slides(30, 0), reach: 0, open: false, asks: false });
+    // More than half: onto Delete, which asks nothing by itself.
+    expect(await swipe([{ by: 30, reach: 30 }, { by: 70, reach: 70 }, { by: 60, reach: 60 }], full)).toEqual({ slides: slides(60, full), reach: full, open: true, asks: false });
+    // The open row, swiped back toward its end.
+    expect(await swipe([{ by: -20, reach: full - 20 }, { by: -60, reach: full - 60 }], 0)).toEqual({ slides: slides(full - 60, 0), reach: 0, open: false, asks: false });
+    // Past the Delete's whole width it stops there, and has nowhere to settle to.
+    expect(await swipe([{ by: 60, reach: 60 }, { by: 120, reach: full }], full)).toEqual({ slides: [], reach: full, open: true, asks: false });
+    if (focused) expect(await phone.run(`document.activeElement === ${focused}`), "focus is still there").toBe(true);
+  });
+
+  it("asks before it deletes, from a tap on the Delete it settled onto, and gives that Delete the focus back", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+      await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+      const rows = await phone.run(`document.querySelectorAll("[data-swipe-row]").length`);
+
+      const at = (await phone.run(`(() => {
+        const row = document.querySelector("[data-swipe-row]");
+        const box = row.querySelector("[data-row-delete]").getBoundingClientRect();
+        const at = { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+        const under = document.elementFromPoint(at.x, at.y);
+        window.__record.put("about to tap " + at.x + "," + at.y + ", on " + window.__record.part(under));
+        return { ...at, open: row.hasAttribute("data-row-open"), onDelete: row.querySelector("[data-row-delete]").contains(under) };
+      })()`)) as { x: number; y: number; open: boolean; onDelete: boolean };
+      expect(at, "the row is still open, with its Delete under the finger").toMatchObject({ open: true, onDelete: true });
+      await phone.touch([{ x: at.x, y: at.y }]);
+      await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
+      await phone.run("(document.activeElement.click(), true)");
+      await phone.waitFor(`document.querySelector("dialog[open]") === null && ${ON_DELETE}`, "the focus back on the row's Delete");
+      expect(await phone.run(`document.querySelectorAll("[data-swipe-row]").length`), "every row is still there").toBe(rows);
+    });
+  });
+
+  it("asks before it deletes at the first tap after a flick at a finger's pace", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      // About 160px in 105ms, and up without a rest. An Android emulator lost
+      // every tap after a swipe at this pace before the row cancelled the
+      // moves, but Chrome on Linux lost none after one much like it. So this
+      // passing doesn't show that Android is fixed: only a check there does.
+      await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+      for (const by of [9, 45, 85, 125, 160]) {
+        await new Promise((done) => setTimeout(done, 20));
+        await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x - by, y: from.y }] });
+      }
+      await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await phone.waitFor("window.__row.open && window.__row.settled", "the swiped row to open and settle");
+      const at = (await phone.run(`(() => {
+        const box = document.querySelector("[data-swipe-row] [data-row-delete]").getBoundingClientRect();
+        return { x: Math.round(box.left + box.width / 2), y: Math.round(box.top + box.height / 2) };
+      })()`)) as { x: number; y: number };
+      await phone.touch([at]);
+      await phone.waitFor(`document.querySelector("dialog[open]") !== null && document.activeElement?.textContent.trim() === "Cancel"`, "the confirmation, on Cancel");
+    });
+  });
+
+  // The sideways moves that show no Delete start the same glide.
+  it.each([
+    ["toward its end", [[0, 0], [12, 0], [30, 0], [50, 0]]],
+    ["too slanted to be a swipe", [[0, 0], [-12, 8], [-30, 20], [-45, 30]]],
+  ])("opens its item at the first tap after a quick sideways move %s", async (_, steps) => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      await phone.touch(steps.map(([across, down]) => ({ x: from.x + across, y: from.y + down })));
+      expect(await phone.run("[window.__row.open || window.__row.settling, location.pathname]"), "no Delete, and still at home").toEqual([false, "/"]);
+      await phone.touch([from]);
+      await phone.waitFor(`location.pathname.startsWith("/items/")`, "the item's page");
+    });
+  });
+
+  it("closes again, and the next tap on it opens its item at once", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    await recorded(phone, async () => {
+      const from = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+      const settled = `window.__row.settled && !document.querySelector("[data-swipe-row] [data-row-delete] > span").className.includes("transition-[translate]")`;
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - by, y: from.y })));
+      await phone.waitFor(`window.__row.open && ${settled}`, "the swiped row to open and settle");
+      await phone.run("(window.__row.settling = window.__row.settled = false, true)");
+      await phone.touch([0, 12, 30, 50].map((by) => ({ x: from.x - 50 + by, y: from.y })));
+      await phone.waitFor(`${settled} && !document.querySelector("[data-swipe-row]").hasAttribute("data-row-open")`, "the row swiped back to close and settle");
+      await phone.touch([from]);
+      await phone.waitFor(`location.pathname.startsWith("/items/")`, "the item's page");
+    });
+  });
+
+  it("scrolls the page with a finger that goes up from it, and shows no Delete", async () => {
+    const phone = await chrome.newTab();
+    await phone.setCookies(app.base, user.jar);
+    await phone.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 300, deviceScaleFactor: 1, mobile: true });
+    await phone.emulate({ touch: true, reducedMotion: false });
+    await phone.open(`${app.base}/`, { until: SHOWS_TITLE });
+    const { x, y } = (await phone.run(WATCH_FIRST_ROW)) as { x: number; y: number };
+    expect(await phone.run("[scrollY, document.scrollingElement.scrollHeight > innerHeight + 60]"), "at the top, with room to scroll").toEqual([0, true]);
+    // Up and a little sideways, as a thumb goes.
+    await phone.touch([0, 9, 20, 40, 60, 80].map((by) => ({ x: x - Math.round(by / 4), y: y - by })));
+    await phone.waitFor("scrollY >= 40", "the page to scroll with the finger");
+    expect(await phone.run("window.__row.open || window.__row.settling"), "the row moved").toBe(false);
   });
 
   it("turns its own darker red at once while the open Delete is pressed, and nothing in it changes size", async () => {

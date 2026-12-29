@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
-import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
 import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
 import {
   clearDeletedNotice,
@@ -593,8 +593,17 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
               ) : null}
             </span>
           </p>
-          {/* Words only, after the metadata, so a screen reader reads it last. */}
-          {reason ? <p className="mt-0.5 text-meta text-muted">{reason}</p> : null}
+          {/* After the metadata, so a screen reader reads it last. The same
+              magnifier for every reason, only for the eye (USE-317): centred on
+              the first line at any text size, and the words wrap beside it. It
+              is placed, not a flex item, so the line stays one paragraph to a
+              screen reader. */}
+          {reason ? (
+            <p className="relative mt-1 pl-[calc(16px_+_0.375rem)] text-meta wrap-anywhere text-muted">
+              <SearchIcon className="absolute top-[calc((1lh_-_16px)/2)] left-0" />
+              {reason}
+            </p>
+          ) : null}
         </div>
       )}
       {item.kind === "note" ? null : <Thumbnail item={item} />}
