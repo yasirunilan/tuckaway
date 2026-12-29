@@ -7,10 +7,11 @@ import { isStored, type ItemKind, type ListItem, type TitleSource } from "./summ
 // and nowhere else: never in the address, never in storage. A reload, a
 // sign-in or a sign-out loads a new document and starts it empty.
 //
-// It holds seven things. Which row was opened, so that "Back" can go one step
+// It holds eight things. Which row was opened, so that "Back" can go one step
 // back in history, and home keeps the row when it reads its list on the Back
 // from it (USE-161). The words that row's item page will show as its
-// heading, for that page's first frame at the tap (USE-313). Which control
+// heading, for that page's first frame at the tap (USE-313). The shape of
+// each picture a tapped row or the item page has shown (USE-338). Which control
 // on home led away from it, so that a step back through history puts focus
 // on it again (USE-188). What the item page last saw of an item, so that a
 // row whose item became ready while it was open says so on return. Which
@@ -113,6 +114,29 @@ export function handOffFor(id: string): HandOff | null {
 /** The item page `id` has been drawn: what the row handed it is used up. */
 export function dropHandOff(id: string): void {
   if (handOff?.id === id) handOff = null;
+}
+
+// The shape of each picture shown in this visit, by its item's id (USE-338):
+// the item page gives a picture's box its shape before the picture arrives.
+// Worked out from the picture, so it is content: kept here only, and never
+// stored, sent or logged. Not part of `HandOff`, which is used up before the
+// box is drawn and goes on Forward.
+const shapes = new Map<string, PictureShape>();
+
+/** A picture's width and height, in whole pixels: only their ratio is used. */
+export type PictureShape = { width: number; height: number };
+
+/** The picture of item `id` is `width` by `height`. Nothing is noted for one not loaded, whose sides read 0, or on the server. */
+export function notePictureShape(id: string, width: number, height: number): void {
+  if (typeof window === "undefined" || !isUuid(id)) return;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) return;
+  shapes.set(id, { width, height });
+}
+
+/** The shape last noted for the picture of item `id`, or null: none, or on the server. */
+export function pictureShapeFor(id: string): PictureShape | null {
+  if (typeof window === "undefined") return null;
+  return shapes.get(id) ?? null;
 }
 
 /** True when the page at `pathname` was opened from the list in this visit, so the list is one step back. */
@@ -376,6 +400,7 @@ export function resetOpened(): void {
   resetItemFrame();
   opened = null;
   handOff = null;
+  shapes.clear();
   leftBy.clear();
   traversed = null;
   showings = 0;

@@ -13,7 +13,9 @@ import {
   isItemPath,
   itemPath,
   noteOpened,
+  notePictureShape,
   noticeShown,
+  pictureShapeFor,
   replacementPath,
   seenFor,
   takeReturnFocus,
@@ -433,13 +435,21 @@ const TINTED_ITEMS = new Set<string>();
  * `firstFrame` is set: a touch asks for the page's empty frame, which holds
  * no item, where home provides the ask, and the tap hands the page this
  * row's heading. Without it the row only notes that it was opened, as
- * before.
+ * before. Any row's tap also notes the shape of the picture it shows, for
+ * the picture's box on the item page (USE-338): nothing about a picture is
+ * read before the tap.
  */
-function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean) {
+function useFirstFrame(item: ListItem, href: string | null, firstFrame: boolean, row: RefObject<HTMLLIElement | null>) {
   const ask = useContext(AskForItemFrame);
   return {
     onPointerDown: firstFrame && href && ask ? () => ask(href) : undefined,
-    onNavigate: () => noteOpened(item.id, firstFrame ? item : undefined),
+    onNavigate: () => {
+      const picture = row.current?.querySelector("img");
+      // One not loaded, or failed, has no size, and is not noted. The item
+      // page's own note is the exact shape, not this small copy's: it stays.
+      if (picture && !pictureShapeFor(item.id)) notePictureShape(item.id, picture.naturalWidth, picture.naturalHeight);
+      noteOpened(item.id, firstFrame ? item : undefined);
+    },
   };
 }
 
@@ -496,7 +506,7 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
   useLayoutEffect(() => {
     if (href && row.current !== null && document.activeElement === row.current) link.current?.focus();
   }, [href]);
-  const opens = useFirstFrame(item, href, firstFrame);
+  const opens = useFirstFrame(item, href, firstFrame, row);
   // Its text is called, not drawn as its own component: a row that turns
   // "can't be shown" by itself keeps its `li` and its link, and so focus (USE-336).
   if (item.unreadable) {
