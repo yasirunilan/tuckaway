@@ -121,7 +121,17 @@ Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, 
 
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
 
-**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
+**The local app answers only on your computer** (USE-220). `pnpm dev` and `pnpm start` listen on 127.0.0.1, so http://localhost:3000 and http://127.0.0.1:3000 open the app, and no other device on your network can. Your browser keeps a separate sign-in for each of the two addresses. `pnpm dev -p 3215` uses another port for one run.
+
+**A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network. The same two commands work with a running Android emulator.
+
+**Letting other devices open the local app, for one run.** `pnpm dev -H 0.0.0.0`, or `pnpm start -H 0.0.0.0`, answers on every network your computer is on, at `http://<your computer's address>:3000`. The next run without `-H` is closed again. While it runs:
+
+- Anyone on those networks can open the app's pages and call its API. Under `pnpm dev` they can also read its source code.
+- It is plain `http`, so others on the network may read what is sent.
+- If the stack's mail viewer answers there too (`pnpm db:ports` says so), they can read a sign-in code there and use any account on the stack.
+
+So do this only on a network you trust, and with made-up data. Use `pnpm start` for it, after `pnpm build`: under `pnpm dev` the pages open on another device but don't react, because Next.js refuses its development connection there. Another device can't sign in this way: its sign-in page asks for the code at the project URL, which is 127.0.0.1, the device itself. To sign in on a phone, use the cable as above.
 
 ## Sign-in setup
 
