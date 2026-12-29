@@ -1,10 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APP_CODE_BUSY_MESSAGE, APP_CODE_WRONG_MESSAGE } from "@/lib/auth/second-step-state";
+import { APP_CODE_BUSY_MESSAGE, APP_CODE_VIEWS, APP_CODE_WRONG_MESSAGE } from "@/lib/auth/second-step-state";
 
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies } from "../../../../tests/quick-second-press";
 
 import { AppCodeForm } from "./app-code-form";
@@ -71,5 +72,23 @@ describe("the app-code step, a quick second press on Sign in", () => {
 
     await user.keyboard("{Enter}");
     expect(auth.verifyAppCode).toHaveBeenCalledTimes(2);
+  });
+});
+
+// USE-399, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+// draws the change. The form's button goes with the form.
+describe("the app-code step, when a view takes the form's place", () => {
+  it.each(["too_late", "ended"] as const)("has focus on its heading from the task that draws it: %s", async (answer) => {
+    let reply: (value: unknown) => void = () => {};
+    auth.verifyAppCode.mockReset().mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+    const user = userEvent.setup();
+    render(createElement(AppCodeForm, { next: "/", email: "someone@example.com", timedOut: false, contactEmail: null }));
+    await user.type(screen.getByRole("textbox", { name: "6-digit code" }), "123456");
+    const button = screen.getByRole("button", { name: "Sign in" });
+    await user.click(button);
+    act(() => button.focus());
+    const focused = await focusWhenGone(button, () => reply({ answer }));
+    expect(focused).toBe(screen.getByRole("heading", { level: 1, name: APP_CODE_VIEWS[answer].heading }));
+    expect(document.activeElement).toBe(focused);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { unstable_rethrow } from "next/navigation";
-import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useActionState, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
 import { TextField } from "@/components/text-field";
@@ -89,7 +89,9 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
   const view = timedOut && state.presses === 0 ? "too_late" : answer === "too_late" || answer === "ended" ? answer : null;
   const fromShare = leadsToShare(next);
 
-  useEffect(() => {
+  // In the task that draws the answer: the view that says it is too late, or
+  // that this sign-in ended, takes the form's button with it (USE-399).
+  useLayoutEffect(() => {
     if (state.presses === 0) return;
     if (answer === "too_late" || answer === "ended") viewHeading.current?.focus();
     else if (answer === "format" || answer === "wrong") field.current?.focus();
