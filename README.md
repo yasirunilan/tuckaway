@@ -117,6 +117,8 @@ Fill in `.env.local` using the values that `pnpm db:start` prints: the project U
 
 Under `pnpm dev` the session cookie is `tuckaway-auth-token`, without `Secure`, so it works over `http`. A production build (`pnpm build && pnpm start`) names it `__Host-tuckaway-auth-token` and marks it `Secure`, even on `localhost`.
 
+`pnpm dev` and `pnpm build` first build the share worker, `public/sw.js`, from `src/lib/share/worker/` (USE-388), and `pnpm check` builds it where it is missing. The file isn't in the repository: edit the TypeScript, never the built file. A running `pnpm dev` doesn't rebuild it, so after a change there run `pnpm exec node scripts/build-share-worker.mjs development`, or start `pnpm dev` again.
+
 The project URL is also written into the app's content security policy, as the one other origin pages may send requests to (the sign-in page's request for a code). Pages load no images from it: since USE-130 every saved picture comes through the app's own address. Like every `NEXT_PUBLIC_` setting it is fixed when the app is built: a copy built with one project URL and run with another cannot sign in or show its pictures. It must be `https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`; any other value stops `pnpm build` and `pnpm start` with a message that names the setting.
 
 **A phone and the local app.** To open the local app on an Android phone, such as for screenshots, connect the phone by USB with USB debugging on, run `adb reverse tcp:3000 tcp:3000` and `adb reverse tcp:54321 tcp:54321`, and open http://127.0.0.1:3000 on the phone. The phone reaches your computer through the cable, so nothing needs to answer on your network.
@@ -706,7 +708,7 @@ Do the steps in this order. Each one says what you should see. If you see someth
 
 ### B. The Vercel project
 
-1. **Import the repository.** In Vercel: Add New > Project, and pick your GitHub copy. When Vercel asks for access to GitHub, give it this one repository only. Framework: Next.js. Root directory: the repository root. Do not deploy yet: open "Environment Variables" first.
+1. **Import the repository.** In Vercel: Add New > Project, and pick your GitHub copy. When Vercel asks for access to GitHub, give it this one repository only. Framework: Next.js. Root directory: the repository root. Leave the build command as Vercel sets it, `pnpm build`: that also makes the share worker (USE-388). A command of your own that goes straight to `next build` leaves the worker out without an error, and then everything shared to the app ends at "Not saved". Do not deploy yet: open "Environment Variables" first.
 2. **Enter the settings.** Use the table below. For every setting marked secret, choose the type Sensitive and tick **Production only**: never Preview or Development (threat 95). Generate `CRON_SECRET` with `openssl rand -hex 32` and paste it with no space or newline at the end. Make the content key first and set it as "The content key" below says: without it every save answers with a server error.
 
    With the Vercel CLI (`vercel link` in your checkout first), the secrets can go in without being shown or typed: `vercel env add` reads the value from its standard input when there is no prompt. For example:
@@ -3588,7 +3590,7 @@ Rarely, a test's save, update or database function call gets a 502 from the loca
 | `src/components` | Shared interface parts, built from [the design](docs/DESIGN.md) |
 | `scripts` | Tools the deployer runs by hand, including `pnpm check:live` for a deployed copy, the icon drawing and the drawing of the settings probe's made-up picture; and `ci-plan.mjs`, which decides what each CI run checks |
 | `vercel.json` | The 15-minute worker schedule and the backup schedule on Vercel |
-| `public` | The web app manifest, the share target's service worker, the app icons and Google's G for "Continue with Google" (from Google's own asset bundle) |
+| `public` | The web app manifest, the app icons and Google's G for "Continue with Google" (from Google's own asset bundle). The share worker is built into it from `src/lib/share/worker/` |
 | `android` | The example Bubblewrap manifest for the Android app from Google Play, and its test. The real Android project and its key are never in the repository |
 | `src/lib/share` | The Android share target: the device inbox, what a share becomes, and the page's words |
 | `src/lib/search/words` | The app's word cutter: the same lexemes as Postgres makes, without the text going to the database (USE-135) |

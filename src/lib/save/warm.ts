@@ -40,5 +40,5 @@ export function warmer(send: Fetch = (input, init) => fetch(input, init), clock:
   };
 }
 
-/** Starts the function behind `path`, at most once a minute for each path in this page. */
-export const warmSave = warmer();
+/** Starts the function behind `path`, at most once a minute for each path in this page. Marked pure so the share worker's build leaves it out. */
+export const warmSave = /* @__PURE__ */ warmer();

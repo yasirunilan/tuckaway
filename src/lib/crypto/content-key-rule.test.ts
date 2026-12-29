@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -60,6 +60,7 @@ describe("the content main key's settings", () => {
     ["the token module", "src/lib/capture/token-context.ts"],
     ["the worker", "src/lib/worker/queue.ts"],
     ["a page", "src/app/(app)/settings/page.tsx"],
+    ["the share worker, a browser script", "src/lib/share/worker/index.ts"],
     ["another script", "scripts/worker-run.mjs"],
     ["a look-alike of the owner's script", "scripts/content-key.ts"],
   ])("cannot be named in %s", async (_name, file) => {
@@ -73,7 +74,7 @@ describe("the content main key's settings", () => {
     ["a new file at the top", "instrumentation.ts", `export const { ${KEY} } = process.env;`],
     ["a lint rule", "eslint-rules/some-rule.mjs", `export const key = process.env.${KEY};`],
     ["a test outside tests/", "android/twa-manifest.test.ts", `export const key = process.env.${CHECK};`],
-    ["the share target's service worker, a browser script", "public/sw.js", `self.key = self["${KEY}"];`],
+    ["a browser script in public/", "public/helper.js", `self.key = self["${KEY}"];`],
   ])("cannot be named outside src/ and scripts/ either: %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["name"]);
   });
@@ -237,10 +238,13 @@ describe("the real source tree", () => {
     // Every folder that holds code, and the files at the top such as
     // next.config.ts. Named one by one: in the main checkout, "." would also
     // reach the agents' worktrees under .claude/. With this rule alone: the
-    // project's other rules are what made it slow (USE-200).
-    const results = await new ESLint({ cwd: root, ruleFilter: ({ ruleId }) => ruleId === RULE }).lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "public", "*.{ts,mts,cts,js,mjs,cjs}"]);
+    // project's other rules are what made it slow (USE-200). public/ has no
+    // code of its own: the one script there is the share worker, built from
+    // src/lib/share/worker/ (USE-388), and it isn't in the repository.
+    expect(readdirSync(path.join(root, "public"), { recursive: true, encoding: "utf8" }).filter((file) => /\.[cm]?[jt]sx?$/.test(file) && file !== "sw.js")).toEqual([]);
+    const results = await new ESLint({ cwd: root, ruleFilter: ({ ruleId }) => ruleId === RULE }).lintFiles(["src", "tests", "scripts", "eslint-rules", "android", "*.{ts,mts,cts,js,mjs,cjs}"]);
     const relative = (file: string) => path.relative(root, file).split(path.sep).join("/");
-    expect(results.map((result) => relative(result.filePath))).toEqual(expect.arrayContaining(["next.config.ts", "eslint.config.mjs", "public/sw.js"]));
+    expect(results.map((result) => relative(result.filePath))).toEqual(expect.arrayContaining(["next.config.ts", "eslint.config.mjs", "src/lib/share/worker/index.ts"]));
     const found = results.flatMap((result) => result.messages.filter((message) => message.ruleId === RULE).map(() => result.filePath));
     expect(found).toEqual([]);
     const sourceOf = (result: ESLint.LintResult) => result.source ?? readFileSync(result.filePath, "utf8");

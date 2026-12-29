@@ -78,10 +78,102 @@ describe("handling a share", () => {
     expect(cache.paths()).toEqual([metaKey(OTHER)]);
   });
 
-  it("clears the whole inbox on sign-out", async () => {
-    const { storage } = await withEntries([ID, {}], [OTHER, {}]);
-    await clearInbox(storage.asCacheStorage());
+  it("clears everything held on sign-out: old, new, unreadable, and what is no share", async () => {
+    const { storage, cache } = await withEntries([ID, {}, new Blob(["a"])], [OTHER, { receivedAt: NOW - 100 * MAX_AGE_MS }]);
+    const unreadable = "4f5b3c2e-6d80-4a91-8eaf-1d2e3f4a5b6c";
+    await cache.put(metaKey(unreadable), new Response("no JSON"));
+    await cache.put("/share/inbox/not-an-id/meta", new Response("x"));
+    await clearInbox(storage.asCacheStorage(), NOW);
+    expect(cache.paths()).toEqual([]);
+  });
+
+  it("makes no inbox on sign-out where there was none", async () => {
+    const storage = new FakeCacheStorage();
+    await clearInbox(storage.asCacheStorage(), NOW);
     expect(await storage.keys()).toEqual([]);
+  });
+});
+
+// USE-388: a later version keeps shares to be saved later (decision 201,
+// planned), and a page of this version may be open beside it.
+describe("a share kept to be saved later", () => {
+  const KEPT = "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40";
+
+  async function withKept(kept: Record<string, unknown>) {
+    const held = ["a", "b", "c", "d"].map((letter, i) => [`${letter.repeat(8)}-0000-4000-8000-000000000000`, { receivedAt: NOW - (4 - i) * 1000 }] as [string, Record<string, unknown>]);
+    const { storage, cache } = await withEntries([ID, { receivedAt: NOW - MAX_AGE_MS - 1 }, new Blob(["old"])], ...held);
+    await cache.put(metaKey(KEPT), Response.json(kept));
+    await cache.put(fileKey(KEPT), new Response("a made-up picture"));
+    await cache.put(`/share/record/${KEPT}`, Response.json({ made: "up" }));
+    await cache.put("/share/state/account", Response.json({ made: "up" }));
+    return { storage, cache, keys: [fileKey(KEPT), metaKey(KEPT), `/share/record/${KEPT}`, "/share/state/account"], newest: held.slice(1).map(([id]) => metaKey(id)) };
+  }
+
+  // The second is described in a way this version's own schema refuses.
+  const KINDS: [string, Record<string, unknown>][] = [
+    ["described as today", meta(KEPT, { receivedAt: NOW - 100 * MAX_AGE_MS, waitingSince: NOW - 100 * MAX_AGE_MS })],
+    ["described as this version can't read", { waitingSince: "a made-up form", receivedAt: null }],
+  ];
+
+  it.each(KINDS)("is left alone by a page's cleaning, with its record and the remembered account (%s)", async (_what, kept) => {
+    const { storage, cache, keys, newest } = await withKept(kept);
+    await pruneInbox(storage.asCacheStorage(), NOW);
+    // The three newest held shares stay beside it, and the rest go.
+    expect(cache.paths()).toEqual([...keys, ...newest].sort());
+  });
+
+  it.each(KINDS)("is left alone when the sign-in page clears the held shares (%s)", async (_what, kept) => {
+    const { storage, cache, keys } = await withKept(kept);
+    await clearInbox(storage.asCacheStorage(), NOW);
+    expect(cache.paths()).toEqual(keys);
+  });
+
+  it("stays kept when the share page has shown it, with what this version doesn't know", async () => {
+    const kept = meta(KEPT, { receivedAt: NOW - 100 * MAX_AGE_MS, waitingSince: NOW - 100 * MAX_AGE_MS, unknown: { made: "up" } });
+    const { storage, cache, keys, newest } = await withKept(kept);
+    const entry = (await readEntry(storage.asCacheStorage(), KEPT))!;
+    await markOpened(storage.asCacheStorage(), entry.meta, NOW);
+    expect(await (await cache.match(metaKey(KEPT)))!.json()).toEqual({ ...kept, openedAt: NOW });
+    await pruneInbox(storage.asCacheStorage(), NOW);
+    expect(cache.paths()).toEqual([...keys, ...newest].sort());
+  });
+});
+
+// A later version keeps what was added on home and couldn't be saved in the
+// same cache (USE-374, planned). Each entry says until when.
+describe("an item from home that waits to be saved", () => {
+  const AT_HOME = "5a6c4d3f-7e91-4ba2-8fb0-2e3f4a5b6c7d";
+  const key = `/share/home/${AT_HOME}/item`;
+  const until = (value: string | null) => new Response("a made-up item", { headers: value === null ? {} : { "x-tuckaway-until": value } });
+  const CLEANINGS: [string, (storage: CacheStorage, now: number) => Promise<void>][] = [
+    ["a page's cleaning", pruneInbox],
+    ["the sign-in page's", clearInbox],
+  ];
+
+  it.each(CLEANINGS)("stays through %s until its time, and goes after it", async (_what, clean) => {
+    const { storage, cache } = await withEntries();
+    await cache.put(key, until(String(NOW + 1000)));
+    await clean(storage.asCacheStorage(), NOW);
+    await clean(storage.asCacheStorage(), NOW + 999);
+    expect(cache.paths()).toEqual([key]);
+    expect(await (await cache.match(key))!.text()).toBe("a made-up item");
+    await clean(storage.asCacheStorage(), NOW + 1000);
+    expect(cache.paths()).toEqual([]);
+  });
+
+  it.each(CLEANINGS.flatMap(([what, clean]) => [null, "", "tomorrow", "Infinity"].map((value) => [what, value, clean] as const)))("goes at once in %s with no time that can be read (%j)", async (_what, value, clean) => {
+    const { storage, cache } = await withEntries();
+    await cache.put(key, until(value));
+    await clean(storage.asCacheStorage(), NOW);
+    expect(cache.paths()).toEqual([]);
+  });
+
+  it("doesn't count among the three shares", async () => {
+    const ids = ["a", "b", "c"].map((letter) => `${letter.repeat(8)}-0000-4000-8000-000000000000`);
+    const { storage, cache } = await withEntries(...ids.map((id) => [id, {}] as [string, Record<string, unknown>]));
+    await cache.put(key, until(String(NOW + 1000)));
+    await pruneInbox(storage.asCacheStorage(), NOW);
+    expect(cache.paths()).toEqual([key, ...ids.map(metaKey)]);
   });
 });
 
