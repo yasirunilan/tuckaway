@@ -1179,7 +1179,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 **Sheet.** Slides up from the bottom over a `scrim`, and slides back down as it closes ([Spacing, shape and motion](#spacing-shape-and-motion)). `background` fill, 20px top radius, 1px `border` top line, 16px side padding, 32px top padding, bottom padding 16px plus the safe area. Height fits its content. Header row: heading on the left, a 48px close button on the right. The middle of the cross is level with the middle of the heading's first line, at every text size and however many lines the heading takes (USE-380). Focus moves into the sheet when it opens and returns to the control that opened it. Escape, the close button and a tap on the scrim all close it. On a phone a handle, 32 by 4px, fully rounded, in `border-strong`, sits centred 12px below the top edge of a sheet that a tap on the scrim closes. It is decoration, `aria-hidden`. A sheet that is never closed that way, such as the token reveal, has no handle and 20px top padding. While a sheet works and can't be closed, only its handle goes (USE-320, [A3](#a3-components)).
 
-**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 64px square. No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
+**Skeleton row.** Same height as an item row. Two `sunken` bars (60% and 35% wide, 14px and 10px tall) and a `sunken` 64px square. With a mouse or trackpad the row ends with the same empty space for a Delete as a real row, so the square stands where the thumbnail will (USE-379; [Delete from a row](#delete-from-a-row-use-214)). No animation. On home's first load a skeleton block also stands in for the search box: 3.5rem (56px) tall, full width, a full pill, `sunken`.
 
 **Token row, Token box and Button, danger.** Specified under [Settings and capture tokens](#settings-and-capture-tokens-use-17). Button, danger is also the confirming button of [Delete an item](#delete-an-item-use-45), of [Sign out everywhere](#sign-out-everywhere-use-48) and of [Delete your account](#delete-your-account-use-105), on its code view; it still never appears on a page itself, only inside a confirmation.
 
@@ -4476,12 +4476,18 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 
 | Part | Spec |
 |---|---|
-| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 60px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved |
+| Place | The row's last part: 12px after the thumbnail, or after the text of a note, with the row's usual end padding after it. The space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete (a row still saving or not saved, the import row) ends with the same 60px, left empty, so every thumbnail in the list lines up and an image's thumbnail stays put when its row is saved. When the row is too narrow, it goes under the thumbnail: see "On a very narrow row" below (USE-379) |
 | Size | 48 by 48px, 10px radius, in px: it does not grow with the text size |
 | Shown | While the pointer is over the row, or while it has keyboard focus. Otherwise it is transparent, but still in the focus order and read by screen readers. It shows and goes at once |
 | Look | 20px trash icon in `muted`, no fill: 5.08 to 1 on the row's `sunken` hover fill in light, 5.53 in dark. With the pointer on it, and pressed, the icon is `danger`: 6.22 and 7.35 to 1. It doesn't shrink when pressed (moment 3): at 48px a 98% shrink is under a pixel, and the dialog opens at the click |
 | Keyboard focus | The usual 2px `accent` outline with a 2px offset |
 | No swipe | A drag with a mouse drags the link, as today |
+
+**On a very narrow row** (USE-379). With a mouse or trackpad, a row that has a thumbnail and is narrower than 128px + 7.24rem puts the Delete's space under the thumbnail, so the words beside it always have room for their longest word.
+
+- **Where things stand.** The thumbnail is at the row's end. The Delete is centred under it, 0.25rem below. The two together are centred against the words, or start at the top in a row that isn't saved. The words take the rest of the row, with the usual 0.75rem gap.
+- **The width is the row's own,** its side padding included, not the window's. It is the two paddings (2rem), the thumbnail (64px), the Delete (48px), the two gaps (1.5rem) and the longest word a row can show with its icon: "analyzed", 16px + 3.68rem. The last 0.06rem is for "imported" in the import row, which is a little longer at 200% text. If those words or sizes change, the width is worked out again. At 200% text it is just under 360px, and at the default text size 244px.
+- **What stays.** The Delete keeps its size, look, focus ring and place in the Tab order. Its space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete leaves the same space empty. A note's row has no thumbnail and doesn't change. On a touch screen nothing changes.
 
 ### Keyboard, screen readers and switches
 
@@ -4566,6 +4572,7 @@ Every other row has it: ready, pending, failed, not analyzed, an image whose pic
 - **412px:** the open Delete is 88px wide and 324px of the row stays uncovered: the start of the title and the metadata.
 - **320px:** the same 88px, with 232px uncovered. Nothing scrolls sideways.
 - **320px with 200% text:** the Delete grows with its label to 150px and the label stays whole; the icon stays 20px; 170px of the row stays uncovered. The row is as tall as its text, and the Delete as tall as the row. Nothing scrolls sideways. The confirmation is as in USE-45.
+- **320px with 200% text and a mouse:** the Delete stands under the thumbnail (USE-379), and the words get 168px.
 - **Desktop:** the 640px column, with the 48px icon in its kept space. No swipe.
 - **Dark theme:** tokens only. The Delete is `#F2A69E` with a `#1A1714` icon and label, and a `#1A1714` focus ring inside it.
 - **Not by colour alone:** the Delete has the word and the trash icon; the desktop icon is a trash shape with its name.
