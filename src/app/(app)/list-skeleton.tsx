@@ -25,7 +25,7 @@ export function ListSkeleton() {
               <span className="loading-bar h-3.5 w-3/5 bg-sunken" />
               <span className="loading-bar h-2.5 w-[35%] bg-sunken" />
             </div>
-            <span className="loading-bar size-[56px] shrink-0 rounded-control bg-sunken" />
+            <span className="loading-bar size-[64px] shrink-0 rounded-control bg-sunken" />
           </li>
         ))}
       </ul>

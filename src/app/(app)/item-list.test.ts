@@ -250,6 +250,8 @@ describe("the home list, rendered", () => {
     expect(html).not.toContain("Save your first item");
     expect(html).toContain("Reading 3 imported images");
     expect(html).toContain("0 of 3 read · Imported just now");
+    // Its picture's place is the size of the rows' own, at any text size, so they line up (USE-323).
+    expect(html).toMatch(/<\/div><span class="flex size-\[64px\] shrink-0 items-center justify-center rounded-control bg-sunken text-muted"><svg/);
   });
 
   it("offers more only when there is more", () => {

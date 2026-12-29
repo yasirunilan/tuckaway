@@ -14,6 +14,12 @@ describe("the loading list", () => {
     }
   });
 
+  it("draws each row's picture 64px, as the rows' tiles and pictures are, at any text size (USE-323)", () => {
+    const squares = [...renderToStaticMarkup(createElement(ListSkeleton)).matchAll(/<li [^>]*>[\s\S]*?<\/li>/g)].map(([row]) => row.match(/class="([^"]*\bsize-[^"]*)"/)?.[1].split(" "));
+    expect(squares).toHaveLength(6);
+    for (const classes of squares) expect(classes).toEqual(expect.arrayContaining(["size-[64px]", "shrink-0", "rounded-control"]));
+  });
+
   // Look A's moment 9 (USE-312): the band crosses every bar, the search box's included.
   it("lets the loading band cross every bar it draws", () => {
     const bars = [...renderToStaticMarkup(createElement(ListSkeleton)).matchAll(/class="([^"]*\bbg-sunken\b[^"]*)"/g)].map((match) => match[1].split(" "));

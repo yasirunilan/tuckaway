@@ -861,6 +861,13 @@ describe("the add sheet's image buttons, when one takes the other's place", () =
     expect(document.activeElement).toBe(choose);
   });
 
+  it("draws the chosen image 64px, as a row's picture is, at any text size (USE-323)", async () => {
+    await chosen();
+    await shrunk(SHRUNK);
+    const preview = document.querySelector<HTMLImageElement>('dialog img[src="blob:made-for-this-draft"]');
+    expect(preview?.className.split(" ")).toEqual(expect.arrayContaining(["size-[64px]", "shrink-0", "rounded-control"]));
+  });
+
   it("moves focus to Remove in the task that draws the image row, and announces nothing new", async () => {
     const { choose, alert } = await chosen();
     const focused = await focusWhenGone(choose, () => shrink.waiting.shift()?.(SHRUNK));
