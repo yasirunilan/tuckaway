@@ -6,6 +6,7 @@ import { PAGE_SIZE } from "@/lib/items/list";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem } from "../db/helpers";
+import { totp } from "../db/totp";
 
 import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 import { type Control, CONTROLS } from "./control-shapes";
@@ -30,7 +31,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - a sheet has 20px corners and, on a phone only, a grab handle that a
 //   screen reader skips. While "Deleting…" shows the handle goes, nothing
 //   else in the sheet moves, and it comes back when the delete fails. A new
-//   token's sheet never has one.
+//   token's sheet never has one;
+// - in every sheet with a close button, its cross is level with the heading's
+//   first line (USE-380).
 // 200% text is the root at 200%. Needs `pnpm build`, the local stack, and
 // Google Chrome or Chromium (README, "Checks").
 
@@ -205,9 +208,12 @@ describe("every control is at least 48px, and its focus ring shows whole", () =>
       // The clear button's fill is a circle inside the pill's round end.
       const ends = await tab.run(`(() => {
         const [pill, clear] = ['[role="search"] input', '[aria-label="Clear search"]'].map((one) => document.querySelector(one).getBoundingClientRect());
-        return [clear.width, clear.height, Math.round(pill.right - clear.right), getComputedStyle(document.querySelector('[aria-label="Clear search"]')).borderTopLeftRadius !== "0px"];
+        const style = getComputedStyle(document.querySelector('[aria-label="Clear search"]'));
+        const corners = ["TopLeft", "TopRight", "BottomRight", "BottomLeft"].map((one) => Math.min(parseFloat(style["border" + one + "Radius"]), clear.height / 2));
+        return { width: clear.width, height: clear.height, fromEnd: Math.round(pill.right - clear.right), corners };
       })()`);
-      expect([screen.name, ends]).toEqual([screen.name, [48, 48, 4, true]]);
+      // A full circle: each corner is half its 48px (USE-380).
+      expect([screen.name, ends]).toEqual([screen.name, { width: 48, height: 48, fromEnd: 4, corners: [24, 24, 24, 24] }]);
     }
   }, 90_000);
 });
@@ -484,4 +490,120 @@ describe("sheets", () => {
     const { handle, content } = (await tab.run(SHEET)) as Sheet;
     expect({ handle, content }).toEqual({ handle: null, content: 20 });
   }, 60_000);
+});
+
+/** The open sheet's close button, how far its cross is below the middle of the heading's first line, and the room between the heading's words and the button. */
+const LEVEL = `(() => {
+  const [heading, close] = ["h2", '[aria-label="Close"]'].map((one) => document.querySelector("dialog:modal " + one));
+  const words = document.createRange();
+  words.selectNodeContents(heading);
+  const lines = [...words.getClientRects()];
+  const [box, cross] = [close, close.querySelector("svg")].map((one) => one.getBoundingClientRect());
+  return {
+    heading: heading.textContent,
+    size: [box.width, box.height],
+    below: (cross.top + cross.bottom) / 2 - (lines[0].top + lines[0].bottom) / 2,
+    room: box.left - Math.max(...lines.map((line) => line.right)),
+  };
+})()`;
+
+describe("the close button's cross is level with its heading's first line (USE-380)", () => {
+  const LEVELS: Screen[] = [...SCREENS, { ...SCREENS[1], name: "a 320px phone, 200% text, light", theme: "light" }];
+  let owner: SessionUser;
+  beforeAll(async () => {
+    const account = await createUserWithData("sheet-headings");
+    await parkQueuedJobs(account);
+    owner = await signIn(account, { secure: true });
+  }, 90_000);
+  afterAll(async () => {
+    if (owner) await deleteUser(owner);
+  });
+
+  /** On every screen in turn, the sheet that is open under `heading`. */
+  async function level(tab: ChromeTab, heading: string) {
+    await tab.waitFor(`document.querySelector("dialog:modal h2")?.textContent === ${JSON.stringify(heading)}`, `the sheet "${heading}"`);
+    for (const screen of LEVELS) {
+      await tab.send("Emulation.setDeviceMetricsOverride", { width: screen.width, height: HEIGHT, deviceScaleFactor: 1, mobile: screen.width < 768 });
+      await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: screen.theme }, { name: "prefers-reduced-motion", value: "reduce" }] });
+      await tab.run(`(document.documentElement.style.fontSize = "${screen.percent}%", new Promise((done) => setTimeout(() => done(true), 250)))`);
+      const at = `"${heading}", ${screen.name}`;
+      const read = (await tab.run(LEVEL)) as { heading: string; size: number[]; below: number; room: number };
+      expect({ at, heading: read.heading, size: read.size }).toEqual({ at, heading, size: [48, 48] });
+      expect(Math.abs(read.below), `${at}: the cross is ${read.below}px below the middle of the first line`).toBeLessThanOrEqual(1);
+      expect(read.room, `${at}: from the heading's words to the button`).toBeGreaterThanOrEqual(0);
+      await controlsHold(tab, at, 2);
+    }
+  }
+
+  /** Each heading, the page it is on, when that page is ready, and what opens the sheet. */
+  const SHEETS: [string, () => string, string, string][] = [
+    ["Save something", () => "/", `document.querySelector("main li a") !== null`, button("Save")],
+    ["Edit title and tags", () => `/items/${owner.itemId}`, `Boolean(${ITEM})`, button("Edit title and tags")],
+    ["Delete this item?", () => `/items/${owner.itemId}`, `Boolean(${ITEM})`, ITEM],
+    ["Revoke this token?", () => "/settings", SETTINGS, `document.querySelector('[id^="token-revoke-"]')`],
+    ["Sign out everywhere?", () => "/settings", SETTINGS, button("Sign out everywhere")],
+  ];
+  it.each(SHEETS)("in %s", async (heading, path, until, opener) => {
+    const tab = await open(SCREENS[0], path(), until, owner);
+    await openSheet(tab, opener);
+    await level(tab, heading);
+  }, 60_000);
+
+  it("in Create a token, then Copy your token", async () => {
+    const tab = await open(SCREENS[0], "/settings", SETTINGS, owner);
+    await openSheet(tab, `document.getElementById("token-create")`);
+    await level(tab, "Create a token");
+    await tab.run(`(document.getElementById("token-label").focus(), true)`);
+    await tab.send("Input.insertText", { text: "A made-up phone" });
+    await tab.run(`(${button("Create token")}.click(), true)`);
+    await level(tab, "Copy your token");
+  }, 60_000);
+
+  // One setup that ends early and one that is finished, then turning it off. "Setup took too long" is the ended step's other heading.
+  it("in every step of the authenticator app's sheet", async () => {
+    const tab = await open(SCREENS[0], "/settings", SETTINGS, owner);
+    const press = async (words: string) => {
+      await tab.waitFor(`Boolean(${button(words)})`, `"${words}"`);
+      await tab.run(`(${button(words)}.click(), true)`);
+    };
+    /** The setup key as the sheet shows it. */
+    const key = async () => {
+      await tab.waitFor(`document.querySelector('dialog:modal [role="group"]') !== null`, "the setup key");
+      return (await tab.run(`document.querySelector('dialog:modal [role="group"]').textContent`)) as string;
+    };
+    const enter = async (code: string) => {
+      await tab.run(`(document.getElementById("second-step-code").focus(), true)`);
+      await tab.send("Input.insertText", { text: code });
+      await press("Turn on");
+    };
+
+    await openSheet(tab, `document.getElementById("second-step-opener")`);
+    await level(tab, "Turn on the authenticator app?");
+    await press("Continue");
+    const first = await key();
+    await level(tab, "Add Tuckaway to your authenticator app");
+    await press("Next");
+    await level(tab, "Enter the code from your app");
+
+    // The setup is removed meanwhile, so its code ends it.
+    const { data, error } = await admin.auth.admin.mfa.listFactors({ userId: owner.id });
+    if (error) throw new Error(`the factors: ${error.message}`);
+    expect(data.factors).toHaveLength(1);
+    const removed = await admin.auth.admin.mfa.deleteFactor({ userId: owner.id, id: data.factors[0].id });
+    if (removed.error) throw new Error(`the setup: ${removed.error.message}`);
+    await enter(totp(first));
+    await level(tab, "Setup ended");
+    await tab.run(`(document.querySelector('dialog:modal [aria-label="Close"]').click(), true)`);
+    await tab.waitFor(`!(${IN_SHEET})`, "the closed sheet");
+
+    await openSheet(tab, `document.getElementById("second-step-opener")`);
+    await press("Continue");
+    const second = await key();
+    await press("Next");
+    await tab.waitFor(`document.getElementById("second-step-code") !== null`, "the code field");
+    await enter(totp(second));
+    await tab.waitFor(`!(${IN_SHEET}) && document.getElementById("second-step-opener")?.textContent.startsWith("Turn off")`, "the authenticator app on");
+    await openSheet(tab, `document.getElementById("second-step-opener")`);
+    await level(tab, "Turn off the authenticator app?");
+  }, 120_000);
 });

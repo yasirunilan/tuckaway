@@ -21,6 +21,15 @@ export function SheetHandle({ closes = true }: { closes?: boolean }) {
 }
 
 /**
+ * The header row of every sheet with a close button: an `h2`, then
+ * `SheetClose` (USE-380). The cross is level with the middle of the heading's
+ * first line at every text size, however many lines it takes. Of one line and
+ * the 48px button, the shorter starts lower by half the difference. The row
+ * takes the heading's text size, so that `1lh` is the same line for both.
+ */
+export const SHEET_HEADER = "flex items-start justify-between text-heading [&>h2]:mt-[max(0px,(48px_-_1lh)/2)] [&>button]:mt-[max(0px,(1lh_-_48px)/2)]";
+
+/**
  * A sheet's close button. 48px at every text size, so at 320px and 200% text
  * the heading beside it has room for its longest word. Its cross ends 4px
  * past the sheet's margin, where it always has.

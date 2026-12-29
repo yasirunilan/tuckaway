@@ -12,6 +12,7 @@ import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAct
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
+import { SHEET_HEADER } from "../sheet-parts";
 import { REVIEW_AUTHENTICATOR_LINE } from "./second-step";
 import { REVIEW_TOKENS_LINE, SettingsLoading, SettingsScreen } from "./settings-screen";
 import { REVIEW_TOKENS_TEXT } from "./token-sheet";
@@ -836,7 +837,8 @@ describe("sign out everywhere", () => {
     const html = open({ importOnDevice: true });
     expect(html).toContain(">Sign out everywhere?</h2>");
     // At 200% text the heading wraps, breaking its long word if need be, so the close button stays inside the sheet.
-    expect(html).toMatch(/<div class="flex items-start justify-between gap-3"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word">Sign out everywhere\?<\/h2>/);
+    const row = html.match(/<div class="([^"]*)"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word">Sign out everywhere\?<\/h2>/);
+    expect(row?.[1].replaceAll("&gt;", ">").replaceAll("&amp;", "&")).toBe(`${SHEET_HEADER} gap-3`);
     // Indented with the token line's text when it wraps, not centred.
     expect(html).toMatch(/<button type="button" class="[^"]* text-left underline underline-offset-2">See your capture tokens<\/button>/);
     expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");
