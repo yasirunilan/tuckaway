@@ -11,7 +11,7 @@ import type { TokenSummary } from "@/lib/tokens/types";
 
 import { BusyLine } from "../busy-line";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 
@@ -156,7 +156,7 @@ export function TokenSheet({ ref, sheet, focus, tokens, act, isHidden, onCreate,
 
 function Header({ title, onClose, busy = false }: { title: string; onClose(): void; busy?: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className={`${SHEET_HEADER} gap-3`}>
       <h2 id="token-sheet-heading" tabIndex={-1} className={HEADING}>
         {title}
       </h2>

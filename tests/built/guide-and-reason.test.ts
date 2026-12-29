@@ -15,6 +15,9 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   1 on it, its icon centred on the first line of its heading, and at
 //   390x844 the first way's button still shows without scrolling, clear of
 //   the floating Save button;
+// - the guide's buttons (USE-380), on both: 52px tall around one line, and at
+//   least 8px between their words and their top and bottom edges when a
+//   label runs to more;
 // - search's reason line (USE-317): a 16px magnifier, hidden from screen
 //   readers, centred on the first line of the words, which wrap beside it,
 //   4px below the metadata, at least 4.5 to 1.
@@ -164,6 +167,19 @@ async function iconCentred(tab: ChromeTab, at: string) {
   expect(icon.offCentre, `the icon from the middle of the first line, ${at}`).toBeLessThanOrEqual(1);
 }
 
+// Each way's button: its height, its label's lines, and the room between its words and its top and bottom edges, inside the 1px line.
+const WAY_BUTTONS = `[...document.querySelectorAll("main li a, main li button")].filter((one) => one.checkVisibility()).map((one) => {
+  const range = document.createRange();
+  range.selectNodeContents(one.lastChild);
+  const lines = [...range.getClientRects()];
+  const box = one.getBoundingClientRect();
+  return {
+    label: one.textContent.trim(), height: box.height, lines: new Set(lines.map((line) => Math.round(line.top))).size,
+    room: Math.min(Math.min(...lines.map((line) => line.top)) - (box.top + one.clientTop), box.bottom - one.clientTop - Math.max(...lines.map((line) => line.bottom))),
+  };
+})`;
+type WayButton = { label: string; height: number; lines: number; room: number };
+
 describe.each([
   ["light", "/"],
   ["dark", "/"],
@@ -181,9 +197,17 @@ describe.each([
     for (const color of guide.words) expect(contrast(color, guide.fill)).toBeGreaterThanOrEqual(4.5);
     expect(guide.wayBottom).toBeLessThanOrEqual(844);
     await iconCentred(tab, "at 390px and 100% text");
+    const labels = path === "/" ? ["Set up a capture token", "Save something", "Import screenshots"] : ["Set up a capture token", "Import screenshots"];
+    const ways = (await tab.run(WAY_BUTTONS)) as WayButton[];
+    expect(ways.map(({ label, height, lines }) => ({ label, height, lines }))).toEqual(labels.map((label) => ({ label, height: 52, lines: 1 })));
     await fitsNarrow(tab);
     // Still at 320px and 200%.
     await iconCentred(tab, "at 320px and 200% text");
+    const large = (await tab.run(WAY_BUTTONS)) as WayButton[];
+    expect(large.map(({ label }) => label)).toEqual(labels);
+    // The one that outgrows the button's minimum height.
+    expect(large[0].lines).toBe(3);
+    for (const { label, room } of large) expect(room, `"${label}": from its words to its edge`).toBeGreaterThanOrEqual(8);
   });
 });
 
