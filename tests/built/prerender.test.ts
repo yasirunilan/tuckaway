@@ -1,11 +1,13 @@
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { clientWithJar, cookieHeader, signIn, type Jar, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "../db/helpers";
 import { totp } from "../db/totp";
+
+import { startBuiltApp, type BuiltApp } from "./start-app";
 
 // Every page of the build, opened by each kind of visitor, renders without
 // Next.js logging a prerender error. Such an error does not stop the page,
@@ -16,10 +18,13 @@ import { totp } from "../db/totp";
 // code only, for whom only the app-code step is drawn.
 // Sessions are signed in with a production build's cookie names (`__Host-`,
 // USE-70): under the unprefixed name the build would see no session.
-// Needs `pnpm build` and the local Supabase stack.
+// The pages are drawn by a server of this file's own, with this run's made-up
+// main key, so the owner's items are drawn as saved items, not as items that
+// can't be read (USE-274). Needs `pnpm build` and the local Supabase stack.
 
-const BASE = inject("builtApp");
-const LOG = inject("builtAppLog");
+let app: BuiltApp;
+let BASE: string;
+let LOG: string;
 const ROOT = process.cwd();
 // What Next.js writes for an unstable value (the clock, randomness) read
 // while prerendering, with the route, and the pages of its docs its other
@@ -47,6 +52,9 @@ let logStart = 0;
 const replies = new Map<string, { status: number; location: string | null; body: string }>();
 
 beforeAll(async () => {
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! });
+  BASE = app.base;
+  LOG = app.log;
   other = await createUserWithData("render-other");
   owner = await createUserWithData("render-owner");
   await parkQueuedJobs(other, owner);
@@ -77,6 +85,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
+  app?.stop();
   await deleteUser(owner);
   await deleteUser(other);
 });

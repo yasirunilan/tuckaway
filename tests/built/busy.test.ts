@@ -130,7 +130,9 @@ let jar: Jar;
 
 beforeAll(async () => {
   // Both of the server's streams in its log: the busy cause's line goes to stdout.
-  app = await startBuiltApp({}, { stdout: true, signInGate: true });
+  // With this run's made-up main key, so that home here draws the account's
+  // items as saved items, not as rows that can't be read (USE-274).
+  app = await startBuiltApp({ CONTENT_KEY: process.env.CONTENT_KEY!, CONTENT_KEY_CHECK: process.env.CONTENT_KEY_CHECK! }, { stdout: true, signInGate: true });
   BASE = app.base;
   busyUser = await signIn(await createUserWithData("built-busy"), { secure: true });
   jar = await expired(busyUser.jar);
