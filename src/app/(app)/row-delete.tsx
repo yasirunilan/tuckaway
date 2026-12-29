@@ -508,11 +508,12 @@ function LiveRow({
   // After a quick sideways move Chrome glides on, even here where nothing
   // scrolls sideways, and on Linux and Android it spends the next tap on
   // stopping that glide: the first tap on the Delete did nothing (USE-318,
-  // measured on Linux). It never glides after a move that the page has
-  // cancelled. Only a touch that sets off more sideways than up or down is
-  // cancelled, which `touch-pan-y` keeps from scrolling anyway: up and down
-  // stay the page's. React listens for `touchmove` without being able to
-  // cancel it, so this is the row's own listener.
+  // measured on Linux and on an Android emulator). It never glides after a
+  // move that the page has cancelled. Only a touch that sets off more
+  // sideways than up or down is cancelled, which `touch-pan-y` keeps from
+  // scrolling anyway: up and down stay the page's. React listens for
+  // `touchmove` without being able to cancel it, so this is the row's own
+  // listener.
   useEffect(() => {
     const element = row.current;
     if (!link || !element) return;
