@@ -50,12 +50,14 @@ describe("checkCapacity", () => {
     await expect(queue.checkCapacity(ARGS)).rejects.toThrow(new QueueError("capacity"));
   });
 
+  // Its own limit is part of the test: with the 50 ms ignored, the call would
+  // still give up, after its usual 5 seconds (USE-234).
   it("fails with only the operation's name on a database error or a timeout", async () => {
     const failed = service(() => Response.json({ code: "22023", message: "check_capacity: invalid arguments" }, { status: 400 }));
     await expect(failed.queue.checkCapacity(ARGS)).rejects.toThrow("queue capacity failed");
     const slow = service(() => new Promise<Response>(() => {}), 50);
     await expect(slow.queue.checkCapacity(ARGS)).rejects.toThrow("queue capacity failed");
-  });
+  }, 3_000);
 });
 
 // USE-108, threat 235: the egress estimate counts the worker's file reads, so

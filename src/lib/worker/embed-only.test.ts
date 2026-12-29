@@ -435,11 +435,13 @@ describe("processEmbedJob", () => {
       expect(h.finishes).toEqual([{ outcome: "retry", code: "timeout", embeddingTokens: 0 }]);
     });
 
+    // Its own limit is part of the test: with the 100 ms ignored, the job would
+    // still time out, after its usual 20 seconds (USE-234).
     it("times out even when the call ignores the abort signal", async () => {
       const h = harness({ ai: { embed: () => new Promise(() => {}) } });
       expect(await processEmbedJob(JOB, h.deps, 100)).toBe("retry");
       expect(h.finishes).toEqual([{ outcome: "retry", code: "timeout", embeddingTokens: 0 }]);
-    });
+    }, 3_000);
 
     it("answers error, and never throws, when the end cannot be written", async () => {
       const h = harness({

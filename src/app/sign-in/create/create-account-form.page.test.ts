@@ -43,6 +43,16 @@ function draw(props: Partial<typeof PROPS> = {}) {
 const box = () => screen.getByRole("checkbox", { name: AGREE_LABEL }) as HTMLInputElement;
 const emailField = () => screen.getByRole("textbox", { name: "Email" }) as HTMLInputElement;
 
+/**
+ * Waits for focus to reach what `find` gives. React draws an answer first and
+ * moves focus in an effect that runs in a task of its own after it
+ * (tests/focus-when-gone.ts), so on a busy machine focus can come a moment
+ * after the words.
+ */
+async function expectFocusOn(find: () => Element) {
+  await waitFor(() => expect(document.activeElement).toBe(find()));
+}
+
 describe("the create-account step, as it opens", () => {
   it("has the heading, the field, an unticked box named by its words, the two links outside its label, Send code and the way back", () => {
     draw();
@@ -89,7 +99,7 @@ describe("the create-account step, Send code", () => {
     expect(await screen.findByText(MUST_AGREE_MESSAGE)).toBeTruthy();
     expect(box().getAttribute("aria-invalid")).toBe("true");
     expect(document.getElementById(box().getAttribute("aria-describedby") ?? "")?.textContent).toBe(MUST_AGREE_MESSAGE);
-    expect(document.activeElement).toBe(box());
+    await expectFocusOn(box);
     // Ticking it clears the error.
     await user.click(box());
     expect(screen.queryByText(MUST_AGREE_MESSAGE)).toBeNull();
@@ -102,7 +112,7 @@ describe("the create-account step, Send code", () => {
     await user.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText(wholeText(INVALID_EMAIL_MESSAGE))).toBeTruthy();
     expect(screen.getByText(MUST_AGREE_MESSAGE)).toBeTruthy();
-    expect(document.activeElement).toBe(emailField());
+    await expectFocusOn(emailField);
     expect(auth.startSignUp).not.toHaveBeenCalled();
   });
 
@@ -157,7 +167,7 @@ describe("the create-account step, Send code", () => {
       await user.click(box());
       await user.click(screen.getByRole("button", { name: "Send code" }));
       const heading = await screen.findByRole("heading", { name: CLOSED_HEADING });
-      expect(document.activeElement).toBe(heading);
+      await expectFocusOn(() => heading);
       expect(heading.getAttribute("tabindex")).toBe("-1");
       expect(screen.getByText(CLOSED_PARAGRAPH)).toBeTruthy();
       expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in?next=%2Fsettings");
@@ -184,7 +194,7 @@ describe("the create-account step, Send code", () => {
     await user.click(box());
     await user.click(screen.getByRole("button", { name: "Send code" }));
     const heading = await screen.findByRole("heading", { level: 1, name: FULL_HEADING });
-    expect(document.activeElement).toBe(heading);
+    await expectFocusOn(() => heading);
     expect(heading.getAttribute("tabindex")).toBe("-1");
     const paragraph = heading.nextElementSibling?.textContent ?? "";
     expect(paragraph).toBe(fullParagraph(reason, resetsAt, Date.now()));
@@ -210,7 +220,7 @@ describe("the create-account step, Send code", () => {
     await user.click(box());
     await user.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText(REQUEST_FAILED_MESSAGE)).toBeTruthy();
-    expect(document.activeElement).toBe(emailField());
+    await expectFocusOn(emailField);
     expect(emailField().value).toBe(EMAIL);
     expect(box().checked).toBe(true);
   });
@@ -222,7 +232,7 @@ describe("the create-account step, Send code", () => {
     await user.click(box());
     await user.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText(MUST_AGREE_MESSAGE)).toBeTruthy();
-    expect(document.activeElement).toBe(box());
+    await expectFocusOn(box);
   });
 });
 

@@ -264,7 +264,7 @@ describe("tsvectorBytes", () => {
 });
 
 describe("a tsvector of more than 1,048,575 bytes", () => {
-  // Seconds of work on a busy machine, past the usual limit of five
+  // Seconds of work on a busy machine, past the five a test then had
   // (USE-158); nothing here is timed.
   it("is refused, as to_tsvector refuses it, and one character less is cut", () => {
     // to_tsany.c, make_tsvector(): "string is too long for tsvector" when

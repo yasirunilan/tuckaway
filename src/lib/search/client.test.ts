@@ -157,6 +157,9 @@ describe("fetchSearch", () => {
     expect(result.items[3].thumbUrl).toBeNull();
   });
 
+  // Its own limit is part of the test: with the caller's signal ignored, the
+  // request would still be given up, after its usual 15 seconds, and be reported
+  // the same (USE-234).
   it("reports a search that was given up as such, not as a failure", async () => {
     const stop = new AbortController();
     const hanging: Fetcher = (_url, init) =>
@@ -166,7 +169,7 @@ describe("fetchSearch", () => {
     const pending = fetchSearch(hanging, QUERY, ALICE, stop.signal);
     stop.abort();
     expect(await pending).toBe("aborted");
-  });
+  }, 3_000);
 });
 
 describe("a search turned away for the account's request limits (USE-116)", () => {

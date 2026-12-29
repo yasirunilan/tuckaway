@@ -125,7 +125,7 @@ describe("a scrambled vector", () => {
   // 1e30, and the search would then go on without its meaning half while
   // reporting it used. A rotation can make one number up to sqrt(n) times the
   // largest given, so the bound must hold after scrambling, not only before.
-  // Seconds of work on a busy machine, past the usual limit of five
+  // Seconds of work on a busy machine, past the five a test then had
   // (USE-158); nothing here is timed.
   it("stays within 1e30 after scrambling, for the allowed vector that grows one number most", () => {
     const key = keyFor(A);

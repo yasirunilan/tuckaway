@@ -44,8 +44,8 @@ const READS: [name: string, source: string][] = [
 ];
 
 describe("the content main key's settings", () => {
-  // The first case starts ESLint, which a busy machine stretches past the
-  // usual limit of five seconds (USE-158).
+  // The first case starts ESLint, which a busy machine stretched past the
+  // five seconds a test then had (USE-158).
   it.each(READS)("cannot be read in the app's code through %s", async (_name, source) => {
     expect(await violations("src/lib/capture/handlers.ts", source)).toEqual(["name"]);
   }, 60_000);
@@ -270,6 +270,8 @@ describe("the real source tree", () => {
     expect(loaders).toEqual(["src/lib/crypto/account-key.ts", "src/lib/crypto/backup-proof.ts", "src/lib/crypto/main-key.test.ts"]);
     // Lints the whole tree. With every rule it took 11 s at a load of 16 and
     // went past 60 s at a load of about 57 (USE-200); with this rule alone it
-    // takes 4 s at a load of 25, and the limit allows for a machine far busier.
-  }, 120_000);
+    // takes 4 s at a load of 25. At the lowest priority, within the whole test
+    // run, it took up to 90 s (USE-234). The tree keeps growing, and the limit
+    // guards no speed, so it is set far beyond that.
+  }, 240_000);
 });

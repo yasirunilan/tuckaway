@@ -170,6 +170,8 @@ describe("requestCode", () => {
     expect(state).toEqual({ step: "email", error: REQUEST_FAILED_MESSAGE });
   });
 
+  // Its own limit is part of the test: with the 20 ms ignored, the request would
+  // still give up, after its usual 10 seconds (USE-234).
   it("gives up when the service does not answer in time", async () => {
     // Answers only when the request is called off.
     const never: Fetcher = (_url, init) =>
@@ -177,7 +179,7 @@ describe("requestCode", () => {
         init.signal?.addEventListener("abort", () => reject(init.signal?.reason));
       });
     expect(await requestCode(EMAIL, { fetcher: never, timeoutMs: 20 })).toEqual({ step: "email", error: REQUEST_FAILED_MESSAGE });
-  });
+  }, 3_000);
 
   it("stays on the email step, sending nothing, when the app was built without the service's address", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");

@@ -477,10 +477,12 @@ describe("the GitHub API reader", () => {
     expect(asked).toBe(`/repos/owner/repo/commits/abc/pulls Bearer ${token}`);
   });
 
+  // Its own limit is part of the test: with the 200 ms ignored, the read would
+  // still give up, after its usual 20 seconds (USE-234).
   it("gives up on an answer that never comes", async () => {
     handle = () => {};
     await expect(read(200)).rejects.toThrow();
-  });
+  }, 3_000);
 
   it("does not believe an answer from wherever a redirect points", async () => {
     handle = (request, response) => {

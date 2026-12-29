@@ -128,10 +128,12 @@ describe("extractPage, text", () => {
     expect(result.text).toBe("ab😀");
   });
 
+  // Its own limit is part of the test: under a second, where a walk that copies
+  // each element's text as it leaves it took 11 (USE-234).
   it("survives 50 000 nested elements", async () => {
     const page = `${"<div>".repeat(50_000)}deep text${"</div>".repeat(50_000)}`;
     expect((await html(page)).text).toBe("deep text");
-  });
+  }, 5_000);
 
   it("returns empty text for an empty or text-free page", async () => {
     expect((await html(""))).toEqual({ title: null, description: null, text: "", truncated: false });

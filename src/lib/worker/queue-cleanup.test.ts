@@ -118,10 +118,12 @@ describe("removing a file the owner deleted meanwhile", () => {
     expect(JSON.parse(new TextDecoder().decode(requests[0].body!))).toEqual({ prefixes: [PATH] });
   });
 
+  // Its own limit is part of the test: with the 60 ms ignored, the call would
+  // still give up, after its usual 5 seconds (USE-234).
   it("gives up after the short time limit, with a QueueError", async () => {
     const { queue } = service(() => new Promise<Response>(() => {}), { timeoutMs: 60 });
     await expect(queue.removeFile(claim, PATH)).rejects.toBeInstanceOf(QueueError);
-  });
+  }, 3_000);
 });
 
 describe("the clean-up's database calls", () => {
