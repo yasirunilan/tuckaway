@@ -229,6 +229,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * moments 4 and 5 for every other sheet (USE-332);
   * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
+  * the same press, shapes and app icon on the two pages drawn without the app, the worker's offline page and the busy page (USE-341);
   * the "Don't analyze" block on all three switches, and the heading "What's sent to an AI provider" in Settings (USE-322);
   * moment 15: a waiting row on home fills in by itself (USE-336);
   * site tiles and 64px pictures (USE-323).
@@ -828,6 +829,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
 | Later | USE-318 | A swiped row settles. **Built** | Moment 13 | No | USE-214 |
 | Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
+| Later | USE-341, built | The offline page and the busy page match the app | A2's shape and sizes; A3's top bar and buttons; moment 3 | No | USE-162, USE-314, USE-315, USE-320, USE-325 |
 
 * After USE-320 and again after USE-323, run the checks of USE-184, USE-258 and USE-297 again. "Show more", "Try again" and the rows get taller, though the rules and the Save button don't change.
 * Each issue updates the sections it touches and [Stitch drift](#stitch-drift), and marks itself built here.
@@ -3197,7 +3199,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
 - **Check before saving.** "What was shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing. Every word on this screen is true whether or not the person shared anything: another website can open it with its own content, and the page can't tell that from a real share (threat 271, USE-213). Nothing on it, in the label above what was shared, or in the share line on the sign-in pages says the person shared something.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
-- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the wordmark as plain text, no icons (the status line is the words "Not saved" alone, at their own height, in `danger`, which is still words and not colour alone), no web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. No "Go to your items", because home cannot load offline either. It has no script, so its markup and its style block do what "Focus and announcements" asks: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
+- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the 32px app icon 10px before the wordmark, as in the app's top bar but not a link, and no other icon. The status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone. It is 40px tall, as the share page's is, so the heading sits at the same height on both (USE-341). No web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. Since USE-341 its shapes and its press are the app's, written into its own style block: the heading is 1.5rem with line height 1.25, and "Try again" has 10px corners, turns `accent-hover` and shrinks to 98% while pressed (moment 3 in [A6](#a6-motion)). With reduced motion only the colour changes. Chrome's own tap highlight is off. No "Go to your items", because home cannot load offline either. It has no script, so its markup and its style block do what "Focus and announcements" asks: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
@@ -3330,7 +3332,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
-- **The worker's offline page** has no "What was shared" block.
+- **The worker's offline page** has no "What was shared" block. Its app icon, shapes and press were built in USE-341.
 - **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`, until USE-73: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
@@ -8512,6 +8514,8 @@ Sometimes a session can't be refreshed. Either the sign-in service turns the ref
 
 USE-162 covers the busy page, search, "Show more", the add sheet, the share page, the import, the export while it builds, and "Sign out". Settings, the item page's actions, the Play test invitation, account deletion, the export's count before it starts, starting an import, the import's setting for new items, and pictures keep their own words for now. Their busy words are proposed in [Later (USE-226)](#later-use-226).
 
+Since USE-341 the page has the app icon, and the app's shapes and press.
+
 ### Decisions (USE-162)
 
 * **It never looks like being signed out.** None of these appears:
@@ -8556,19 +8560,20 @@ The proxy draws the page, as the service worker draws its offline page (`public/
 | Part | Spec |
 |---|---|
 | Tab title | Busy · Tuckaway |
-| Top bar | The wordmark as plain text, not a link, with nothing on the right. At least 3.5rem tall, 16px side padding, Georgia at 1.125rem, weight 500. A 1px `border` hairline below |
-| Heading | 48px below the top bar. Georgia at 1.375rem, weight 500, line height 1.3, `foreground`. The page's `h1`: Tuckaway is busy |
+| Top bar | The 32px app icon, then the wordmark 10px after it, as in the app's top bar (USE-341). Not a link, with nothing on the right. The icon is an inline SVG, hidden from screen readers, and doesn't grow with the text. The bar is at least 3.5rem tall, 16px side padding, Georgia at 1.125rem, weight 500. A 1px `border` hairline below |
+| Heading | 48px below the top bar. Georgia at 1.5rem, weight 500, line height 1.25, `foreground`. The page's `h1`: Tuckaway is busy |
 | Paragraph | 12px below. The system sans at 0.9375rem, line height 1.5, `muted`: Wait a minute, then try again. |
-| "Try again" | 24px below. A link with `href=""`, so it loads the same address again, with its query. The offline page's button: full width, at least 3.25rem tall, `accent` fill, `on-accent` label at 1rem weight 500, a 6px radius |
-| "Sign out" | 24px below "Try again". A text button in a form that posts to `/api/sign-out` (the plan, 1h). Full width and at least 2.75rem (44px) tall, with no fill and no border. Its label is centred, `accent`, at 1rem weight 500. It sets `font: inherit`, because a button doesn't take the page's font by itself |
+| "Try again" | 24px below. A link with `href=""`, so it loads the same address again, with its query. The offline page's button: full width, at least 3.25rem tall, `accent` fill, `on-accent` label at 1rem weight 500, 10px corners |
+| "Sign out" | 24px below "Try again". A text button in a form that posts to `/api/sign-out` (the plan, 1h). Full width and at least 3rem (48px) tall, with 10px corners, with no fill and no border. Its label is centred, `accent`, at 1rem weight 500. It sets `font: inherit`, because a button doesn't take the page's font by itself |
+| Press | As the app's buttons (moment 3 in [A6](#a6-motion); USE-341). "Try again" turns `accent-hover`, and "Sign out" gets a `sunken` fill inside its corners. Both shrink to 98% over 100ms and come back on release. With reduced motion only the colour changes. Chrome's own tap highlight is off |
 | Focus | Both controls show the 2px `accent` outline, 2px outside |
-| Side margins | 24px on a phone. From 768px, the 640px column with no side padding |
+| Side margins | 24px on a phone. From 768px, the 640px column with no side padding. 24px of space below the last button, so its focus ring shows whole when the page scrolls |
 | Fonts | System fonts only, as on the offline page: Georgia for the wordmark and the heading, `system-ui` for the rest. The page loads no font file, so it doesn't match the app's fonts |
 | Colours | The tokens, light and dark. One `prefers-color-scheme` rule follows the system setting, as the offline page and the app do |
 
 * **"Sign out" is quiet on purpose.** It sits below "Try again" and apart from it, as a text button, so "Try again" reads as the way forward. Signing out while busy works. But signing back in needs a code, and every code uses one of the emails that everyone shares each hour.
 * **Nothing else is on the page:**
-  * no icon, except at a share address (below);
+  * no icon but the app icon in the top bar, and the clock at a share address (below);
   * no Settings;
   * no "Go to your items", because home would be busy too;
   * nothing of the account: no items, no address, no setting. Nothing from the request goes into the page (the plan, 1e).
@@ -8707,7 +8712,7 @@ The plan makes "Sign out" a plain form post to a new route, `/api/sign-out` (1h)
 
 * **Phone.** As above. Buttons sit in the page flow.
 * **320px, 200% text,** checked in the mock. Nothing scrolls sideways.
-  * The busy page's heading takes two lines and its paragraph two. "Try again" is 104px tall and "Sign out" 88px.
+  * The busy page's heading takes two lines and its paragraph two. "Try again" is 104px tall and "Sign out" 96px.
   * At a share address, the status takes one line and the paragraph five.
   * "Show more"'s busy line takes five lines and the add sheet's eight, beside a 16px clock that stays top-aligned with the first line. The control below grows with its label.
   * The search block's heading takes two lines and its paragraph two.
@@ -8728,7 +8733,7 @@ The plan makes "Sign out" a plain form post to a new route, `/api/sign-out` (1h)
   | Headings | `foreground` | 16.0 | 14.8 |
   | The busy page's "Try again" | `on-accent` on `accent` | 7.5 | 8.5 |
   | "Sign out", outlined and text buttons | `accent` | 7.0 | 9.4 |
-* **Targets.** The busy page's "Try again" is at least 3.25rem (52px) tall and "Sign out" at least 2.75rem (44px), both full width, with 24px between them. Everything else keeps its size.
+* **Targets.** The busy page's "Try again" is at least 3.25rem (52px) tall and "Sign out" at least 3rem (48px), both full width, with 24px between them. Everything else keeps its size.
 * **Not by colour alone.** Busy is shown by the clock icon and the words "Tuckaway is busy". On the busy page, the heading says it. At a share address, "Not saved yet" says it in words.
 * **Focus.** Every control keeps the visible 2px `accent` ring.
   * After a busy answer, focus stays on the control that was pressed.
@@ -8754,7 +8759,7 @@ The plan makes "Sign out" a plain form post to a new route, `/api/sign-out` (1h)
 * **When "Try again" loads the share page, the share page asks before saving.** Busy never weakens decision 187.
 * **"Saved" only after the server confirms.**
 * **The busy page never checks by itself.** No countdown, no "Checking…", and no message when the spell ends.
-* **No font file and no image file on the busy page.** System fonts, and the clock as inline SVG.
+* **No font file and no image file on the busy page.** System fonts, and the app icon and the clock as inline SVG.
 
 ### Later (USE-226)
 
@@ -8793,8 +8798,8 @@ The owner took W1 on 22 December 2026 (comment 898fbca7 on USE-162). The issue's
 ### For the architect and the developer (USE-162)
 
 1. **Build to the plan** (04b915ca, 1d to 1h). This section adds the words and the looks.
-2. **The busy page's style block** is the offline page's, plus three rules: the status in `pending` with its clock, the "Sign out" text button, and its focus ring. One `prefers-color-scheme` rule gives dark.
-3. **Draw the clock as inline SVG** with presentation attributes only (`stroke="currentColor"` and the like) and no `style` attribute, so the page's policy allows it. Hide it from screen readers.
+2. **The busy page's style block** is the offline page's, with its own rules for the two things that page doesn't have: the status in `pending` with its clock, at its own height, and the "Sign out" text button, with its press and its focus ring. One `prefers-color-scheme` rule gives dark.
+3. **Draw the clock and the app icon as inline SVG** with presentation attributes only (`stroke="currentColor"` and the like) and no `style` attribute, so the page's policy allows it. Hide both from screen readers.
 4. **The add sheet's words** follow the export notes' width rule: "screen" below 768px, "tab" from 768px.
 5. **The busy reply's `message`** is for developers, in the style of `slow_down`'s. The app never shows it.
 6. **The words live in one module,** word for word from the table (the plan's file list). The busy page reads the same module.

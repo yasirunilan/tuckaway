@@ -320,7 +320,7 @@ describe("the share page, passed on", () => {
     expect(styles).toHaveLength(1);
     const hash = createHash("sha256").update(styles[0]).digest("base64");
     // Written out, so a change to the style block is a deliberate change here too.
-    expect(hash).toBe("mnou8cE4XMG2AZFkmRctGcttwMCxRYkl46XORy811CE=");
+    expect(hash).toBe("FdhhVejW32pONO1YvBPP3jfSyy+bMDPc+gRd9pselvU=");
     // Pinned in full: the one policy written outside src/lib/security/headers.ts.
     expect(reply.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -332,6 +332,14 @@ describe("the share page, passed on", () => {
     expect(html).toContain("Your phone is offline. Connect to the internet, then tap Try again.");
     expect(html).toContain(`<a class="button" href="/share?id=${ID}">Try again</a>`);
     expect(html.match(/<a\b/g)).toHaveLength(1);
+    // The app icon, then the word, not a link (src/components/app-icon.test.ts checks the icon).
+    expect(html).toMatch(/<header><p class="bar"><svg [^>]*aria-hidden="true"[^>]*>(?:(?!<svg).)*<\/svg>Tuckaway<\/p><\/header>/);
+    expect(html.match(/<svg\b/g)).toHaveLength(1);
+    // The app's shared styles don't reach this page (USE-341). In Chrome: tests/built/static-pages.test.ts.
+    const button = styles[0].split("}").find((rule) => rule.startsWith(".button{"));
+    expect(button).toContain(";min-height:3.25rem;");
+    expect(button).toContain(";border-radius:10px;");
+    expect(styles[0]).toContain("}.button:active{background:var(--accent-hover)}@media (prefers-reduced-motion:no-preference){.button:active{scale:0.98}}");
   });
 
   // The page has no script to move focus or to fill a live region with, so
@@ -346,7 +354,8 @@ describe("the share page, passed on", () => {
     const words = "This wasn&#39;t saved. Your phone is offline. Connect to the internet, then tap Try again.";
     // Last in the page, so nothing new stands between the heading and "Try again".
     expect(html).toMatch(new RegExp(`Try again</a><p class="alert" role="alert">${words}</p></main></body></html>$`));
-    expect(html.match(/role=|aria-/g)).toEqual(["role="]);
+    // The app icon is hidden from a screen reader, and the alert is the page's one role.
+    expect(html.match(/role=|aria-[a-z]+="[^"]*"/g)).toEqual(['aria-hidden="true"', "role="]);
     // Hidden for the first 2 seconds, and shown from then on. While TalkBack may still be landing on the page, it would be lost:
     // up to 691ms late to take the page in, 550ms more to land, and 318ms to go on to the heading.
     const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
