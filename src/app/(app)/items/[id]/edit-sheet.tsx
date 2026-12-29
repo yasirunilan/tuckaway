@@ -27,7 +27,7 @@ import { correctItem, type Fetcher } from "@/lib/items/detail-client";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
 // docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
@@ -317,7 +317,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
         {view ? (
           <div className={SHEET_BODY}>
             <SheetHandle closes={!busy} />
-            <div className="flex items-center justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
                 Edit title and tags
               </h2>
