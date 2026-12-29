@@ -11,8 +11,9 @@ import { type Chrome, type ChromeTab, launchChrome } from "./chrome";
 import { savedJustNow } from "./saved-just-now";
 import { startBuiltApp, type BuiltApp } from "./start-app";
 
-// What added-above-clear.test.ts and added-above-holds.test.ts share
-// (USE-297; docs/DESIGN.md, "Save button"): home on a 320 by 640 phone in
+// What added-above-clear.test.ts, added-above-holds.test.ts and
+// turned-away.test.ts share (USE-297; docs/DESIGN.md, "Save button"): home on
+// a 320 by 640 phone, unless a case says another width, in
 // Chrome with the built app's styles, left for Settings and shown again by
 // Back, which reads its first page again (USE-154). That read is held while
 // focus is placed from the search box by Tab, and its answer then draws,
@@ -24,7 +25,7 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // plays no part. Needs `pnpm build`, the local stack, and Google Chrome or
 // Chromium (README, "Checks").
 //
-// Two files, each with a server, a Chrome and accounts of its own, each well
+// Three files, each with a server, a Chrome and accounts of its own, each well
 // under a minute: in one file of 25 cases, every call to the page went
 // unanswered from about a minute in, whatever case was running. A failed
 // case prints what the page and the server could still say, and what the
@@ -51,7 +52,9 @@ export const CHANGES = [
   ["a row saved elsewhere, at the top of the list", "row"],
   ["the image allowance's notice, above the list", "notice"],
 ] as const;
-export type Change = (typeof CHANGES)[number][1];
+type Drawn = (typeof CHANGES)[number][1];
+/** What home's held first page brings when it is let go: one of the two above, or nothing of its own. */
+export type Change = Drawn | "nothing";
 
 // The page's parts the tests read, as functions in the page.
 export const PARTS = `
@@ -135,24 +138,27 @@ const WHERE = `
 `;
 
 /**
- * Lets the held first page go and waits until its `change` is drawn. Then
- * where the control that had focus is: whether focus is still on it, how far
- * the page scrolled and how far the control moved on screen meanwhile, where
- * its top is, how far its ring ends above the Save button, and whether it is
- * below the screen. A row is measured by the row its link fills.
+ * Lets the held first page go and waits until `drawn` holds. Then where the
+ * control that had focus is: whether focus is still on it, how far the page
+ * scrolled and how far the control moved on screen meanwhile, where its top
+ * is, how far its ring ends above the Save button, and whether it is below
+ * the screen. A row is measured by the row its link fills.
  */
-export async function release(tab: ChromeTab, change: Change): Promise<Where> {
+export async function letGo(tab: ChromeTab, drawn: string, what: string): Promise<Where> {
   await tab.run(`(() => {
     const element = document.activeElement;
     window.before = { element, scrollY, top: element.getBoundingClientRect().top };
     for (const send of window.held.splice(0)) send();
     return true;
   })()`);
-  const drawn = change === "row" ? `links()[0]?.textContent.includes(${JSON.stringify(ADDED)})` : "notice()";
-  await tab.waitFor(`(() => { ${PARTS} return ${drawn}; })()`, "the change drawn");
+  await tab.waitFor(`(() => { ${PARTS} return ${drawn}; })()`, what);
   await settle(tab);
   return (await tab.run(`(() => { ${PARTS} ${WHERE} })()`)) as Where;
 }
+
+/** The held first page let go, and its `change` drawn: `letGo`'s answer. */
+export const release = (tab: ChromeTab, change: Drawn): Promise<Where> =>
+  letGo(tab, change === "row" ? `links()[0]?.textContent.includes(${JSON.stringify(ADDED)})` : "notice()", "the change drawn");
 
 /**
  * A note saved from the add sheet, with its save held by the page's fetch:
@@ -266,15 +272,17 @@ async function probe(tab: ChromeTab): Promise<string> {
  * Home with its first page held after Back, on a built server of its own
  * with this run's made-up main key, for accounts named after `name`: one
  * with a page and one more of two-line notes, so that the list runs well
- * past the screen and ends with "Show more"; and, with `long`, one with two
- * pages and one more, so that "Show more"'s first answer has more after it.
+ * past the screen and ends with "Show more"; with `long`, one with two pages
+ * and one more, so that "Show more"'s first answer has more after it; and,
+ * with `empty`, one with nothing saved, whose home is the guide.
  */
-export function heldHome(name: string, { long = false }: { long?: boolean } = {}) {
+export function heldHome(name: string, { long = false, empty = false }: { long?: boolean; empty?: boolean } = {}) {
   let app: BuiltApp;
   let chrome: Chrome;
   let owner: SessionUser;
   let ownerId: string;
   let longUser: SessionUser | undefined;
+  let emptyUser: SessionUser | undefined;
   let startedAt = 0;
   let logFrom = 0;
   const tabs: { tab: ChromeTab; who: SessionUser }[] = [];
@@ -298,6 +306,13 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
       }
       await parkQueuedJobs(madeLong);
       longUser = await signIn(madeLong, { secure: true });
+    }
+    if (empty) {
+      const madeEmpty = await createUserWithData(`${name}-empty`);
+      const { error } = await admin.from("items").delete().eq("user_id", madeEmpty.id);
+      if (error) throw new Error(`empty the library: ${error.message}`);
+      await parkQueuedJobs(madeEmpty);
+      emptyUser = await signIn(madeEmpty, { secure: true });
     }
     chrome = await launchChrome();
     startedAt = Date.now();
@@ -326,6 +341,7 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     app?.stop();
     if (owner) await deleteUser(owner);
     if (longUser) await deleteUser(longUser);
+    if (emptyUser) await deleteUser(emptyUser);
   });
 
   /** The status the list answers the account with now, and its wait if it is turned away. Never its rows. */
@@ -369,8 +385,8 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
    * mouse or trackpad, as on a Mac, every row keeps room at its end for its
    * 44px Delete (USE-214), so its lines wrap at other words than on a phone.
    */
-  async function home(percent: number, width = 320, who: "owner" | "long" = "owner"): Promise<ChromeTab> {
-    const user = who === "long" ? longUser! : owner;
+  async function home(percent: number, width = 320, who: "owner" | "long" | "empty" = "owner"): Promise<ChromeTab> {
+    const user = who === "long" ? longUser! : who === "empty" ? emptyUser! : owner;
     const tab = await chrome.newTab();
     tabs.push({ tab, who: user });
     await tab.bringToFront();
@@ -379,7 +395,8 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     await tab.setCookies(app.base, user.jar);
     // As if saved just now, so that no row's time words, and so its height, change during the case (USE-352).
     await savedJustNow(user);
-    await tab.open(`${app.base}/`, { until: `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}` });
+    const until = who === "empty" ? `[...document.querySelectorAll("main h2")].some((h) => h.textContent.trim() === "Save your first item")` : `document.querySelectorAll('main li a[href^="/items/"]').length >= ${PAGE_SIZE}`;
+    await tab.open(`${app.base}/`, { until });
     await tab.run(`(() => {
       window.held = [];
       const real = window.fetch.bind(window);
@@ -447,5 +464,5 @@ export function heldHome(name: string, { long = false }: { long?: boolean } = {}
     }
   }
 
-  return { home, awayAndBack };
+  return { home, awayAndBack, account: (who: "owner" | "empty") => (who === "empty" ? emptyUser! : owner).id };
 }

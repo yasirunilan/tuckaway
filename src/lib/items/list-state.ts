@@ -19,6 +19,12 @@ export type ListState = {
    */
   more: "idle" | "loading" | "failed" | "signed_out" | "session_busy" | SlowDown;
   /**
+   * Home was shown again and its read was turned away for the account's
+   * request limits (USE-303), so what was saved elsewhere may be missing from
+   * the rows. Null once the list is read.
+   */
+  turnedAway: SlowDown | null;
+  /**
    * The imported images that waited when the rows within Back's reach were
    * last read (decision 214): null for none, undefined when that is not
    * known. An imported image joins the list once it is read, at the place of
@@ -46,7 +52,7 @@ type FirstPage = ItemsPage & { importBacklog?: ImportBacklog | null };
 
 /** `added`: the items saved in this visit, as they are drawn. */
 export function startList(owner: string, first: FirstPage, added: readonly ListItem[] = []): ListState {
-  return { owner, loaded: first.items, nextCursor: first.nextCursor, more: "idle", readUnder: first.importBacklog, whole: true, sent: sentBy(first, added) };
+  return { owner, loaded: first.items, nextCursor: first.nextCursor, more: "idle", turnedAway: null, readUnder: first.importBacklog, whole: true, sent: sentBy(first, added) };
 }
 
 /**
@@ -138,6 +144,11 @@ export function readsOn(held: ListState, owner: string, page: FirstPage): boolea
  * page answers for each of these, whatever the device's clock said when it
  * was saved: one it leaves out is further down, or was deleted meanwhile.
  * `opened`, after the Back from it: the item the person opened (`withOpened`).
+ *
+ * Read, the list is behind no longer, and after Back "Show more" is there
+ * again where the day's line had taken its place: the limit is over
+ * (USE-303). A link says nothing of the limit, since page loads aren't
+ * counted, so then the day's line stays.
  */
 export function withFirstPage(held: ListState, owner: string, first: FirstPage, by: "back" | "link", added: readonly ListItem[] = [], opened: string | null = null): ListState {
   if (held.owner !== owner) return startList(owner, first, added);
@@ -147,15 +158,36 @@ export function withFirstPage(held: ListState, owner: string, first: FirstPage, 
   const rows = below(page, held.loaded);
   const joined = joinedSince(held.readUnder, page.importBacklog);
   const stay = rows.length > 0 && rows.length < held.loaded.length && (by === "back" || (held.whole && !joined));
-  return stay ? { ...held, loaded: [...page.items, ...rows], readUnder: page.importBacklog, whole: held.whole && !joined, sent } : { ...fresh, sent };
+  if (!stay) return { ...fresh, sent };
+  const more = by === "back" && isForTheDay(held.more) ? "idle" : held.more;
+  return { ...held, loaded: [...page.items, ...rows], more, turnedAway: null, readUnder: page.importBacklog, whole: held.whole && !joined, sent };
 }
 
-/** A later page for `owner`, added below. A page that arrives for an account no longer shown is dropped. */
+const isForTheDay = (more: ListState["more"]) => typeof more === "object" && more.forTheDay;
+
+/**
+ * Home was shown again and its read was turned away for the account's request
+ * limits (USE-303): the rows stay, and home says so above them.
+ *
+ * For the day, "Show more" and "Try again" would be turned away too, so the
+ * day's line takes their place. Not while a press waits: its own answer says
+ * the same. "Sign in again" is no such button, and stays. For the minute they
+ * stay too, and a day's line still there from before goes: the server gives
+ * the longer wait, so that day's limit is over.
+ */
+export function turnAway(held: ListState, owner: string, slowDown: SlowDown): ListState {
+  if (held.owner !== owner) return held;
+  const { more } = held;
+  if (!slowDown.forTheDay) return { ...held, turnedAway: slowDown, more: isForTheDay(more) ? "idle" : more };
+  return { ...held, turnedAway: slowDown, more: more === "loading" || more === "signed_out" ? more : slowDown };
+}
+
+/** A later page for `owner`, added below. A page that arrives for an account no longer shown is dropped. The limit that turned home away is over (USE-303). */
 export function appendPage(held: ListState, owner: string, page: ItemsPage): ListState {
   if (held.owner !== owner) return held;
   const seen = new Set(held.loaded.map((item) => item.id));
   const sent = new Set([...held.sent, ...page.items.map((item) => item.id)]);
-  return { ...held, loaded: [...held.loaded, ...page.items.filter((item) => !seen.has(item.id))], nextCursor: page.nextCursor, more: "idle", sent };
+  return { ...held, loaded: [...held.loaded, ...page.items.filter((item) => !seen.has(item.id))], nextCursor: page.nextCursor, more: "idle", turnedAway: null, sent };
 }
 
 export function setMore(held: ListState, owner: string, more: ListState["more"]): ListState {
