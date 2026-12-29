@@ -566,10 +566,11 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
 function Header({ title, onClose, disabled = false }: { title: string; onClose(): void; disabled?: boolean }) {
   return (
     // The close button keeps the design's 48px, and its gap 12px, at every text
-    // size: at 200% text and 320px the heading then has room for "Tuckaway".
+    // size, except below 360px: there the gap shrinks at large text, to 6px at
+    // 200%, so that the heading has room for "Tuckaway" (USE-387).
     // A word still too long for the line breaks at a syllable (HEADING), so
     // the button stays inside the sheet.
-    <div className={`${SHEET_HEADER} gap-[12px]`}>
+    <div className={`${SHEET_HEADER} gap-[12px] max-[360px]:gap-[clamp(6px,38px_-_1rem,12px)]`}>
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>
