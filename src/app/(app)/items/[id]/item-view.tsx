@@ -3,7 +3,7 @@
 import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
-import { Button, FOCUS, PRESS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
+import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { PICTURE_FADE } from "@/components/motion";
 import { BUSY_CHECK_NOW_TEXT, BUSY_NOT_STARTED_TEXT, BUSY_PICTURE_TEXT, BUSY_SHOW_ALL_TEXT } from "@/lib/auth/busy-words";
@@ -1186,19 +1186,15 @@ function Described({ item, owner, settle, described }: { item: ItemDetail; owner
       {item.tags.length > 0 ? (
         <section className={BLOCK}>
           <SectionLabel id={tagsLabel}>Tags</SectionLabel>
-          {/* Plain words in a list, so a screen reader says how many there are. Not buttons, links or chips. */}
-          <div className="mt-2 overflow-hidden text-body-sm">
-            <ul aria-labelledby={tagsLabel} className="-ml-4 flex flex-wrap">
-              {item.tags.map((tag, index) => (
-                <li key={index} className="relative max-w-full pl-4 wrap-anywhere">
-                  <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
-                    ·
-                  </span>
-                  <bdi>{tag}</bdi>
-                </li>
-              ))}
-            </ul>
-          </div>
+          {/* Words in a list, so a screen reader says how many there are. Not controls: nothing about a chip answers a tap, a pointer or the keyboard (USE-321). */}
+          <ul aria-labelledby={tagsLabel} className="mt-2 flex flex-wrap gap-2">
+            {item.tags.map((tag, index) => (
+              // 1rem is half a one-line chip's height, so its ends are round, and a long tag's lines stay inside the corners of a taller one.
+              <li key={index} className="flex min-h-8 max-w-full items-center rounded-[1rem] bg-accent-tint px-3 py-1 text-label wrap-anywhere">
+                <bdi>{tag}</bdi>
+              </li>
+            ))}
+          </ul>
         </section>
       ) : null}
       {described && item.text && readLabel ? (
@@ -1350,6 +1346,18 @@ const SHOW_FULL_NAME: Record<AddressRole, { collapsed: string; expanded: string 
   final: { collapsed: " it led to", expanded: " of the address it led to" },
 };
 
+// "Open" and "Copy" side by side, each half the column, or stacked at full
+// width when either one's widest label doesn't fit its half on one line
+// (USE-321; docs/DESIGN.md, A5 "Item page"). `min-w-fit` makes a button that
+// needs more than its half take it, so the two no longer fit one line; `grow`
+// then fills each line.
+const HALF = "min-w-fit grow basis-[calc(50%-0.375rem)]";
+// A copy button is as wide as the widest words it can show, so nothing moves
+// when they change. These lines hold them: they take no height, and
+// `invisible` keeps them from screen readers.
+const COPY_LINK_WIDTH = `before:invisible before:block before:h-0 before:overflow-hidden before:content-["Couldn't_copy"]`;
+const COPY_ADDRESS_WIDTH = `${COPY_LINK_WIDTH} after:invisible after:block after:h-0 after:overflow-hidden after:content-["Copy_address"]`;
+
 /**
  * One address of the link block: its host, the address itself, its own
  * "Open" and its own copy button. The host, the link and the text shown and
@@ -1406,52 +1414,47 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
         )}
       </p>
       {target && final ? <p className="mt-2 text-meta text-muted">Opening the link yourself may lead somewhere else.</p> : null}
-      {target ? (
-        // A link out of the app. It opens in a new tab that cannot reach this
-        // one, and the site it opens is told nothing about where the visitor
-        // came from. The saved address has the filled button; the one it led
-        // to has the outlined one.
-        <a
-          href={target.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          referrerPolicy="no-referrer"
-          className={
-            final
-              ? `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control border border-border-strong px-4 text-center text-body-sm font-medium text-accent md:w-auto md:min-w-48 ${PRESS} ${FOCUS}`
-              : `mt-4 inline-flex min-h-[3.25rem] w-full items-center justify-center gap-2 rounded-control bg-accent px-4 text-center text-body font-medium text-on-accent hover:bg-accent-hover md:w-auto md:min-w-48 ${PRESS_FILLED} ${FOCUS}`
-          }
-        >
-          {part === "only" ? (
-            <span>
-              Open link
-              <span className="sr-only">
-                {" "}
-                to <bdi>{target.host}</bdi> in a new tab
+      {target ? null : <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>}
+      <div className="mt-4 flex flex-wrap gap-3">
+        {target ? (
+          // A link out of the app. It opens in a new tab that cannot reach this
+          // one, and the site it opens is told nothing about where the visitor
+          // came from. The saved address has the filled button; the one it led
+          // to has the outlined one.
+          <a
+            href={target.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            referrerPolicy="no-referrer"
+            className={`${final ? BUTTON_LINK.outlined : BUTTON_LINK.primary} gap-2 ${HALF}`}
+          >
+            {part === "only" ? (
+              <span>
+                Open link
+                <span className="sr-only">
+                  {" "}
+                  to <bdi>{target.host}</bdi> in a new tab
+                </span>
               </span>
-            </span>
-          ) : (
-            // Two ways out: each names, in words, the host it opens. The name
-            // is one hidden span, because Chrome puts a space before a hidden
-            // span when it builds a name, and here the hidden part starts with
-            // a comma (USE-84). The visible words are not read twice.
-            <>
-              <span aria-hidden="true" className="min-w-0 wrap-anywhere">
-                Open <bdi>{target.host}</bdi>
-              </span>
-              <span className="sr-only">
-                Open <bdi>{target.host}</bdi>
-                {final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}
-              </span>
-            </>
-          )}
-          <ExternalLinkIcon className="shrink-0" />
-        </a>
-      ) : (
-        <p className="mt-1 text-meta text-muted">This address can&apos;t be opened from here.</p>
-      )}
-      <div className="mt-1">
-        <Button variant="text" onClick={() => void copyAddress()}>
+            ) : (
+              // Two ways out: each names, in words, the host it opens. The name
+              // is one hidden span, because Chrome puts a space before a hidden
+              // span when it builds a name, and here the hidden part starts with
+              // a comma (USE-84). The visible words are not read twice.
+              <>
+                <span aria-hidden="true" className="min-w-0 wrap-anywhere">
+                  Open <bdi>{target.host}</bdi>
+                </span>
+                <span className="sr-only">
+                  Open <bdi>{target.host}</bdi>
+                  {final ? ", where it led, in a new tab" : ", the link you saved, in a new tab"}
+                </span>
+              </>
+            )}
+            <ExternalLinkIcon className="shrink-0" />
+          </a>
+        ) : null}
+        <Button variant="outlined" className={`${HALF} ${final ? COPY_ADDRESS_WIDTH : COPY_LINK_WIDTH}`} onClick={() => void copyAddress()}>
           {copy === "copied" ? (
             "Copied"
           ) : copy === "failed" ? (
