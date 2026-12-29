@@ -224,6 +224,7 @@ The product owner split A into the build issues USE-309 to USE-324 (comment e824
   * S3: a tapped item opens at once with its title (USE-313);
   * the top bar's logo mark and gear, and the tile on sign-in (USE-315);
   * moments 4 and 5 for every other sheet (USE-332);
+  * moment 13: a swiped row settles onto Delete, or back closed (USE-318);
   * the share page's status line, and its check in a tinted circle (USE-325);
   * moment 15: a waiting row on home fills in by itself (USE-336).
 * When a part lands, its build issue moves the values from here into the sections they belong to, such as [Components](#components) or [Home (USE-18)](#home-use-18). It then marks the part here "Built in USE-nnn".
@@ -403,7 +404,7 @@ Rows and dividers stay square. A part that this file gives its own radius keeps 
 | The tag chip | USE-321 | Nothing moves |
 | The Save pill's shape | USE-320 | Nothing moves; its press is as above |
 | The top bar's logo mark and gear | Built in USE-315 | Nothing moves |
-| A swiped row settling (moment 13) | USE-318 | It follows the finger, then goes to where it settles at once |
+| A swiped row settling (moment 13) | Built in USE-318 | It follows the finger, then goes to where it settles at once |
 | Labels and headings | USE-314 | Nothing moves |
 
 **Top bar** (built in USE-315).
@@ -751,7 +752,7 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 | 10 | The floating Save button while scrolling | It stays put. It doesn't hide on scroll and has no entrance animation. Only moment 3 applies to it | – | – | – |
 | 11 | Search results while typing | They are replaced, as today, with no animation. Focus stays in the box | – | – | – |
 | 12 | The switch, in the add sheet, in Settings and on the import page | The thumb slides and the track's colour cross-fades. TalkBack reads the new state as soon as it changes, as today | 180ms `ease-arrive` | An instant change | Built in USE-311 |
-| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | USE-318 |
+| 13 | Swiping a row to delete (USE-214) | The row follows the finger exactly. On release it settles onto Delete or back closed, by USE-214's rules | 180ms `ease-arrive` | It still follows the finger, but goes to where it settles at once | Built in USE-318 |
 | 14 | Messages appearing: errors, notices, "Saved." lines, the deleted line, and the share page's circle (USE-325) | They fade in and never slide. A notice that adds height above a focused control follows moment 6's focus rule. Nothing fades away on its own: the lines that say they don't fade still don't | 100ms `ease-arrive` | They show at once | Built in USE-312, and the share page's circle in USE-325 |
 | 15 | A waiting row on home filling in by itself (USE-336) | Its words change in place at once, with no fade and no tint. Its picture stays as it was. A change of height moves only what is below it, at once | – | – | Built in USE-336 |
 
@@ -818,7 +819,7 @@ po111's order (comment e82418af on USE-296), with USE-325, which po111 added wit
 | 14 | USE-325, built | The share page's check in a tinted circle, on a line of one height | A5's share page; moment 14; `accent-tint` | No | – |
 | Later | USE-332 | The six other sheets move as the add sheet does. **Built** | Moments 4 and 5; "Which sheets move" | No | USE-311 |
 | Alongside | USE-313 | A tapped item opens at once with its title | S3; A5's item page, first frame | Yes, done (A11) | arch207's plan; dev207's check of the empty frame passed (dc039c9d) |
-| Later | USE-318 | A swiped row settles | Moment 13 | No | USE-214 |
+| Later | USE-318 | A swiped row settles. **Built** | Moment 13 | No | USE-214 |
 | Later | USE-324 | The Play listing's screenshots retaken in A | – | No | USE-215, and the parts that show in screenshots |
 
 * After USE-320 and again after USE-323, run the checks of USE-184, USE-258 and USE-297 again. "Show more", "Try again" and the rows get taller, though the rules and the Save button don't change.
@@ -1077,7 +1078,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
   - **The add sheet** (USE-311) slides up over 240ms `ease-arrive` while the scrim fades in, and slides down over 180ms `ease-leave` while it fades out, by Save, the close button, Escape or a tap on the scrim. From 768px the dialog doesn't slide: it fades in rising 8px and fades out sinking 8px, over the same times and curves. Focus moves at the start of each, as it does without motion. The leaving sheet is still drawn until it has gone, but takes no taps and no focus, so a tap on Save behind it opens it again at once. Opening or closing part way through turns the movement round from where the sheet is. It leaves as it was at its last moment open: since USE-172 Save closes it at the tap, so it leaves reading "Save", with what was in it, and only a sheet that came back to copy first leaves reading "Saving…", after its own Save (USE-172 section 6).
   - **The other sheets** (USE-332) move as the add sheet does. While one slides out it draws what it showed at its last moment open, takes no taps and no focus, and once it has gone draws nothing.
   - **The switch** (USE-311): the thumb slides and the track's colour fades, over 180ms `ease-arrive`. The state changes at the press, so a screen reader hears it at once.
-  - **A swiped row** (USE-214) settles open or closed in 150ms, `ease-out`: the one length and curve outside the tokens, until USE-318 gives it the 180ms `ease-arrive` of moment 13.
+  - **A swiped row** (USE-214, USE-318) follows the finger exactly. When the finger lifts, it settles open or closed over 180ms `ease-arrive`.
   - The pending spinner turns once a second.
   - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, a swiped row settles at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
@@ -4412,11 +4413,12 @@ Everything that is not a mouse or trackpad (`(hover: hover) and (pointer: fine)`
 | A touch starts within 24px of the screen's left or right edge | Never a row swipe. On a phone with gesture navigation it is Android's Back |
 | A touch starts within 150ms after the page last scrolled | It only stops the list. It never becomes a swipe |
 | The first 10px of movement | Decide the touch, once: a swipe when the movement so far is toward the row's start (left) and at least twice as far sideways as up or down. Anything else is a scroll or nothing, and the row does not move again during that touch |
+| A touch that sets off more sideways than up or down | Never scrolls the page, whether or not it becomes a swipe, and the next tap works at once (USE-318) |
 | Swiping | The Delete comes in from the row's end edge, its leading edge under the finger, over the row's end. It stops at its full width: no further travel and no full-swipe action. The row's pressed fill goes |
 | Let go with at least half of the Delete showing | The row opens: the Delete settles at its full width |
 | Let go with less than half showing | The row closes: the Delete slides back out. A row is never left half open |
 | A flick | Let go while moving at 0.5px per millisecond or faster, over the last 100ms: toward the start opens the row and toward the end closes it, however much shows |
-| Settling | 150ms, ease-out, until USE-318 makes it 180ms `ease-arrive` (look A's moment 13). With reduced motion, at once |
+| Settling | 180ms, `ease-arrive` (look A's moment 13, USE-318). With reduced motion, at once |
 | A second finger, or the system takes the touch | The swipe ends and the row closes |
 | A touch that became a swipe | Never opens the item, even if it ends where it started |
 | A tap (under 10px of movement) | Opens the item, as today |
@@ -4427,7 +4429,7 @@ An open row is swiped closed the same way, toward its end.
 ### An open row
 
 - **One at a time.** A swipe on another row closes the open one at once.
-- **What closes it,** with the 150ms slide (at once with reduced motion):
+- **What closes it,** with the 180ms slide (at once with reduced motion):
   - a swipe toward the row's end, by the half-way and flick rules above;
   - a tap anywhere except its Delete. A tap on a row, the open one included, only closes it. A tap on another control (the search box, "Show more", "Settings", the wordmark) closes it and also does what that control does;
   - the page scrolling;
@@ -4488,7 +4490,7 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 |---|---|---|
 | The row's Delete is pressed | "Cancel" | The sheet's name and description, as on the item page |
 | Closed without deleting: "Cancel", "Close", Escape, a tap on the scrim, Back | The row's Delete. The row closes; with a keyboard it shows open again, because its Delete has keyboard focus | Nothing |
-| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
+| Deleted | The link of the row now in its place; if it was the last row, the row above; if none is left, the empty state's heading or the "No matches" heading (tabindex -1, no visible outline); if neither shows, as when the last row above "Couldn't load your items" goes, home's heading "Saved items" (USE-188) | "Item deleted." once, from the polite status region, also when the line already shows from an earlier delete. Nothing else: in search results, search's own status region is emptied, which is not read out, so it never holds a count the count line no longer shows; with more than 50 matched it keeps its words |
 | A failure, Tuckaway being busy included, or signed out | Stays on the sheet's "Delete", as on the item page | The message, from the sheet's alert region. When busy, it is B30 (USE-226) |
 | Tab out of date | Home's out-of-date notice, with "This item wasn't deleted." | As today |
 | The row goes while its Delete has focus and no sheet is open: a delete that an item page left running finishes, or home reads its list again | As for any row that is gone (USE-188, rule 3): the link of the row now in its place, else the row above, else the empty state's heading or the "No matches" heading | After a delete, "Item deleted." once. Otherwise nothing |
@@ -4539,7 +4541,7 @@ Every other row has it: ready, pending, failed, not analyzed, an image whose pic
 ### Reduced motion
 
 - The Delete still follows the finger while it moves: that is the owner's own movement, like scrolling.
-- When the finger lifts, the row opens or closes at once, without the 150ms slide.
+- When the finger lifts, the row opens or closes at once, without the 180ms slide.
 - In every mode, keyboard focus opens and closes a row at once, and the desktop icon, the floating Save button and a deleted row show and go at once. The sheet and its scrim fade in and out over 100ms with no slide, as every sheet does (USE-332).
 
 ### Phone, desktop, 320px, 200% text and dark theme
