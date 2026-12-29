@@ -12,9 +12,9 @@ import { ShareScreen } from "./share-screen";
 // Never anything shared in the title.
 export const metadata: Metadata = { title: "Save · Tuckaway" };
 
-// Where the service worker sends a share (public/sw.js). What was shared is
-// on this device, in the browser's Cache Storage, under the id in the
-// address; the server never sees it until the page saves it through the
+// Where the service worker sends a share (src/lib/share/worker/). What was
+// shared is on this device, in the browser's Cache Storage, under the id in
+// the address; the server never sees it until the page saves it through the
 // capture endpoints, as the add sheet does. Signed out, the proxy sends the
 // visitor to sign-in first with the id kept, so nothing is saved to any
 // account before then.

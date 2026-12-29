@@ -8606,7 +8606,7 @@ It shows whenever a page is loaded while busy (the plan, 1d), and the browser ke
 
 Stitch: Tuckaway is busy; Tuckaway is busy, dark.
 
-The proxy draws the page, as the service worker draws its offline page (`public/sw.js`; see [Android share and install (USE-22)](#android-share-and-install-use-22)). It uses the offline page's layout and style block, with other words and one more button:
+The proxy draws the page, as the service worker draws its offline page (`src/lib/share/worker/offline-page.ts`; see [Android share and install (USE-22)](#android-share-and-install-use-22)). It uses the offline page's layout and style block, with other words and one more button:
 
 | Part | Spec |
 |---|---|

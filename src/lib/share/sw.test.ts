@@ -1,20 +1,21 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WARM_EVERY_MS, WARM_PATHS } from "@/lib/save/warm";
 
-import { FakeCacheStorage, ORIGIN } from "./fake-caches";
-import { INBOX_PREFIX, MAX_AGE_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, SHARE_CACHE } from "./inbox";
+import { bundleShareWorker } from "../../../scripts/build-share-worker.mjs";
+import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
+import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
 
-// public/sw.js, run in a worker-like global of its own: Node's Request,
-// Response and URL, an in-memory Cache Storage, and nothing of a page (no
-// window, no document). Events are dispatched by hand.
+// The share worker as `pnpm build` writes it to public/sw.js, built here from
+// src/lib/share/worker/ by the same function, and run in a worker-like global
+// of its own: Node's Request, Response and URL, an in-memory Cache Storage,
+// and nothing of a page (no window, no document). Events are dispatched by
+// hand.
 
-const SOURCE = readFileSync(path.join(process.cwd(), "public", "sw.js"), "utf8");
+const { code: SOURCE, modules: MODULES } = await bundleShareWorker("production");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 type Listener = (event: unknown) => void;
@@ -64,6 +65,12 @@ function form(fields: Record<string, string | Blob | (string | Blob)[]>): FormDa
   const data = new FormData();
   for (const [name, value] of Object.entries(fields)) for (const one of Array.isArray(value) ? value : [value]) data.append(name, one);
   return data;
+}
+
+async function activate(worker: Worker): Promise<void> {
+  let done: Promise<unknown> = Promise.resolve();
+  worker.listeners.get("activate")!({ waitUntil: (value: Promise<unknown>) => (done = value) });
+  await done;
 }
 
 async function share(worker: Worker, fields: Record<string, string | Blob | (string | Blob)[]>) {
@@ -285,9 +292,7 @@ describe("pruning", () => {
   it("on activation, removes the inboxes of older worker versions and claims open pages", async () => {
     await worker.storage.open("tuckaway-share-v0");
     await worker.storage.open("unrelated");
-    let done: Promise<unknown> = Promise.resolve();
-    worker.listeners.get("activate")!({ waitUntil: (value: Promise<unknown>) => (done = value) });
-    await done;
+    await activate(worker);
     expect((await worker.storage.keys()).sort()).toEqual([SHARE_CACHE, "unrelated"]);
     expect(worker.claim).toHaveBeenCalled();
   });
@@ -295,6 +300,87 @@ describe("pruning", () => {
   it("takes over at once when installed", () => {
     worker.listeners.get("install")!({});
     expect(worker.skipWaiting).toHaveBeenCalled();
+  });
+});
+
+// USE-388: a later version keeps shares to be saved later (decision 201,
+// planned). Made up here as that version is planned to write them.
+describe("a share kept to be saved later", () => {
+  const KEPT = "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40";
+
+  async function keepForLater(cache: FakeCache, receivedAt: number) {
+    await cache.put(metaKey(KEPT), Response.json({ id: KEPT, receivedAt, waitingSince: receivedAt, somethingNewer: { made: "up" } }));
+    await cache.put(fileKey(KEPT), new Response("a made-up picture"));
+    await cache.put(`/share/record/${KEPT}`, Response.json({ made: "up" }));
+    await cache.put("/share/state/account", Response.json({ made: "up" }));
+    return [fileKey(KEPT), metaKey(KEPT), `/share/record/${KEPT}`, "/share/state/account"];
+  }
+
+  it("is left alone when the worker takes over, with its record and the remembered account, however old it is", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    const keys = await keepForLater(cache, NOW - 100 * MAX_AGE_MS);
+    await activate(worker);
+    expect(cache.paths()).toEqual(keys);
+  });
+
+  it("is left alone at every share, and doesn't count towards the three", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    const keys = await keepForLater(cache, NOW - 100 * MAX_AGE_MS);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      vi.setSystemTime(NOW + i * 1000);
+      ids.push((await share(worker, { text: `share ${i}` })).id);
+    }
+    expect(cache.paths()).toEqual([...keys, ...ids.slice(-MAX_ENTRIES).map(metaKey)].sort());
+  });
+});
+
+// Added on home and not saved yet, in the same cache (USE-374, planned).
+describe("an item from home that waits to be saved", () => {
+  const home = (name: string) => `/share/home/5a6c4d3f-7e91-4ba2-8fb0-2e3f4a5b6c7d/${name}`;
+
+  async function putAtHome(cache: FakeCache) {
+    await cache.put(home("waits"), new Response("made up", { headers: { "x-tuckaway-until": String(NOW + 1000) } }));
+    await cache.put(home("over"), new Response("made up", { headers: { "x-tuckaway-until": String(NOW) } }));
+    await cache.put(home("no-time"), new Response("made up"));
+    await cache.put(home("unreadable"), new Response("made up", { headers: { "x-tuckaway-until": "tomorrow" } }));
+  }
+
+  it("stays until its time when the worker takes over, and goes after it, or at once with no time that can be read", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await putAtHome(cache);
+    await activate(worker);
+    expect(cache.paths()).toEqual([home("waits")]);
+    vi.setSystemTime(NOW + 1000);
+    await activate(worker);
+    expect(cache.paths()).toEqual([]);
+  });
+
+  it("stays until its time at a share, and doesn't count towards the three", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await putAtHome(cache);
+    const ids = [];
+    for (const text of ["a", "b", "c"]) ids.push((await share(worker, { text })).id);
+    expect(cache.paths()).toEqual([home("waits"), ...ids.map(metaKey)].sort());
+    vi.setSystemTime(NOW + 1000);
+    await share(worker, { text: "d" });
+    expect(cache.paths()).not.toContain(home("waits"));
+  });
+});
+
+describe("a share that waits for \"Save or Discard\" when a new worker arrives", () => {
+  it("is still there for the page, as the worker before this one kept it", async () => {
+    const id = "3e6a2b1d-5c7f-4f80-9d9e-0c1d2e3f4a5b";
+    const cache = await worker.storage.open(SHARE_CACHE);
+    // Written out, not made with today's code: this is what is on a phone now.
+    const kept = `{"id":"${id}","receivedAt":${NOW - MAX_AGE_MS},"title":"","text":"shot.png","url":"","problem":null,"fileType":"image/png","fileSize":3,"fileCount":1}`;
+    await cache.put(`/share/inbox/${id}/file`, new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }));
+    await cache.put(`/share/inbox/${id}/meta`, new Response(kept, { headers: { "content-type": "application/json" } }));
+    worker.listeners.get("install")!({});
+    await activate(worker);
+    const entry = await readEntry(worker.storage.asCacheStorage(), id);
+    expect(entry?.meta).toEqual(JSON.parse(kept));
+    expect(new Uint8Array(await entry!.file!.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
   });
 });
 
@@ -321,7 +407,7 @@ describe("the share page, passed on", () => {
     const hash = createHash("sha256").update(styles[0]).digest("base64");
     // Written out, so a change to the style block is a deliberate change here too.
     expect(hash).toBe("FdhhVejW32pONO1YvBPP3jfSyy+bMDPc+gRd9pselvU=");
-    // Pinned in full: the one policy written outside src/lib/security/headers.ts.
+    // Pinned in full: the one policy the server never sends (offlinePagePolicy in src/lib/security/headers.ts).
     expect(reply.headers.get("content-security-policy")).toBe(
       `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     );
@@ -377,29 +463,43 @@ describe("the share page, passed on", () => {
   });
 });
 
-describe("the worker and the page agree", () => {
-  it.each([
-    ["SHARE_CACHE", JSON.stringify(SHARE_CACHE)],
-    ["INBOX_PREFIX", JSON.stringify(INBOX_PREFIX)],
-    ["MAX_ENTRIES", String(MAX_ENTRIES)],
-    ["MAX_AGE_MS", "10 * 60 * 1000"],
-    ["MAX_FIELD_LENGTH", String(MAX_FIELD_LENGTH)],
-  ])("on %s", (name, value) => {
-    expect(SOURCE).toContain(`const ${name} = ${value};`);
+describe("the script that is built", () => {
+  it("is made of these modules and nothing else: no package, no server code and none of a page's", () => {
+    expect([...MODULES].sort()).toEqual([
+      "src/lib/save/warm.ts",
+      "src/lib/security/headers.ts",
+      "src/lib/share/store.ts",
+      "src/lib/share/worker/entry.ts",
+      "src/lib/share/worker/index.ts",
+      "src/lib/share/worker/offline-page.ts",
+      "src/lib/share/worker/receive.ts",
+      "src/lib/share/worker/warm.ts",
+    ]);
   });
 
-  it("on the ten minutes", () => {
-    expect(MAX_AGE_MS).toBe(10 * 60 * 1000);
+  it("is the same for `pnpm dev` as for `pnpm build`, so every case here holds for both", async () => {
+    expect((await bundleShareWorker("development")).code).toBe(SOURCE);
   });
 
-  it("on the warm-ups' paths and minute", () => {
-    expect(SOURCE).toContain(`const WARM_PATHS = { capture: ${JSON.stringify(WARM_PATHS.capture)}, upload: ${JSON.stringify(WARM_PATHS.upload)} };`);
-    expect(SOURCE).toContain("const WARM_EVERY_MS = 60_000;");
-    expect(WARM_EVERY_MS).toBe(60_000);
+  it("is not built without a mode", async () => {
+    await expect(bundleShareWorker(undefined)).rejects.toThrow("production or development");
   });
 
-  it("imports nothing and reads no cookie", () => {
+  it("is strict, loads no other script and reads no cookie", () => {
+    expect(SOURCE).toMatch(/^\/\/[^\n]*\n"use strict";/);
     expect(SOURCE).not.toMatch(/\bimportScripts\b|\bimport\s*\(|^\s*import\s/m);
     expect(SOURCE).not.toMatch(/document\.cookie|cookieStore|headers\.get\(["']cookie/i);
+    // What a worker doesn't have, and the build has to replace.
+    expect(SOURCE).not.toMatch(/\bprocess\b|\brequire\(/);
+  });
+
+  it("answers three events: its installation, its activation and a navigation", () => {
+    expect([...worker.listeners.keys()].sort()).toEqual(["activate", "fetch", "install"]);
+  });
+
+  it("keeps a share for ten minutes, at most three of them, and starts a function at most once a minute", () => {
+    expect([MAX_AGE_MS, MAX_ENTRIES, WARM_EVERY_MS]).toEqual([10 * 60 * 1000, 3, 60_000]);
+    expect(WARM_PATHS).toEqual({ capture: "/api/capture", upload: "/api/capture/upload" });
+    expect([SHARE_CACHE, INBOX_PREFIX, MAX_FIELD_LENGTH]).toEqual(["tuckaway-share-v1", "/share/inbox/", 100_000]);
   });
 });
