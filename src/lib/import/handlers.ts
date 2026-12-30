@@ -5,10 +5,12 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { readPerItem } from "@/lib/budget/pace";
 import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import type { DataBudget } from "@/lib/limits/data-budget";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { readImportsWaiting } from "./backlog";
@@ -53,6 +55,8 @@ export const BACKEND_TIMEOUT_MS = 5000;
 
 const NO_STORE = { "cache-control": "private, no-store" };
 const UNIQUE_VIOLATION = "23505";
+/** The database's code for an account that has started too many imports with nothing kept from them (USE-395). */
+const IMPORT_LIMIT = "TI006";
 
 const MESSAGES = {
   ...IMPORT_VALIDATION_MESSAGES,
@@ -61,6 +65,7 @@ const MESSAGES = {
   unsupported_media_type: "Send the request as application/json.",
   body_too_large: "The request is too large.",
   id_conflict: "This id cannot be used. Start again with a new id.",
+  import_limit: "Too many imports were started in the last 8 days.",
   // One reply for an id that is not well formed, one that never existed and
   // another account's.
   not_found: "There is nothing at this address.",
@@ -150,7 +155,9 @@ function storedSkipAi(row: unknown): boolean | null {
  * `POST /api/imports`, body `{ id, skipAi? }`: start an import. The reply says
  * the batch's "don't analyze" as the database fixed it. A repeat of the same
  * request answers 200 with the first one's; an id that is another account's
- * answers 409 and nothing else.
+ * answers 409 and nothing else. An account that has started 100 in the last
+ * 8 days, with nothing kept from any of them, gets 429 `import_limit`. One
+ * whose large writes are over their pace (USE-398) gets the busy answer.
  */
 export async function handleCreateImport(request: Request, deps: ImportDeps): Promise<Response> {
   return signedOutIfEnded(await createImport(request, deps), deps.sessionEnded);
@@ -175,6 +182,14 @@ async function createImport(request: Request, deps: ImportDeps): Promise<Respons
       if (skipAi === null) throw new Error("unexpected row");
       log({ importId: input.id, outcome: "created" });
       return reply(201, { id: input.id, skipAi });
+    }
+    if (error.code === IMPORT_LIMIT) {
+      log({ outcome: "import_limit" });
+      return refuse(429, "import_limit");
+    }
+    if (isWritePaceRefusal(error)) {
+      log({ outcome: "write_pace" });
+      return sessionBusyResponse();
     }
     // The error is not passed on or logged: it can quote the row.
     if (error.code !== UNIQUE_VIOLATION) throw new Error("insert failed");

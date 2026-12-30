@@ -1,11 +1,40 @@
 import { describe, expect, it } from "vitest";
 
-import { checkImport } from "./client";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
+
+import { checkImport, createImport } from "./client";
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const IMPORT = "5b4e3c76-1d3a-4e9c-8f4b-8c7d6e5f4a3b";
 
 const answering = (body: unknown, status = 200) => async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+describe("createImport", () => {
+  const start = (response: () => Response | Promise<Response>) => createImport(async () => response(), IMPORT, undefined, OWNER);
+
+  it("reads the batch's choice as the server fixed it", async () => {
+    expect(await start(() => Response.json({ id: IMPORT, skipAi: true }, { status: 201 }))).toEqual({ ok: true, skipAi: true });
+  });
+
+  // USE-395: trying again at once can't help, so the page has other words for it.
+  it.each([
+    ["too many started", 429, { error: "import_limit" }, "import_limit"],
+    ["another 429", 429, { error: "slow_down" }, "failed"],
+    ["the code with another status", 500, { error: "import_limit" }, "failed"],
+    ["a 429 that isn't the app's", 429, null, "failed"],
+    ["another account's session", 409, { error: "account_changed" }, "account_changed"],
+    ["a taken id", 409, { error: "id_conflict" }, "failed"],
+    ["no session", 401, { error: "unauthorized" }, "signed_out"],
+  ])("reads %s: %s %j", async (_name, status, body, error) => {
+    expect(await start(() => Response.json(body, { status }))).toEqual({ ok: false, error });
+  });
+
+  it("reads the busy answer, a reply that isn't JSON and no reply", async () => {
+    expect(await start(() => sessionBusyResponse())).toEqual({ ok: false, error: "session_busy" });
+    expect(await start(() => new Response("<html>", { status: 429 }))).toEqual({ ok: false, error: "failed" });
+    expect(await start(() => Promise.reject(new TypeError("offline")))).toEqual({ ok: false, error: "failed" });
+  });
+});
 
 describe("checkImport", () => {
   const counts = { pending: 0, ready: 3, failed: 1 };

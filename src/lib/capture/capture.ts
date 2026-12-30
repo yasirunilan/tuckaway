@@ -12,6 +12,8 @@ export type CaptureResult =
   /** `skipAi`: what the database stored, or null when the caller is not told. */
   | { outcome: "created" | "duplicate"; id: string; skipAi: boolean | null }
   | { outcome: "conflict" | "upload_missing" | "upload_invalid" | "unknown_import" | "import_full" | "upload_expired" }
+  /** The account's large writes are over their pace (USE-398). */
+  | { outcome: "slow_down" }
   | LimitReached;
 
 export type StoreResult =
@@ -19,7 +21,9 @@ export type StoreResult =
   | { outcome: "upload_exists" }
   | { outcome: "conflict" }
   /** The image would take the account past its space (USE-101). `limitBytes`: that space. */
-  | { outcome: "storage_full"; limitBytes: number };
+  | { outcome: "storage_full"; limitBytes: number }
+  /** The account's large writes are over their pace (USE-398). Nothing was stored. */
+  | { outcome: "slow_down" };
 
 /**
  * Where an image lives. Every part comes from the server: the folder is the
@@ -172,6 +176,9 @@ export async function storeUpload(
       // storage answers 409 as for the same name. Looked for here too, so
       // the answer doesn't rest on how storage words that refusal.
       if (await found()) return { outcome: "upload_exists" };
+      // Asked last: room and a file already there are answers that last,
+      // and the pace passes by itself.
+      if (await ctx.overWritePace?.()) return { outcome: "slow_down" };
     }
     throw error;
   }

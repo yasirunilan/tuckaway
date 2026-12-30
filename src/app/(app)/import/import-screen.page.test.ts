@@ -1897,7 +1897,7 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     expect(line.closest('[role="alert"]')).not.toBeNull();
   }
 
-  it("Import: B34 under the chosen images, which stay chosen; a plain 503 keeps today's words", async () => {
+  it("Import: B34 under the chosen images, which stay chosen; a plain 503 keeps today's words, and too many imports has its own", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let start = () => sessionBusyResponse();
     vi.stubGlobal(
@@ -1925,6 +1925,16 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     expect(screen.queryByText(BUSY_IMPORT_START_TEXT)).toBeNull();
     expect(screen.getByText("Couldn't start the import. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
     expect(button("Import 3 images")).toBeTruthy();
+
+    // USE-395: too many started. Nothing is imported, and the images stay chosen.
+    start = () => Response.json({ error: "import_limit" }, { status: 429 });
+    await user.click(button("Import 3 images"));
+    await settle();
+    const line = screen.getByText("Couldn't start the import. Too many were started in the last 8 days. Try again in about a week.").closest("p")!;
+    expect(line.className).toContain("text-danger");
+    expect(line.closest('[role="alert"]')!.textContent).toBe(line.textContent);
+    expect(button("Import 3 images")).toBeTruthy();
+    expect(saves).toHaveLength(0);
   });
 
   it("the setting for new items: B35 in place of the choice, with Try again; another failure keeps today's words", async () => {

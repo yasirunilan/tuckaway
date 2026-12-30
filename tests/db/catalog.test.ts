@@ -409,6 +409,105 @@ describe("every table, including ones added in future", () => {
   });
 });
 
+// USE-398, decision 240. Every table a signed-in user can add to or change
+// through the API counts that write towards the account's pace. A new grant
+// fails here until its table has the trigger, and a new function that writes
+// for a session until it is sorted below (tests/db/write-pace.test.ts).
+describe("the pace of an account's writes (USE-398)", () => {
+  const PACE = "EXECUTE FUNCTION private.write_pace()";
+  const paceTriggers = async () =>
+    (await sql`select t.tgrelid::regclass::text as table, pg_get_triggerdef(t.oid) as definition, t.tgenabled as enabled
+                 from pg_trigger t where t.tgname = 'a_write_pace' and not t.tgisinternal order by t.tgrelid::regclass::text collate "C"`).map((row) => ({ ...row }));
+
+  it("counts every way a signed-in user can write to a table themselves, and lets them delete no row", async () => {
+    const writable = await sql`
+      select c.relname as table,
+             has_table_privilege('authenticated', c.oid, 'INSERT') or has_any_column_privilege('authenticated', c.oid, 'INSERT') as insert,
+             has_table_privilege('authenticated', c.oid, 'UPDATE') or has_any_column_privilege('authenticated', c.oid, 'UPDATE') as update,
+             has_table_privilege('authenticated', c.oid, 'DELETE') as delete,
+             exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'a_write_pace' and t.tgenabled = 'O' and t.tgtype & 7 = 7) as insert_counted,
+             exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'a_write_pace' and t.tgenabled = 'O' and t.tgtype & 19 = 19) as update_counted
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'public' and c.relkind in ('r', 'p')
+       order by c.relname`;
+    for (const row of writable) {
+      if (row.insert) expect(row.insert_counted, `insert on ${row.table}`).toBe(true);
+      if (row.update) expect(row.update_counted, `update on ${row.table}`).toBe(true);
+    }
+    expect(writable.filter((row) => row.delete).map((row) => row.table)).toEqual([]);
+    const deletes = await sql`select tablename, policyname from pg_policies where schemaname = 'public' and cmd = 'DELETE'`;
+    expect(deletes).toHaveLength(0);
+    // Positive case: the tables a signed-in user writes are found.
+    expect(writable.filter((row) => row.insert || row.update).map((row) => [row.table, row.insert, row.update])).toEqual([
+      ["capture_tokens", false, true],
+      ["imports", true, false],
+      ["items", true, false],
+      ["user_settings", true, true],
+    ]);
+  });
+
+  it("has exactly the reviewed triggers, each on, and each the first of its table's", async () => {
+    expect(await paceTriggers()).toEqual([
+      { table: "account_keys", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT ON public.account_keys FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "auth.mfa_factors", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT ON auth.mfa_factors FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "capture_tokens", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT OR UPDATE ON public.capture_tokens FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "imports", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT ON public.imports FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "item_content", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT ON public.item_content FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "items", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT ON public.items FOR EACH ROW ${PACE}`, enabled: "O" },
+      { table: "user_settings", definition: `CREATE TRIGGER a_write_pace BEFORE INSERT OR UPDATE ON public.user_settings FOR EACH ROW WHEN ((CURRENT_USER = 'authenticated'::name)) ${PACE}`, enabled: "O" },
+    ]);
+    // Triggers of one kind run in the order of their names.
+    const earlier = await sql`
+      select c.relname as table, t.tgname as name
+        from pg_trigger t join pg_class c on c.oid = t.tgrelid join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname in ('public', 'auth') and not t.tgisinternal and t.tgtype & 3 = 3 and t.tgname collate "C" < 'a_write_pace'
+         and exists (select 1 from pg_trigger p where p.tgrelid = c.oid and p.tgname = 'a_write_pace')`;
+    expect(earlier).toHaveLength(0);
+  });
+
+  it("has one database API: GraphQL is off", async () => {
+    expect(await sql`select 1 from pg_extension where extname = 'pg_graphql'`).toHaveLength(0);
+  });
+
+  it("knows of every function a session can call that writes: two write what the caller sends, and are counted; the others write a few short values", async () => {
+    const functions = await sql`
+      select p.proname as name from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'public' and p.provolatile = 'v' and has_function_privilege('authenticated', p.oid, 'execute') order by 1`;
+    // correct_item through item_content's trigger, create_account_key through its own table's.
+    const COUNTED = ["correct_item", "create_account_key"];
+    const SHORT = ["analyze_item", "attach_small_image", "check_import", "delete_item", "delete_own_account", "record_export_images", "record_search_embedding", "retry_item", "take_image_file", "take_image_request", "take_image_units", "take_request", "take_small_image_file"];
+    expect(functions.map((row) => row.name)).toEqual([...COUNTED, ...SHORT].sort());
+  });
+
+  it("has a counter of its own for every account the limit allows, and keeps the counters and their functions from every API role", async () => {
+    const [limits] = await sql`select l.accounts_max from private.account_limits() l`;
+    const sequences = await sql`
+      select c.relname as name,
+             (select coalesce(array_agg(r.rolname::text), '{}') from pg_roles r
+               where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin', 'supabase_storage_admin')
+                 and has_sequence_privilege(r.rolname, c.oid, 'SELECT, USAGE, UPDATE')) as reach
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'private' and c.relkind = 'S' and c.relname like 'write\\_pace\\_%'`;
+    expect(sequences.map((row) => row.name).sort()).toEqual(Array.from({ length: 128 }, (_, i) => `write_pace_${i}`).sort());
+    expect(sequences.flatMap((row) => row.reach)).toEqual([]);
+    // The last one is shared, by those who find all the others in use.
+    expect(limits.accounts_max).toBeGreaterThan(0);
+    expect(limits.accounts_max).toBeLessThan(sequences.length - 1);
+
+    const callers = await sql`
+      select p.oid::regprocedure::text as function,
+             (select coalesce(array_agg(r.rolname::text), '{}') from pg_roles r
+               where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin', 'supabase_storage_admin') and has_function_privilege(r.rolname, p.oid, 'execute')) as reach
+        from pg_proc p join pg_namespace n on n.oid = p.pronamespace where p.proname like '%write\\_pace%' order by p.oid::regprocedure::text collate "C"`;
+    expect(callers.map((row) => ({ ...row }))).toEqual([
+      { function: "private.take_write_pace(uuid,bigint,integer,integer)", reach: [] },
+      { function: "private.write_pace()", reach: ["supabase_auth_admin"] },
+      { function: "private.write_pace_counter(uuid,bigint)", reach: [] },
+      { function: "write_pace_wait()", reach: ["authenticated"] },
+    ]);
+  });
+});
+
 describe("the rest of the schema", () => {
   it("has no view that runs with its creator's rights", async () => {
     const views = await sql`
@@ -457,6 +556,8 @@ describe("the rest of the schema", () => {
     { name: "take_request", arguments: "p_kind text, p_per_minute integer, p_per_day integer, OUT allowed boolean, OUT retry_after_seconds integer", definer: true },
     // USE-115: the image route's count of the caller's own small copy, by its stored length, before storage is asked for it, for auth.uid() only (tests/db/small-image-count.test.ts, tests/db/data-budget.test.ts).
     { name: "take_small_image_file", arguments: "p_item_id uuid, p_if_none_match text, OUT outcome text, OUT retry_after_seconds integer, OUT budget_resets_at timestamp with time zone, OUT file_bytes integer, OUT etag text", definer: true },
+    // USE-398: how long the caller's own account waits before it may write again, for auth.uid() only (tests/db/write-pace.test.ts).
+    { name: "write_pace_wait", arguments: "", definer: true },
   ];
   // The uuid parameters a user may pass: an item id and an import id, each
   // checked against auth.uid() inside its function (tests/db/retry.test.ts,
@@ -640,13 +741,15 @@ describe("the rest of the schema", () => {
   // that interval became a minute (tests/db/sign-in-codes.test.ts). USE-106
   // added the cap on accounts, checked at a sign-up's first sign-in
   // (tests/db/sign-up.test.ts). USE-104 added the count of sign-in emails
-  // (tests/db/sign-in-emails.test.ts).
+  // (tests/db/sign-in-emails.test.ts). USE-395 bounds the details an account
+  // keeps about itself there (tests/db/account-bounds.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
       from pg_trigger t join pg_proc p on p.oid = t.tgfoid
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
+      { name: "account_details_bounded", function: "private.account_details_bounded()" },
       { name: "count_sign_in_email", function: "private.count_sign_in_email()" },
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
       { name: "sign_up_claim", function: "private.sign_up_claim()" },
@@ -691,7 +794,7 @@ describe("the rest of the schema", () => {
       where t.tgrelid = 'storage.objects'::regclass and not t.tgisinternal and n.nspname not in ('storage')
       order by 1`;
     expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([{ name: "items_file_limit", function: "private.file_limit_check()" }]);
-    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
+    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, user_metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
   });
 
   // USE-101: no S3 multipart upload into the items bucket, whose parts no limit could count.
@@ -759,7 +862,8 @@ describe("the rest of the schema", () => {
   // service needs a code from the last 5 minutes (tests/db/second-step.test.ts).
   // USE-110: the review account can't have one (tests/db/review-account.test.ts).
   // USE-228 and USE-236: confirming and removing an app take the account's
-  // row first (tests/db/delete-account.test.ts).
+  // row first (tests/db/delete-account.test.ts). USE-398: adding one counts
+  // toward the pace of the account's writes (tests/db/write-pace.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's sessions and authenticators, each for the service only", async () => {
     const triggers = await sql`
       select t.tgrelid::regclass::text as "table", t.tgname as name, p.oid::regprocedure::text as function,
@@ -770,6 +874,7 @@ describe("the rest of the schema", () => {
       order by 1, 2`;
     expect(triggers.map((row) => ({ table: row.table, name: row.name, function: row.function }))).toEqual([
       { table: "auth.mfa_challenges", name: "confirm_takes_account_first", function: "private.confirm_takes_account_first()" },
+      { table: "auth.mfa_factors", name: "a_write_pace", function: "private.write_pace()" },
       { table: "auth.mfa_factors", name: "one_authenticator", function: "private.one_authenticator()" },
       { table: "auth.mfa_factors", name: "removal_needs_code", function: "private.removal_needs_code()" },
       { table: "auth.mfa_factors", name: "removal_takes_account_first", function: "private.removal_takes_account_first()" },
@@ -778,20 +883,21 @@ describe("the rest of the schema", () => {
     ]);
     const definitions = triggers.map((row) => row.definition as string);
     expect(definitions[0]).toMatch(/BEFORE UPDATE OF verified_at ON auth\.mfa_challenges FOR EACH ROW/);
-    expect(definitions[1]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[2]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[1]).toMatch(/BEFORE INSERT ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[2]).toMatch(/BEFORE UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
     expect(definitions[3]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[4]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
-    expect(definitions[5]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
+    expect(definitions[4]).toMatch(/BEFORE DELETE ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[5]).toMatch(/BEFORE INSERT OR UPDATE OF status ON auth\.mfa_factors FOR EACH ROW/);
+    expect(definitions[6]).toMatch(/BEFORE UPDATE OF aal ON auth\.sessions FOR EACH ROW/);
 
     const runners = await sql`
       select f.name, r.rolname, has_function_privilege(r.rolname, f.name::regprocedure, 'execute') as allowed
-      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()', 'private.removal_takes_account_first()']) as f(name)
+      from unnest(array['private.second_step_in_time()', 'private.one_authenticator()', 'private.removal_needs_code()', 'private.review_account_no_factor()', 'private.confirm_takes_account_first()', 'private.removal_takes_account_first()', 'private.write_pace()']) as f(name)
       cross join pg_roles r
       where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin')
       order by 1, 2`;
     for (const row of runners) expect(row.allowed, `${row.name} ${row.rolname}`).toBe(row.rolname === "supabase_auth_admin");
-    expect(runners).toHaveLength(24);
+    expect(runners).toHaveLength(28);
   });
 
   // USE-228 (decision 204): the confirmation's lock on the account never
@@ -948,10 +1054,11 @@ describe("the rest of the schema", () => {
       from pg_trigger t join pg_proc p on p.oid = t.tgfoid
       where t.tgrelid = 'public.capture_tokens'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([
+      { name: "a_write_pace", function: "private.write_pace()" },
       { name: "capture_tokens_before_update", function: "private.capture_tokens_before_update()" },
       { name: "review_account_no_token", function: "private.review_account_no_token()" },
     ]);
-    expect(triggers[1].definition).toMatch(/BEFORE INSERT ON public\.capture_tokens FOR EACH ROW/);
+    expect(triggers[2].definition).toMatch(/BEFORE INSERT ON public\.capture_tokens FOR EACH ROW/);
     const runners = await sql`
       select r.rolname, has_function_privilege(r.rolname, 'private.review_account_no_token()'::regprocedure, 'execute') as allowed
       from pg_roles r where r.rolname in ('anon', 'authenticated', 'service_role', 'supabase_auth_admin') order by 1`;

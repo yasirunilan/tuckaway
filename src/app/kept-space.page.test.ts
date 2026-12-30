@@ -346,6 +346,13 @@ const SPACES: Record<string, Place> = {
     refused: [() => sessionBusyResponse()],
     words: BUSY_IMPORT_START_TEXT,
   },
+  "the import page, Import 1 image, after too many imports": {
+    draw: () => SPACES["the import page, Import 1 image"].draw(),
+    button: () => button(/^(Import 1|Starting)/),
+    place: area,
+    refused: [() => Response.json({ error: "import_limit" }, { status: 429 })],
+    words: "Couldn't start the import. Too many were started in the last 8 days. Try again in about a week.",
+  },
 };
 
 const LINES: Record<string, Pick<Place, "draw" | "button" | "place"> & { before: string; busy: string }> = {
