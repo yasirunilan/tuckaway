@@ -265,19 +265,24 @@ describe("the latch", () => {
   it("closes for the database's size the same way, and records the sizes it measured", async () => {
     // The database can grow or shrink at any moment: its own clean-up gives
     // room back too (USE-419). So the check runs until the sizes are the same
-    // right before and right after it, and has then recorded exactly those.
-    const { db } = await vi.waitFor(
+    // right before and right after it. What that check answered and recorded is
+    // compared once, after the wait: a wrong number fails and isn't tried again.
+    // The sizes are set to 0 first, so that none is left from an earlier check.
+    const { before, answer, recorded } = await vi.waitFor(
       async () => {
+        await sql`update private.capacity set db_bytes = 0, storage_bytes = 0`;
         const before = await measures();
-        expect(await check({ dbLimit: limitAt(before.db, 70) })).toMatchObject({ closed: false });
-        const { db_bytes, storage_bytes } = await stored();
+        const answer = await check({ dbLimit: limitAt(before.db, 70) });
+        const recorded = await stored();
         expect(await measures()).toEqual(before);
-        expect({ db: Number(db_bytes), storage: Number(storage_bytes) }).toEqual(before);
-        return before;
+        return { before, answer, recorded };
       },
       { timeout: 10_000, interval: 100 },
     );
-    // It can also change between here and the checks below, so their margins are wide.
+    expect(answer).toMatchObject({ closed: false });
+    expect({ db: Number(recorded.db_bytes), storage: Number(recorded.storage_bytes) }).toEqual(before);
+    // The size can also change between here and the checks below, so their margins are wide.
+    const { db } = before;
     expect(await check({ dbLimit: limitOver(db, 90) })).toMatchObject({ closed: true });
     expect((await latch()).closed_for).toBe("database");
     expect(await check({ dbLimit: limitAt(db, 50) })).toMatchObject({ closed: true });
