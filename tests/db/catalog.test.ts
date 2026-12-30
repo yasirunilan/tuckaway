@@ -640,13 +640,15 @@ describe("the rest of the schema", () => {
   // that interval became a minute (tests/db/sign-in-codes.test.ts). USE-106
   // added the cap on accounts, checked at a sign-up's first sign-in
   // (tests/db/sign-up.test.ts). USE-104 added the count of sign-in emails
-  // (tests/db/sign-in-emails.test.ts).
+  // (tests/db/sign-in-emails.test.ts). USE-395 bounds the details an account
+  // keeps about itself there (tests/db/account-bounds.test.ts).
   it("has exactly the reviewed triggers on the sign-in service's accounts", async () => {
     const triggers = await sql`
       select t.tgname as name, p.oid::regprocedure::text as function
       from pg_trigger t join pg_proc p on p.oid = t.tgfoid
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal order by 1`;
     expect(triggers.map((row) => ({ ...row }))).toEqual([
+      { name: "account_details_bounded", function: "private.account_details_bounded()" },
       { name: "count_sign_in_email", function: "private.count_sign_in_email()" },
       { name: "refuse_account_password", function: "private.refuse_account_password()" },
       { name: "sign_up_claim", function: "private.sign_up_claim()" },
@@ -691,7 +693,7 @@ describe("the rest of the schema", () => {
       where t.tgrelid = 'storage.objects'::regclass and not t.tgisinternal and n.nspname not in ('storage')
       order by 1`;
     expect(triggers.map((row) => ({ name: row.name, function: row.function }))).toEqual([{ name: "items_file_limit", function: "private.file_limit_check()" }]);
-    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
+    expect(triggers[0].definition).toContain("BEFORE INSERT OR UPDATE OF metadata, user_metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text))");
   });
 
   // USE-101: no S3 multipart upload into the items bucket, whose parts no limit could count.

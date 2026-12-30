@@ -530,6 +530,8 @@ describe("turning the setting on, against every other writer at once", () => {
                (select count(*)::int from public.jobs where user_id = ${a.id} and status = 'queued') as queued`;
       expect({ ...left }).toEqual({ pending: 0, queued: 0 });
       await sql`delete from public.items where user_id = ${a.id} and id = any (${[running.itemId, failed, imageId]}::uuid[])`;
+      // The round's batches too (USE-395): an account has at most 100 that no item names.
+      await sql`delete from public.imports where user_id = ${a.id} and id = any (${[batch, newBatch]}::uuid[])`;
     }
     console.info(`[race] setting change + ${op.name} + delete + retry + import: ${JSON.stringify(outcomes)}`);
   }, 300_000);

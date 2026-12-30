@@ -667,6 +667,35 @@ describe("as the backup role", () => {
     expect((await sql`select count(*)::int as n from auth.mfa_factors where user_id = ${a!.id}`)[0].n).toBe(2);
   });
 
+  it("loads back an account with more import records and revoked tokens than it could add itself, whole (USE-395)", async () => {
+    const user = await createUserWithData("backup-many");
+    try {
+      await parkQueuedJobs(user);
+      await sql`insert into public.imports (user_id, skip_ai, created_at) select ${user.id}::uuid, true, now() - make_interval(days => i % 20) from generate_series(1, 300) i`;
+      await sql`insert into public.capture_tokens (user_id, token_hash, label, revoked_at)
+                select ${user.id}::uuid, encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'old', now() - make_interval(hours => i) from generate_series(1, 60) i`;
+      const prepared = await prepare(user);
+      expect(brokenRule(prepared.accounts[0])).toBeNull();
+      const rollback = new Error("rollback");
+      await expect(
+        sql.begin(async (tx) => {
+          const before = await rowsNow(tx, user.id, true);
+          expect(before["public.imports"]).toHaveLength(300);
+          expect(before["public.capture_tokens"]).toHaveLength(61);
+          await remove(tx, user.id);
+          await loadRows(within(tx), prepared, await columnsOf(tx));
+          const after = await rowsNow(tx, user.id, false);
+          expect(after["public.imports"]).toEqual(before["public.imports"]);
+          const ids = (rows: unknown[]) => (rows as { id: string }[]).map((row) => row.id).sort();
+          expect(ids(after["public.capture_tokens"])).toEqual(ids(before["public.capture_tokens"]));
+          throw rollback;
+        }),
+      ).rejects.toBe(rollback);
+    } finally {
+      await deleteAccount(user.id);
+    }
+  });
+
   it("adds a tombstone for an item left out as deleted after the snapshot, so a save with its id is refused (USE-178, threat 115)", async () => {
     const prepared = await prepare(a!);
     const account = prepared.accounts[0];
@@ -1051,10 +1080,10 @@ describe("the trigger check, as the backup role", () => {
     await authOwner.unsafe(`alter table auth.identities enable trigger ${GOOGLE}`);
   }
 
-  it("reports ok on a fresh stack, reading all fourteen as listed, with no right on auth or storage", async () => {
+  it("reports ok on a fresh stack, reading all fifteen as listed, with no right on auth or storage", async () => {
     for (const name of [GOOGLE, MULTIPART]) expect(before.get(name), name).toBe(EXPECTED_TRIGGERS.find((trigger) => trigger.name === name)!.definition);
     const rows = await reader!.triggers();
-    // A positive case: the check reads the real rows, all fourteen.
+    // A positive case: the check reads the real rows, all fifteen.
     expect(rows.map((row) => `${row.schema}.${row.table}.${row.name}`).sort()).toEqual(EXPECTED_TRIGGERS.map((trigger) => `${trigger.schema}.${trigger.table}.${trigger.name}`).sort());
     expect(triggersField(triggerAlarms(rows))).toBe("ok");
     const [rights] = await sql`

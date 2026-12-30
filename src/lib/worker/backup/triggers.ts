@@ -41,6 +41,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   },
   {
     schema: "auth",
+    table: "users",
+    name: "account_details_bounded",
+    definition: "CREATE TRIGGER account_details_bounded BEFORE INSERT OR UPDATE OF raw_user_meta_data ON auth.users FOR EACH ROW EXECUTE FUNCTION private.account_details_bounded()",
+  },
+  {
+    schema: "auth",
     table: "refresh_tokens",
     name: "refresh_takes_account_first",
     definition: "CREATE TRIGGER refresh_takes_account_first BEFORE UPDATE OF revoked ON auth.refresh_tokens FOR EACH ROW EXECUTE FUNCTION private.refresh_takes_account_first()",
@@ -99,7 +105,7 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
     table: "objects",
     name: "items_file_limit",
     definition:
-      "CREATE TRIGGER items_file_limit BEFORE INSERT OR UPDATE OF metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text)) EXECUTE FUNCTION private.file_limit_check()",
+      "CREATE TRIGGER items_file_limit BEFORE INSERT OR UPDATE OF metadata, user_metadata, name, bucket_id ON storage.objects FOR EACH ROW WHEN ((new.bucket_id = 'items'::text)) EXECUTE FUNCTION private.file_limit_check()",
   },
   {
     schema: "storage",
