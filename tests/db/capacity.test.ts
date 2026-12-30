@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { makeSignUpAccount } from "@/lib/auth/sign-up";
 import type { SignUpSettings } from "@/lib/auth/sign-up-settings";
@@ -263,12 +263,26 @@ describe("the latch", () => {
   });
 
   it("closes for the database's size the same way, and records the sizes it measured", async () => {
-    const { db } = await measures();
-    // The database grows a little between this read and the check, so the margins are wider.
-    expect(await check({ dbLimit: limitAt(db, 70) })).toMatchObject({ closed: false });
-    const measured = await stored();
-    expect(Number(measured.db_bytes)).toBeGreaterThanOrEqual(db);
-    expect(Number(measured.storage_bytes)).toBe((await measures()).storage);
+    // The database can grow or shrink at any moment: its own clean-up gives
+    // room back too (USE-419). So the check runs until the sizes are the same
+    // right before and right after it. What that check answered and recorded is
+    // compared once, after the wait: a wrong number fails and isn't tried again.
+    // The sizes are set to 0 first, so that none is left from an earlier check.
+    const { before, answer, recorded } = await vi.waitFor(
+      async () => {
+        await sql`update private.capacity set db_bytes = 0, storage_bytes = 0`;
+        const before = await measures();
+        const answer = await check({ dbLimit: limitAt(before.db, 70) });
+        const recorded = await stored();
+        expect(await measures()).toEqual(before);
+        return { before, answer, recorded };
+      },
+      { timeout: 10_000, interval: 100 },
+    );
+    expect(answer).toMatchObject({ closed: false });
+    expect({ db: Number(recorded.db_bytes), storage: Number(recorded.storage_bytes) }).toEqual(before);
+    // The size can also change between here and the checks below, so their margins are wide.
+    const { db } = before;
     expect(await check({ dbLimit: limitOver(db, 90) })).toMatchObject({ closed: true });
     expect((await latch()).closed_for).toBe("database");
     expect(await check({ dbLimit: limitAt(db, 50) })).toMatchObject({ closed: true });
