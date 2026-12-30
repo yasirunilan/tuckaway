@@ -49,10 +49,11 @@ let readSince = 0;
 
 // The address each of home's history entries was last left for, by a link on
 // home: the control that a step back to that entry puts focus on (USE-188).
-// An item's address stands for its row. Keyed by the browser's own key for
-// the entry, so that two visits to home in one history keep a note each;
-// where the browser has no Navigation API, one note stands for all of them.
-const leftBy = new Map<string, string>();
+// An item's address stands for its row. And how far down home was scrolled
+// then, in pixels (USE-397). Keyed by the browser's own key for the entry, so
+// that two visits to home in one history keep a note each; where the browser
+// has no Navigation API, one note stands for all of them.
+const leftBy = new Map<string, { href: string; scrolled: number }>();
 // The entry the last step through history landed on, until home takes it.
 let traversed: { key: string; path: string } | null = null;
 
@@ -83,7 +84,7 @@ function listen() {
  */
 export function noteLeftBy(href: string): void {
   if (typeof window === "undefined" || window.location.pathname !== HOME) return;
-  leftBy.set(entryKey(), href);
+  leftBy.set(entryKey(), { href, scrolled: window.scrollY });
   // What home is left for now is newer than any step that brought it here.
   traversed = null;
   listen();
@@ -172,7 +173,12 @@ export function takeReturnFocus(): string | null {
   if (!step || step.path !== HOME || step.key !== entryKey()) return null;
   traversed = null;
   // The note stays: going forward again and back, focus goes there again.
-  return leftBy.get(step.key) ?? null;
+  return leftBy.get(step.key)?.href ?? null;
+}
+
+/** How far down home was scrolled when the entry on screen was last left by one of its links, or null if it never was (USE-397). */
+export function scrolledWhenLeft(): number | null {
+  return leftBy.get(entryKey())?.scrolled ?? null;
 }
 
 /**

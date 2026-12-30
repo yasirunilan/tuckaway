@@ -298,6 +298,14 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
   });
 
+  // Shown again, the page has focus on its heading from the task that shows it
+  // (USE-251), unless it loads first, as on arrival. The batch's own heading
+  // takes focus in BatchView.
+  const loading = useEffectEvent(() => view.kind === "loading");
+  useLayoutEffect(() => {
+    if (readFor.current === owner && !loading()) heading.current?.focus({ preventScroll: true });
+  }, [owner]);
+
   // The device's record: another account's goes (threat 106), and this
   // account's unfinished import, if any, is offered. On arrival, after
   // "Import more", when the page gives way, and each time the page is shown
@@ -307,8 +315,6 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // arrival.
   useEffect(() => {
     const kept = readFor.current === owner ? shownAgain() : null;
-    // As on arrival. The batch's own heading takes focus in BatchView.
-    if (kept) heading.current?.focus({ preventScroll: true });
     if (kept === "keep") return;
     const own = kept === "check" ? carrying() : null;
     const keepUnreadable = kept === "check" && showsSummary();
@@ -369,14 +375,17 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     over.current = false;
     declined.current.clear();
     after.current = gave;
+    // The button that was pressed goes as the page loads.
+    focusNext.current = "heading";
     setView({ kind: "loading" });
     setArrivals((count) => count + 1);
   }
 
-  // Focus moves after the page it belongs to is drawn.
-  useEffect(() => {
+  // Focus moves in the task that draws the page it belongs to (USE-251). On
+  // arrival that is once the device's record has said which one it is.
+  useLayoutEffect(() => {
     const target = focusNext.current;
-    if (!target || view.kind === "loading" || view.kind === "batch") return;
+    if (!target || view.kind === "batch" || (view.kind === "loading" && readFor.current === null)) return;
     focusNext.current = null;
     (target === "summary" ? summary.current : heading.current)?.focus({ preventScroll: target === "heading" });
   }, [view]);

@@ -122,8 +122,10 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   const ids = { heading: useId(), title: useId(), titleNote: useId(), tags: useId(), add: useId(), addNote: useId() };
   const open = sheet !== null;
 
-  // Whether the dialog is open follows the state and nothing else.
-  useEffect(() => {
+  // Whether the dialog is open follows the state and nothing else. In the
+  // task that draws the change: a sheet that closes is inert from then on, and
+  // a page shown again has focus nowhere (USE-399).
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

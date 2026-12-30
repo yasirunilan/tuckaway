@@ -211,6 +211,16 @@ describe('"Try again" that stays while it reads', () => {
     expect(document.activeElement).toBe(target(section));
   });
 
+  // Neither is a control, so no ring shows round it. A token's row shows one, since focus goes there after its token's sheet too.
+  it.each([
+    ["the first limit's row", "limits", { ok: true, value: LIMITS }, (section) => section.querySelector("dl > div")],
+    ["the line that says there are no tokens", "tokens", { ok: true, tokens: [] }, (section) => within(section).getByText(/^No tokens yet\./)],
+  ] as [string, Unread, unknown, (section: HTMLElement) => Element | null][])("puts no outline on %s when it takes focus", async (_name, unread, result, target) => {
+    const { section, button } = await pressed(unread);
+    expect(await focusWhenGone(button, answer(result))).toBe(target(section));
+    expect([...target(section)!.classList].filter((name) => name.includes("outline"))).toEqual(["outline-none"]);
+  });
+
   it.each([
     ["capture tokens", "tokens", { ok: true, tokens: [] }, "tokens-heading"],
     ["the authenticator app", "app", { ok: true, status: { on: false, since: null } }, "sign-in-heading"],

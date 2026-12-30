@@ -123,8 +123,9 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
   }, [problem]);
 
   // Whether the sheet is open follows the state and nothing else. Focus
-  // starts on "Cancel".
-  useEffect(() => {
+  // starts on "Cancel". In the task that draws the change: a page shown again
+  // has focus nowhere (USE-399).
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

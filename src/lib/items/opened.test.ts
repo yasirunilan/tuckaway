@@ -22,6 +22,7 @@ import {
   pictureShapeFor,
   replacementPath,
   resetOpened,
+  scrolledWhenLeft,
   seenFor,
   takeReturnFocus,
   newToHome,
@@ -446,6 +447,31 @@ describe("the control that led away from home", () => {
     resetOpened();
     go("/", true);
     expect(takeReturnFocus()).toBeNull();
+    expect(scrolledWhenLeft()).toBeNull();
+  });
+
+  // USE-397
+  it("is noted with how far down home was scrolled, for each of home's entries, however often it is asked", () => {
+    const history = withEntryKeys();
+    const leaveAt = (scrollY: number, href: string) => {
+      Object.assign(window, { scrollY });
+      noteLeftBy(href);
+      history.push(href);
+      Object.assign(window, { scrollY: 0 });
+    };
+    expect(scrolledWhenLeft()).toBeNull();
+    leaveAt(420, "/import");
+    history.push("/");
+    expect(scrolledWhenLeft()).toBeNull();
+    leaveAt(0, "/settings");
+    history.step(-1);
+    expect(scrolledWhenLeft()).toBe(0);
+    history.step(-2);
+    expect(takeReturnFocus()).toBe("/import");
+    expect([scrolledWhenLeft(), scrolledWhenLeft()]).toEqual([420, 420]);
+    history.step(+1);
+    history.step(-1);
+    expect(scrolledWhenLeft()).toBe(420);
   });
 });
 

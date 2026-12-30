@@ -11,6 +11,7 @@ import { fileKey, MAX_AGE_MS, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveInput, ShareSaveResult } from "@/lib/share/save";
 
 import { defaultLocale } from "../../../../tests/default-locale";
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 
 import { ShareScreen } from "./share-screen";
 
@@ -209,6 +210,19 @@ describe("the share page's saved image while the image allowance is reached", ()
 
 // USE-162: a save that meets "Tuckaway is busy" stays Saving with its own
 // line, keeps the share, and sends the same save again after each wait.
+// USE-399, docs/DESIGN.md, Accessibility checks: "Discard" goes once the share
+// has been let go, after the press is done with.
+describe("the share page, Discard", () => {
+  it("has focus on the heading from the task that takes the button away", async () => {
+    await drawn();
+    const discard = screen.getByRole("button", { name: "Discard" });
+    act(() => discard.focus());
+    const focused = await focusWhenGone(discard, () => discard.click());
+    expect(focused).toBe(screen.getByRole("heading", { level: 1, name: "Discarded" }));
+    expect(document.activeElement).toBe(focused);
+  });
+});
+
 describe("the share page while Tuckaway is busy", () => {
   const busy: ShareSaveResult = { outcome: "session_busy", retryAfter: 60 };
   const status = () => document.querySelector("p[role=status]")?.textContent;

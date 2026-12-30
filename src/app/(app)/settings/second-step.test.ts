@@ -211,10 +211,10 @@ describe("2a, turn on the authenticator app?", () => {
 });
 
 describe("2b, add Tuckaway to your authenticator app", () => {
-  it("keeps the close button at 48px, and its gap at 12px, at every text size, leaving the heading the room", () => {
+  it("keeps the close button at 48px, and its gap at 12px except at large text below 360px, leaving the heading the room", () => {
     const html = sheet(render(withKey()));
     const row = html.match(/<div class="([^"]*)"><h2 id="second-step-sheet-heading"[^>]*>Add Tuckaway to your authenticator app<\/h2><button[^>]*>/);
-    expect(row?.[1].replaceAll("&gt;", ">").replaceAll("&amp;", "&")).toBe(`${SHEET_HEADER} gap-[12px]`);
+    expect(row?.[1].replaceAll("&gt;", ">").replaceAll("&amp;", "&")).toBe(`${SHEET_HEADER} gap-[12px] max-[360px]:gap-[clamp(6px,38px_-_1rem,12px)]`);
     expect(row?.[0]).toMatch(/aria-label="Close"[^>]*class="-mr-\[10px\] flex size-\[48px\] shrink-0 /);
   });
 

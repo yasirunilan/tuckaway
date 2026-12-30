@@ -15,6 +15,8 @@ import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
 import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
+import { focusWhenDrawn } from "../../../tests/focus-when-gone";
+import { renderKept } from "../../../tests/kept-page";
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { HomeHeading } from "./item-row";
@@ -659,6 +661,54 @@ describe("focus on home shown again by Back", () => {
     const EMPTY = { initial: pageOf([]) };
     const importLink = () => screen.queryByRole("link", { name: "Import screenshots" });
 
+    // What moves the page, in the order it does: to a place, or an element into the room above the Save button.
+    let moves: (number | Element)[] = [];
+    const scrolledTo = (at: number) => vi.spyOn(window, "scrollY", "get").mockReturnValue(at);
+    beforeEach(() => {
+      moves = [];
+      vi.spyOn(window, "scrollTo").mockImplementation(((to: ScrollToOptions) => void moves.push(to.top!)) as typeof window.scrollTo);
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, how) {
+        expect(how).toEqual({ block: "nearest", inline: "nearest", behavior: "instant" });
+        moves.push(this);
+      });
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    // USE-397: the skeleton is shorter than the guide, so the browser loses the place.
+    it("goes back to where the guide was left as the guide comes back, and no further than shows the link whole", async () => {
+      const network = server(firstPage(pageOf([])), null!, firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      // Answered, with no answer at all, and answered again from another place.
+      for (const at of [420, 420, 180]) {
+        scrolledTo(at);
+        fireEvent.click(importLink()!);
+        // Where the skeleton leaves the page.
+        scrolledTo(35);
+        await awayAndBack(view, "/import", { props: EMPTY });
+        expect(moves).toEqual([]);
+        await network.answer();
+        expect(document.activeElement).toBe(importLink());
+        expect(moves).toEqual([at, importLink()]);
+        moves = [];
+      }
+    });
+
+    it("goes back there too when the router has let home go, and Back makes it again", async () => {
+      const network = server(firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      scrolledTo(420);
+      fireEvent.click(importLink()!);
+      view.unmount();
+      scrolledTo(35);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      render(page("visible", EMPTY));
+      await settle();
+      expect(importLink()).toBeNull();
+      await network.answer();
+      expect(document.activeElement).toBe(importLink());
+      expect(moves).toEqual([420, importLink()]);
+    });
+
     it.each([
       ["", false],
       [" under StrictMode, where home asks twice", true],
@@ -689,6 +739,7 @@ describe("focus on home shown again by Back", () => {
       expect(importLink()).toBeNull();
       expect(document.activeElement).toBe(screen.getByRole("link", { name: /^Reading 10 imported images/ }));
       expect(document.activeElement?.getAttribute("href")).toBe("/import");
+      expect(moves).toEqual([]);
     });
 
     it("stays on the heading when the answer brings rows instead of the guide", async () => {
@@ -698,6 +749,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(titles()).toEqual(["Item 2", "Item 1"]);
       expect(document.activeElement).toBe(heading());
+      expect(moves).toEqual([]);
     });
 
     it("leaves focus where the person moved it while home asked", async () => {
@@ -709,6 +761,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(importLink()).not.toBeNull();
       expect(document.activeElement).toBe(settings);
+      expect(moves).toEqual([]);
     });
   });
 
@@ -773,6 +826,22 @@ describe("home that was empty, shown again by Back", () => {
     await back(view, { ...EMPTY, serverNow: LOADED_AT + 60_000 });
     expect(loading()).toBeNull();
     expect(nothing()).not.toBeNull();
+  });
+
+  // USE-251: the item page went, and its Delete with it. A page that is shown
+  // draws in a task of its own, and what runs after its change comes later still.
+  it("has focus on Item deleted. by the end of the task that shows home in the deleted item's place", async () => {
+    server(firstPage(pageOf([2])));
+    const start = { initial: pageOf([1, 2]) };
+    const show = renderKept((mode) => home(mode, start));
+    await act(async () => show("hidden"));
+    noteDeleted(OWNER, item(1).id, "focus");
+    const main = document.querySelector<HTMLElement>("main")!;
+    expect(main.style.display).toBe("none");
+    const focused = await focusWhenDrawn(() => main.style.display !== "none", () => show("visible"));
+    expect(focused?.textContent).toBe("Item deleted.");
+    await settle();
+    expect(document.activeElement).toBe(focused);
   });
 
   it("says so at once, with focus on it, when the item page deleted the last item", async () => {
