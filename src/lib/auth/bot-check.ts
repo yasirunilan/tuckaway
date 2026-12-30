@@ -8,7 +8,7 @@ import "server-only";
 // check skips; it guards every email-code request instead.
 //
 // Settings (.env.example):
-//   TURNSTILE_SECRET_KEY  Sensitive, Production only. Read here and nowhere else.
+//   TURNSTILE_SECRET_KEY  Type Secret, Production only. Read here and nowhere else.
 //   BOT_CHECK             Only `off` means anything, and never on Vercel
 //                         production: for running off-host without Cloudflare.
 //

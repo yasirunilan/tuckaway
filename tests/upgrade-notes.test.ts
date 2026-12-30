@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { TABLES_IT_REACHES } from "./remove-authenticator";
 
 // Some migrations went to the hosted project from their pull request's branch
-// before the merge, first USE-157's (README, upgrade note "USE-157"). QA's
+// before the merge, first USE-157's (upgrade note "USE-157"). QA's
 // first round found that push failing once USE-153's migration, merged to main
 // meanwhile, was on the hosted project: the branch lacked it, so the Supabase
 // CLI stopped with "Remote migration versions not found in local migrations
@@ -22,17 +22,19 @@ import { TABLES_IT_REACHES } from "./remove-authenticator";
 // waits for the owner keeps its own steps.
 
 const root = process.cwd();
-const readme = readFileSync(path.join(root, "README.md"), "utf8").split("\n");
+const read = (file: string) => readFileSync(path.join(root, file), "utf8").split("\n");
+const readme = read("README.md");
+const upgradeNotes = read("docs/UPGRADE_NOTES.md");
 const fence = (line: string) => /^\s*```(\S*)\s*$/.exec(line);
 
-/** A section's lines, from its heading to the next heading of its level or above, outside code blocks. */
+/** A section's lines, from its heading in the upgrade notes or the README to the next heading of its level or above, outside code blocks. */
 function section(heading: string): string[] {
-  const start = readme.indexOf(heading);
-  if (start < 0) throw new Error(`The README has no heading ${heading}.`);
+  const file = [upgradeNotes, readme].find((lines) => lines.includes(heading));
+  if (!file) throw new Error(`Neither docs/UPGRADE_NOTES.md nor the README has a heading ${heading}.`);
   const level = heading.indexOf(" ");
   const found: string[] = [];
   let fenced = false;
-  for (const line of readme.slice(start + 1)) {
+  for (const line of file.slice(file.indexOf(heading) + 1)) {
     if (!fenced && /^#+ /.test(line) && line.indexOf(" ") <= level) break;
     if (fence(line)) fenced = !fenced;
     found.push(line);
@@ -67,15 +69,13 @@ const shellBlocks = (lines: string[]) => fencedBlocks(lines, /^(sh|bash|shell|zs
 /** The lines of each SQL block in `lines`, trimmed. */
 const sqlBlocks = (lines: string[]) => fencedBlocks(lines, /^sql$/);
 
-/** Every note under "Upgrade notes": its heading, and its text outside the next note. */
+/** Every upgrade note: its heading, and its text outside the next note. */
 const UPGRADE_NOTES = (() => {
   const headings: string[] = [];
   let fenced = false;
-  for (const line of readme.slice(readme.indexOf("## Upgrade notes") + 1)) {
+  for (const line of upgradeNotes) {
     if (fence(line)) fenced = !fenced;
-    if (fenced) continue;
-    if (line.startsWith("## ")) break;
-    if (line.startsWith("### ")) headings.push(line);
+    if (!fenced && line.startsWith("## ")) headings.push(line);
   }
   return headings.map((heading) => ({ heading, text: section(heading).join("\n") }));
 })();
@@ -121,13 +121,13 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // USE-264).
   {
     issue: "USE-115",
-    heading: "### USE-115: the home list shows small copies of pictures",
+    heading: "## USE-115: the home list shows small copies of pictures",
     migration: "20261223000000_small_images.sql",
     applied: "23 Dec 2026",
   },
   {
     issue: "USE-207",
-    heading: "### USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work",
+    heading: "## USE-207: a link whose page can't be read shows as saved, and Try again shows only when it could work",
     migration: "20261220130000_read_failure.sql",
     applied: "21 Dec 2026",
     // Its push from its branch applied USE-47's and USE-110's migrations with its own.
@@ -135,25 +135,25 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-110",
-    heading: "### USE-110: Google Play's reviewers can sign in to one review account, once you set its code",
+    heading: "## USE-110: Google Play's reviewers can sign in to one review account, once you set its code",
     migration: "20261220120000_review_account.sql",
     applied: "21 Dec 2026",
   },
   {
     issue: "USE-47",
-    heading: "### USE-47: daily encrypted backups to Backblaze B2",
+    heading: "## USE-47: daily encrypted backups to Backblaze B2",
     migration: "20261220100000_backups.sql",
     applied: "21 Dec 2026",
   },
   {
     issue: "USE-189",
-    heading: "### USE-189: an import leaves the day's last 10 new items for other saves",
+    heading: "## USE-189: an import leaves the day's last 10 new items for other saves",
     migration: "20261219130000_import_cap.sql",
     applied: "20 Dec 2026",
   },
   {
     issue: "USE-183",
-    heading: "### USE-183: a picture is counted before storage is asked for it",
+    heading: "## USE-183: a picture is counted before storage is asked for it",
     migration: "20261219140000_count_images_before_reading.sql",
     applied: "20 Dec 2026",
     // Its push from its branch applied USE-189's migration with its own.
@@ -161,25 +161,25 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-174",
-    heading: "### USE-174: Android users can be invited to the Play closed test, once you set its links",
+    heading: "## USE-174: Android users can be invited to the Play closed test, once you set its links",
     migration: "20261219110000_play_test_notice.sql",
     applied: "19 Dec 2026",
   },
   {
     issue: "USE-168",
-    heading: "### USE-168: deleting an account no longer meets a picture request in a deadlock",
+    heading: "## USE-168: deleting an account no longer meets a picture request in a deadlock",
     migration: "20261219100000_delete_account_counts_first.sql",
     applied: "19 Dec 2026",
   },
   {
     issue: "USE-142",
-    heading: "### USE-142: the main key can be replaced without encrypting anything again",
+    heading: "## USE-142: the main key can be replaced without encrypting anything again",
     migration: "20261218120000_rewrap_account_keys.sql",
     applied: "18 Dec 2026",
   },
   {
     issue: "USE-99",
-    heading: "### USE-99: sign-in email records go 40 days after the email, on every scheduled run",
+    heading: "## USE-99: sign-in email records go 40 days after the email, on every scheduled run",
     migration: "20261218100000_sign_in_emails_sweep.sql",
     applied: "18 Dec 2026",
   },
@@ -189,7 +189,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // USE-264).
   {
     issue: "USE-166",
-    heading: "### USE-166: one account can't use up everyone's free data transfer in a billing month",
+    heading: "## USE-166: one account can't use up everyone's free data transfer in a billing month",
     migration: "20261217110000_data_budget.sql",
     applied: "by 18 Dec 2026",
     // USE-99's needs nothing first, so a push from main may take it too.
@@ -197,43 +197,43 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-133",
-    heading: "### USE-133: pictures are read only through the app, so one account can't use up the storage egress",
+    heading: "## USE-133: pictures are read only through the app, so one account can't use up the storage egress",
     migration: "20261217100000_image_reads_through_the_app.sql",
     applied: "17 Dec 2026",
   },
   {
     issue: "USE-104",
-    heading: "### USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code",
+    heading: "## USE-104: new sign-ups can't use up the day's sign-in emails, so existing users always get their code",
     migration: "20261216180000_sign_in_emails.sql",
     applied: "17 Dec 2026",
   },
   {
     issue: "USE-108",
-    heading: "### USE-108: sign-ups close by themselves, and you are warned, before any free plan runs out",
+    heading: "## USE-108: sign-ups close by themselves, and you are warned, before any free plan runs out",
     migration: "20261216170000_capacity.sql",
     applied: "17 Dec 2026",
   },
   {
     issue: "USE-105",
-    heading: "### USE-105: a person can delete their own account from Settings",
+    heading: "## USE-105: a person can delete their own account from Settings",
     migration: "20261216160000_delete_account.sql",
     applied: "17 Dec 2026",
   },
   {
     issue: "USE-143",
-    heading: "### USE-143: no readable copy of saved content is left in the database or storage",
+    heading: "## USE-143: no readable copy of saved content is left in the database or storage",
     migration: "20261216150000_no_readable_content.sql",
     applied: "16 Dec 2026",
   },
   {
     issue: "USE-106",
-    heading: "### USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
+    heading: "## USE-106: a new person can create an account with an email code, and sign-ups stay closed until you open them",
     migration: "20261216100000_sign_ups.sql",
     applied: "16 Dec 2026",
   },
   {
     issue: "USE-140",
-    heading: "### USE-140: saved images are stored encrypted, and still show, export and get described as today",
+    heading: "## USE-140: saved images are stored encrypted, and still show, export and get described as today",
     migration: "20261216090000_sealed_images.sql",
     applied: "16 Dec 2026",
   },
@@ -243,7 +243,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // the coordinator's handoff notes, shows it applied (USE-264).
   {
     issue: "USE-137, part 2",
-    heading: "### USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
+    heading: "## USE-137, part 2: links and notes are stored encrypted, whichever way they are saved",
     migration: "20261212090000_sealed_notes_and_links.sql",
     applied: "11 Dec 2026",
   },
@@ -253,7 +253,7 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // applied (USE-137, comment 02f2a475) is from 18:33 (USE-264).
   {
     issue: "USE-137, part 1",
-    heading: "### USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints",
+    heading: "## USE-137, part 1: descriptions, final links and corrections are stored encrypted, and search uses fingerprints",
     migration: "20261211120000_sealed_descriptions.sql",
     applied: "11 Dec 2026",
     // Part 1's push applied USE-138's migration with its own.
@@ -261,32 +261,32 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   },
   {
     issue: "USE-157",
-    heading: "### USE-157: the slowest known text's search words take a quarter of the time",
+    heading: "## USE-157: the slowest known text's search words take a quarter of the time",
     migration: "20261211100000_search_words_stand_ins.sql",
     applied: "11 Dec 2026",
   },
   {
     issue: "USE-136",
-    heading: "### USE-136: every screen reads encrypted items, and shows \"This item can't be shown\" when one won't decrypt",
+    heading: "## USE-136: every screen reads encrypted items, and shows \"This item can't be shown\" when one won't decrypt",
     migration: "20261211105000_sealed_content_columns.sql",
     applied: "11 Dec 2026",
   },
   {
     issue: "USE-153",
-    heading: "### USE-153: content-key follow-ups, before anything is encrypted",
+    heading: "## USE-153: content-key follow-ups, before anything is encrypted",
     migration: "20261211090000_canonical_key_ids.sql",
     applied: "11 Dec 2026",
   },
   {
     issue: "USE-145",
-    heading: "### USE-145: hostile text can't make the database spend minutes on search words",
+    heading: "## USE-145: hostile text can't make the database spend minutes on search words",
     migration: "20261210110000_bounded_search_words.sql",
     applied: "11 Dec 2026",
   },
   // Recorded on 11 Dec 2026 as applied before the merge, so it may have been on 10 Dec.
   {
     issue: "USE-134",
-    heading: "### USE-134: each account gets its own content key",
+    heading: "## USE-134: each account gets its own content key",
     migration: "20261210100000_account_keys.sql",
     applied: "by 11 Dec 2026",
   },
@@ -295,13 +295,13 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // 2026 the hosted project held every migration through 20261210110000.
   {
     issue: "USE-130",
-    heading: "### USE-130: images are shown through the app",
+    heading: "## USE-130: images are shown through the app",
     migration: "20261210090000_images_through_the_app.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-116",
-    heading: "### USE-116: request limits for each account",
+    heading: "## USE-116: request limits for each account",
     migration: "20261209080000_request_limits.sql",
     applied: "by 11 Dec 2026",
   },
@@ -310,37 +310,37 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
   // 11 Dec 2026, so these were too.
   {
     issue: "USE-101",
-    heading: "### USE-101: each account has 25 MB for images",
+    heading: "## USE-101: each account has 25 MB for images",
     migration: "20261209070000_file_limit.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-100",
-    heading: "### USE-100: a daily AI ceiling for the whole app",
+    heading: "## USE-100: a daily AI ceiling for the whole app",
     migration: "20261209060000_app_ai_ceiling.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-119, Continue with Google",
-    heading: "### USE-119: Continue with Google",
+    heading: "## USE-119: Continue with Google",
     migration: "20261209050000_google_identities.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-102",
-    heading: "### USE-102: each account has item limits",
+    heading: "## USE-102: each account has item limits",
     migration: "20261209040000_item_limits.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-119, codes",
-    heading: "### USE-119: codes last 10 minutes, and a new one can be sent after a minute",
+    heading: "## USE-119: codes last 10 minutes, and a new one can be sent after a minute",
     migration: "20261209020000_drop_reopen_code_window.sql",
     applied: "by 11 Dec 2026",
   },
   {
     issue: "USE-89",
-    heading: "### USE-89: the images of deleted accounts are removed",
+    heading: "## USE-89: the images of deleted accounts are removed",
     migration: "20261209010000_deleted_account_files.sql",
     applied: "by 11 Dec 2026",
   },
@@ -350,26 +350,26 @@ const NOTES: { issue: string; heading: string; migration: string; applied: strin
 const SETTINGS: { issue: string; heading: string; did: string; applied: string }[] = [
   {
     issue: "USE-169",
-    heading: "### USE-169: the app links to the privacy policy and the terms",
+    heading: "## USE-169: the app links to the privacy policy and the terms",
     // The coordinator set them, with the owner's agreement.
     did: "had `PRIVACY_URL`, `TERMS_URL` and `TERMS_VERSION` set for the hosted app",
     applied: "18 Dec 2026",
   },
   {
     issue: "USE-170 and USE-165",
-    heading: "### USE-170 and USE-165: the code in the email copies as the code, and the email warns not to give it to anyone",
+    heading: "## USE-170 and USE-165: the code in the email copies as the code, and the email warns not to give it to anyone",
     did: "ran `pnpm hosted:auth` for the hosted project",
     applied: "18 Dec 2026",
   },
   {
     issue: "USE-103",
-    heading: "### USE-103: bots can't create accounts or ask for codes in bulk",
+    heading: "## USE-103: bots can't create accounts or ask for codes in bulk",
     did: "turned the security check on for the hosted app, and ran `pnpm hosted:auth` for it,",
     applied: "18 Dec 2026",
   },
 ];
 
-describe.each(NOTES)("the README's upgrade note for $issue, the owner's push", ({ heading, migration }) => {
+describe.each(NOTES)("the upgrade note for $issue, the owner's push", ({ heading, migration }) => {
   const note = section(heading);
   const text = note.join("\n");
 
@@ -400,7 +400,7 @@ describe.each(NOTES)("the README's upgrade note for $issue, the owner's push", (
 
 // Every push here is done, each on its own date, and each note now says how
 // to push from main, for someone running their own copy.
-describe.each(NOTES)("the README's upgrade note for $issue, applied and merged", ({ heading, migration, applied, appliedWhat, alsoListed }) => {
+describe.each(NOTES)("the upgrade note for $issue, applied and merged", ({ heading, migration, applied, appliedWhat, alsoListed }) => {
   const text = section(heading).join("\n");
 
   it("says the owner applied it, and pushes from main, never from the deleted branch", () => {
@@ -417,7 +417,7 @@ describe.each(NOTES)("the README's upgrade note for $issue, applied and merged",
   });
 });
 
-describe.each(SETTINGS)("the README's upgrade note for $issue, applied", ({ heading, did, applied }) => {
+describe.each(SETTINGS)("the upgrade note for $issue, applied", ({ heading, did, applied }) => {
   const note = section(heading);
 
   it("says what the owner did, and that the steps are for your own copy", () => {
@@ -468,26 +468,26 @@ describe("every upgrade note that says its change is applied", () => {
   it("are found, each note NOTES and SETTINGS hold among them, and only once each", () => {
     const headings = applied.map(({ heading }) => heading);
     expect([...NOTES, ...SETTINGS].map(({ heading }) => heading).filter((heading) => !headings.includes(heading))).toEqual([]);
-    expect(UPGRADE_NOTES.filter(({ heading }) => readme.filter((line) => line === heading).length !== 1)).toEqual([]);
+    expect(UPGRADE_NOTES.filter(({ heading }) => upgradeNotes.filter((line) => line === heading).length !== 1)).toEqual([]);
   });
 
-  it.each(applied.map(({ heading, text }) => [heading.slice("### ".length), text]))("%s: says so in the applied form, and nothing of what came before", (_heading, text) => {
+  it.each(applied.map(({ heading, text }) => [heading.slice("## ".length), text]))("%s: says so in the applied form, and nothing of what came before", (_heading, text) => {
     expect(text).toMatch(APPLIED_FORM);
     expect(ownerEra(text)).toEqual([]);
   });
 });
 
 // The notes' dates are UTC days, as the records' times are (USE-264).
-describe("the README's upgrade notes' dates", () => {
+describe("the upgrade notes' dates", () => {
   it("are said once, in the opening, to be UTC", () => {
-    const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
+    const intro = section("# Upgrade notes").join("\n").split("\n## ")[0];
     expect(intro).toContain("Dates in these notes are UTC.");
-    expect(readme.join("\n").split("Dates in these notes are UTC.").length - 1).toBe(1);
+    expect(upgradeNotes.join("\n").split("Dates in these notes are UTC.").length - 1).toBe(1);
   });
 });
 
 // Part 1's push is done (11 Dec 2026); its migration's own stop is still named in its words.
-describe("the README's upgrade note for USE-137, part 1", () => {
+describe("the upgrade note for USE-137, part 1", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 1")!;
   const text = section(heading).join("\n");
 
@@ -499,7 +499,7 @@ describe("the README's upgrade note for USE-137, part 1", () => {
 });
 
 // Part 2's push is done (11 Dec 2026); the note still names its own migration alone.
-describe("the README's upgrade note for USE-137, part 2", () => {
+describe("the upgrade note for USE-137, part 2", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-137, part 2")!;
   const text = section(heading).join("\n");
 
@@ -513,7 +513,7 @@ describe("the README's upgrade note for USE-137, part 2", () => {
 });
 
 // USE-140's push is done (16 Dec 2026); its migration's own stop is still named in its words.
-describe("the README's upgrade note for USE-140", () => {
+describe("the upgrade note for USE-140", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-140")!;
   const text = section(heading).join("\n");
 
@@ -533,7 +533,7 @@ describe("the README's upgrade note for USE-140", () => {
 
 // USE-104's push is done (17 Dec 2026). Its migration goes after USE-105's and
 // USE-108's, and the note still names them.
-describe("the README's upgrade note for USE-104", () => {
+describe("the upgrade note for USE-104", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-104")!;
   const text = section(heading).join("\n");
 
@@ -548,7 +548,7 @@ describe("the README's upgrade note for USE-104", () => {
 
 // USE-166's push is done (by 18 Dec 2026). Its migration goes after USE-133's,
 // and USE-99's comes after it; the note names both.
-describe("the README's upgrade note for USE-166", () => {
+describe("the upgrade note for USE-166", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-166")!;
   const text = section(heading).join("\n");
 
@@ -595,7 +595,7 @@ describe("the README's trigger check under step A3", () => {
 // USE-143's last check lists every column of its three tables that could hold
 // text. USE-207 added one later, a column of six fixed words, so a push from
 // main today gives it too (USE-160).
-describe("the README's upgrade note for USE-143", () => {
+describe("the upgrade note for USE-143", () => {
   const { heading } = NOTES.find((note) => note.issue === "USE-143")!;
   const text = section(heading).join("\n");
 
@@ -616,7 +616,7 @@ describe("the README's upgrade note for USE-143", () => {
 // USE-99's migration changes nothing the app calls, so it was merged first and
 // pushed from main. Since USE-160 its note says how to push from main for
 // someone running their own copy, as NOTES checks.
-describe("the README's upgrade note for USE-99", () => {
+describe("the upgrade note for USE-99", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-99")!;
   const text = section(heading).join("\n");
 
@@ -651,7 +651,7 @@ describe("the README's upgrade note for USE-99", () => {
 
 // USE-115's push is done (23 Dec 2026), from its branch before the merge, as
 // USE-166's was. Its migration goes after USE-178's, and the note names it.
-describe("the README's upgrade note for USE-115", () => {
+describe("the upgrade note for USE-115", () => {
   const { heading, migration } = NOTES.find((note) => note.issue === "USE-115")!;
   const text = section(heading).join("\n");
 
@@ -698,8 +698,8 @@ describe("the README's upgrade note for USE-115", () => {
 const SIGN_IN_EMAILS_BOUNDED = "20261221200000_sign_in_emails_bounded.sql";
 const FORGETS_LAST = "20261222140000_delete_account_forgets_last.sql";
 
-describe("the README's upgrade note for USE-203", () => {
-  const heading = "### USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
+describe("the upgrade note for USE-203", () => {
+  const heading = "## USE-203: old sign-in email records go at most 1,000 a run and 100 with each email, whatever plan the database picks";
   const migration = SIGN_IN_EMAILS_BOUNDED;
   const note = section(heading);
   const text = note.join("\n");
@@ -762,8 +762,8 @@ function nextToEachOther(first: string, second: string): string[] {
 
 // USE-168's migration changes nothing the app calls either, so it was merged
 // first and pushed from main, as USE-99's was.
-describe("the README's upgrade note for USE-168", () => {
-  const heading = "### USE-168: deleting an account no longer meets a picture request in a deadlock";
+describe("the upgrade note for USE-168", () => {
+  const heading = "## USE-168: deleting an account no longer meets a picture request in a deadlock";
   const migration = COUNTS_FIRST;
   const text = section(heading).join("\n");
 
@@ -784,8 +784,8 @@ describe("the README's upgrade note for USE-168", () => {
 
 // USE-174's migration adds a column the app before it never names, so it was
 // merged first and pushed from main as well.
-describe("the README's upgrade note for USE-174", () => {
-  const heading = "### USE-174: Android users can be invited to the Play closed test, once you set its links";
+describe("the upgrade note for USE-174", () => {
+  const heading = "## USE-174: Android users can be invited to the Play closed test, once you set its links";
   const migration = PLAY_TEST_NOTICE;
   const text = section(heading).join("\n");
 
@@ -817,8 +817,8 @@ describe("the README's upgrade note for USE-174", () => {
 // the push after. It was merged first and pushed from main; the owner applied
 // it on 20 Dec 2026, with USE-183's push, and since USE-160 its note says how
 // to push from main for someone running their own copy, as NOTES checks.
-describe("the README's upgrade note for USE-189", () => {
-  const heading = "### USE-189: an import leaves the day's last 10 new items for other saves";
+describe("the upgrade note for USE-189", () => {
+  const heading = "## USE-189: an import leaves the day's last 10 new items for other saves";
   const migration = IMPORT_CAP;
   const note = section(heading);
   const text = note.join("\n");
@@ -868,8 +868,8 @@ describe("the README's upgrade note for USE-189", () => {
 // 21 Dec 2026, with USE-207's push. Since USE-160 its note says how to push
 // from main for someone running their own copy, as NOTES checks: from main a
 // push lists every migration a project lacks, so "exactly one" was false.
-describe("the README's upgrade note for USE-47", () => {
-  const heading = "### USE-47: daily encrypted backups to Backblaze B2";
+describe("the upgrade note for USE-47", () => {
+  const heading = "## USE-47: daily encrypted backups to Backblaze B2";
   const migration = "20261220100000_backups.sql";
   const before = "20261219140000_count_images_before_reading.sql";
   const note = section(heading);
@@ -921,8 +921,8 @@ describe("the README's upgrade note for USE-47", () => {
 // function keeps both.
 const ROWS_FIRST = "20261222150000_deletion_rows_first.sql";
 
-describe("the README's upgrade note for USE-237", () => {
-  const heading = "### USE-237: an account's deletion clears the sign-in log after the account, not before";
+describe("the upgrade note for USE-237", () => {
+  const heading = "## USE-237: an account's deletion clears the sign-in log after the account, not before";
   const migration = FORGETS_LAST;
   const before = SIGN_IN_EMAILS_BOUNDED;
   const note = section(heading);
@@ -1006,8 +1006,8 @@ function functionBody(sql: string, fn: string): string {
 // nothing new of, so it is merged first and pushed from main, as USE-237's
 // is. The check names USE-237's marker as well as its own two, since the
 // deletion keeps it.
-describe("the README's upgrade note for USE-181 and USE-195", () => {
-  const heading = "### USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock";
+describe("the upgrade note for USE-181 and USE-195", () => {
+  const heading = "## USE-181 and USE-195: deleting an account no longer meets a token capture, a first setting change or stopping the account in a deadlock";
   const migration = ROWS_FIRST;
   const note = section(heading);
   const text = note.join("\n");
@@ -1056,8 +1056,8 @@ describe("the README's upgrade note for USE-181 and USE-195", () => {
 // USE-217's migration is merged first and pushed from main, never from a
 // branch: the app it ships with looks for an id's file under all three names
 // before the database starts refusing a second one.
-describe("the README's upgrade note for USE-217", () => {
-  const heading = "### USE-217: one upload id holds one file, whatever image type is sent";
+describe("the upgrade note for USE-217", () => {
+  const heading = "## USE-217: one upload id holds one file, whatever image type is sent";
   const migration = "20261223040000_one_file_per_upload_id.sql";
   const note = section(heading);
   const text = note.join("\n");
@@ -1103,8 +1103,8 @@ describe("the README's upgrade note for USE-217", () => {
 // first: until that note is done, a push from main lists the two together.
 const BACKUP_DUE = "20261222170000_backup_due_after_deletion.sql";
 
-describe("the README's upgrade note for USE-178", () => {
-  const heading = "### USE-178: a restore keeps what was deleted before the last backup run";
+describe("the upgrade note for USE-178", () => {
+  const heading = "## USE-178: a restore keeps what was deleted before the last backup run";
   const migration = BACKUP_DUE;
   const note = section(heading);
   const text = note.join("\n");
@@ -1153,8 +1153,8 @@ describe("the README's upgrade note for USE-178", () => {
 const ONE_FILE_PER_ID = "20261223040000_one_file_per_upload_id.sql";
 const TAKES_ACCOUNT_FIRST = "20261223050000_confirm_takes_account_first.sql";
 
-describe("the README's upgrade note for USE-228", () => {
-  const heading = "### USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock";
+describe("the upgrade note for USE-228", () => {
+  const heading = "## USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock";
   const migration = TAKES_ACCOUNT_FIRST;
   const note = section(heading);
   const text = note.join("\n");
@@ -1202,17 +1202,17 @@ describe("the README's upgrade note for USE-228", () => {
 // a push from main lists the two together.
 const STOPPED_ACCOUNT_CHECKS = "20261223060000_stopped_account_checks.sql";
 
-describe("the README's upgrade note for USE-265", () => {
-  const heading = "### USE-265: a stopped account is refused at every request and every capture";
+describe("the upgrade note for USE-265", () => {
+  const heading = "## USE-265: a stopped account is refused at every request and every capture";
   const migration = STOPPED_ACCOUNT_CHECKS;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just above USE-228's note", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock"]);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "## USE-228: deleting an account and confirming an authenticator app at the same moment no longer deadlock"]);
   });
 
   it("names its own migration, and USE-228's, the one before, which this checkout holds just before it", () => {
@@ -1250,19 +1250,19 @@ const REMOVE_AUTHENTICATOR = "20261223140000_remove_authenticator.sql";
 const STOP_IN_ORDER = "20261223150000_stop_in_deletion_order.sql";
 const STATUS_REQUESTS = "20261223170000_status_requests.sql";
 const SHARED_TITLE = "20261223180000_shared_title.sql";
-const SHARED_TITLE_HEADING = "### USE-209: a shared link whose page can't be read keeps the title the sharing app sent";
+const SHARED_TITLE_HEADING = "## USE-209: a shared link whose page can't be read keeps the title the sharing app sent";
 
-describe("the README's upgrade note for USE-236", () => {
-  const heading = "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
+describe("the upgrade note for USE-236", () => {
+  const heading = "## USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks";
   const migration = REMOVAL_TAKES_FIRST;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just above USE-265's note", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-265: a stopped account is refused at every request and every capture"]);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "## USE-265: a stopped account is refused at every request and every capture"]);
   });
 
   it("names its own migration, USE-265's, the one before, and USE-243's, the next, which this checkout holds in that order", () => {
@@ -1323,17 +1323,17 @@ describe("the README's upgrade note for USE-236", () => {
 // note sends the owner here rather than taking this one along. A trigger
 // that broke Google sign-in would show only on the live app, so the note has
 // the owner sign in with Google once and says how to take the trigger away.
-describe("the README's upgrade note for USE-242", () => {
-  const heading = "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind";
+describe("the upgrade note for USE-242", () => {
+  const heading = "## USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind";
   const migration = FLOW_STATE_GUARD;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just above USE-245's note", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "## USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it"]);
   });
 
   it("names its own migration, USE-245's, the one before, and USE-301's, the next, which this checkout holds in that order", () => {
@@ -1417,7 +1417,7 @@ describe("the README's upgrade note for USE-242", () => {
     const first = checks.slice(start, end).filter((line) => line.startsWith("    1. "));
     expect(first).toHaveLength(1);
     expect(first[0]).toContain(
-      "show `flow_state_account_missing` at that time, the USE-242 trigger stopped it: take the trigger away with the statements in step 5 of the USE-242 upgrade note, as that step says, and tell the team.",
+      "show `flow_state_account_missing` at that time, the USE-242 trigger stopped it: take the trigger away with the statements in step 5 of the USE-242 [upgrade note](docs/UPGRADE_NOTES.md), as that step says, and tell the team.",
     );
   });
 });
@@ -1429,19 +1429,19 @@ describe("the README's upgrade note for USE-242", () => {
 // before them if that note isn't done either. Its check changes nothing, and
 // gives the tables the function's deletes reach as one line, which the local
 // stack's catalog gives too (tests/db/delete-account.test.ts, P2).
-describe("the README's upgrade note for USE-222", () => {
-  const heading = "### USE-222: you remove a lost authenticator app by typing the account's address";
+describe("the upgrade note for USE-222", () => {
+  const heading = "## USE-222: you remove a lost authenticator app by typing the account's address";
   const migration = REMOVE_AUTHENTICATOR;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-262's note, and just above USE-301's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(notes.slice(at - 1, at + 2)).toEqual([
-      "### USE-262: stopping an account completes on its first run",
+      "## USE-262: stopping an account completes on its first run",
       heading,
-      "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
+      "## USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
     ]);
   });
 
@@ -1516,18 +1516,18 @@ describe("the README's upgrade note for USE-222", () => {
 // USE-242's, whose grant check comes before any push that takes it, so this
 // note sends the owner to that check first. Its own check reads each
 // function's USE-301 marker, so it gives four true only once all four are in.
-describe("the README's upgrade note for USE-301", () => {
-  const heading = "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain";
+describe("the upgrade note for USE-301", () => {
+  const heading = "## USE-301: deleting, stopping or restarting an account refuses an address that isn't plain";
   const migration = PLAIN_ADDRESS;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-222's note, and above USE-242's but for notes with none", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThan(0);
-    expect(notes[at - 1]).toBe("### USE-222: you remove a lost authenticator app by typing the account's address");
-    const next = notes.indexOf("### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
+    expect(notes[at - 1]).toBe("## USE-222: you remove a lost authenticator app by typing the account's address");
+    const next = notes.indexOf("## USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
@@ -1591,17 +1591,17 @@ describe("the README's upgrade note for USE-301", () => {
 // without the other, so it is merged first and pushed from main, the same day,
 // in one push with USE-395's when that one isn't done yet. The note names what
 // changes for people.
-const RECORD_BOUNDS_HEADING = "### USE-395: every kind of record an account can add has an upper bound";
+const RECORD_BOUNDS_HEADING = "## USE-395: every kind of record an account can add has an upper bound";
 const RECORD_BOUNDS = "20261223210000_account_record_bounds.sql";
 
-describe("the README's upgrade note for USE-398", () => {
-  const heading = "### USE-398: every account's large writes have a pace limit";
+describe("the upgrade note for USE-398", () => {
+  const heading = "## USE-398: every account's large writes have a pace limit";
   const migration = "20261223220000_write_pace.sql";
   const note = section(heading);
   const text = note.join("\n");
 
   it("is the newest note, just above USE-395's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     expect(notes.slice(0, 2)).toEqual([heading, RECORD_BOUNDS_HEADING]);
   });
 
@@ -1659,14 +1659,14 @@ describe("the README's upgrade note for USE-398", () => {
 // of a backup run says that two triggers differ. It sorts after USE-209's, so
 // a push from main lists every migration before it whose note isn't done. The
 // note names what changes for people.
-describe("the README's upgrade note for USE-395", () => {
+describe("the upgrade note for USE-395", () => {
   const heading = RECORD_BOUNDS_HEADING;
   const migration = RECORD_BOUNDS;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-398's note, the newest, and just above USE-209's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     expect(notes.slice(1, 3)).toEqual([heading, SHARED_TITLE_HEADING]);
   });
 
@@ -1716,15 +1716,15 @@ describe("the README's upgrade note for USE-395", () => {
 // done its push lists their migrations before its own, as USE-336's note has
 // them, with USE-242's grant check before the push and USE-262's hold while
 // the backup tells of a sign-in service release the team hasn't read.
-describe("the README's upgrade note for USE-209", () => {
+describe("the upgrade note for USE-209", () => {
   const heading = SHARED_TITLE_HEADING;
   const migration = SHARED_TITLE;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-395's note and just above USE-336's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(2, 4)).toEqual([heading, "### USE-336: home shows a saved item as ready by itself"]);
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
+    expect(notes.slice(2, 4)).toEqual([heading, "## USE-336: home shows a saved item as ready by itself"]);
   });
 
   it("names its own migration, and USE-336's, USE-262's, USE-222's, USE-301's and USE-242's, the five before, which this checkout holds just before it", () => {
@@ -1770,15 +1770,15 @@ describe("the README's upgrade note for USE-209", () => {
 // The functions are copied word for word but for their lists (the plan), so
 // its check reads the quoted kind, which no earlier body holds. USE-209's
 // note went above it.
-describe("the README's upgrade note for USE-336", () => {
-  const heading = "### USE-336: home shows a saved item as ready by itself";
+describe("the upgrade note for USE-336", () => {
+  const heading = "## USE-336: home shows a saved item as ready by itself";
   const migration = STATUS_REQUESTS;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-209's note and just above USE-262's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
-    expect(notes.slice(2, 5)).toEqual([SHARED_TITLE_HEADING, heading, "### USE-262: stopping an account completes on its first run"]);
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
+    expect(notes.slice(2, 5)).toEqual([SHARED_TITLE_HEADING, heading, "## USE-262: stopping an account completes on its first run"]);
   });
 
   it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {
@@ -1847,18 +1847,18 @@ describe("the README's upgrade note for USE-336", () => {
 // sign-in service's order, so the owner pushes only while the backup has told
 // of no release the team hasn't read. Its check reads each function's USE-262
 // marker.
-describe("the README's upgrade note for USE-262", () => {
-  const heading = "### USE-262: stopping an account completes on its first run";
+describe("the upgrade note for USE-262", () => {
+  const heading = "## USE-262: stopping an account completes on its first run";
   const migration = STOP_IN_ORDER;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just below USE-336's note, and just above USE-222's but for notes with none", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThan(0);
-    expect(notes[at - 1]).toBe("### USE-336: home shows a saved item as ready by itself");
-    const next = notes.indexOf("### USE-222: you remove a lost authenticator app by typing the account's address");
+    expect(notes[at - 1]).toBe("## USE-336: home shows a saved item as ready by itself");
+    const next = notes.indexOf("## USE-222: you remove a lost authenticator app by typing the account's address");
     expect(next).toBeGreaterThan(at);
     for (const between of notes.slice(at + 1, next)) expect(section(between).join("\n"), between).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
@@ -1928,17 +1928,17 @@ describe("the README's upgrade note for USE-262", () => {
 // a push from main lists the two together. USE-242's, the next, checks a
 // grant of its own first, so this note sends the owner there rather than
 // taking it along.
-describe("the README's upgrade note for USE-245", () => {
-  const heading = "### USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it";
+describe("the upgrade note for USE-245", () => {
+  const heading = "## USE-245: removing a sign-up nobody claimed no longer deadlocks with a Google sign-in coming back for it";
   const migration = SWEEP_IDENTITIES;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just above USE-243's note", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks"]);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "## USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks"]);
   });
 
   it("names its own migration, USE-243's, the one before, and USE-242's, the next, which this checkout holds in that order", () => {
@@ -1999,17 +1999,17 @@ describe("the README's upgrade note for USE-245", () => {
 // it before the push, since without it every deletion would fail. So
 // USE-236's note sends the owner here rather than taking it along. The check
 // names the markers the deletion keeps as well as the new one.
-describe("the README's upgrade note for USE-243", () => {
-  const heading = "### USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks";
+describe("the upgrade note for USE-243", () => {
+  const heading = "## USE-243: a Google sign-in coming back at the moment its account is deleted no longer deadlocks";
   const migration = IDENTITIES_FIRST;
   const note = section(heading);
   const text = note.join("\n");
 
   it("sits just above USE-236's note", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(notes.slice(at, at + 2)).toEqual([heading, "### USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks"]);
+    expect(notes.slice(at, at + 2)).toEqual([heading, "## USE-236: removing an authenticator app at the moment its account is deleted no longer deadlocks"]);
   });
 
   it("names its own migration, USE-236's, the one before, and USE-245's, the next, which this checkout holds in that order", () => {
@@ -2067,16 +2067,16 @@ describe("the README's upgrade note for USE-243", () => {
 // USE-221 has no migration: its note asks for a setting after the merge, and
 // it went on top when it merged. USE-301's went above it, USE-222's above
 // that, and USE-262's above both.
-describe("the README's upgrade note for USE-221", () => {
-  const heading = '### USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
+describe("the upgrade note for USE-221", () => {
+  const heading = '## USE-221: "Lost your authenticator app?" says whom to email, once you set the contact address';
 
   it("sits between USE-301's note and USE-242's", () => {
-    const notes = section("## Upgrade notes").filter((line) => line.startsWith("### "));
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
     const at = notes.indexOf(heading);
     expect(notes.slice(at - 1, at + 2)).toEqual([
-      "### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
+      "## USE-301: deleting, stopping or restarting an account refuses an address that isn't plain",
       heading,
-      "### USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",
+      "## USE-242: a Google sign-in that comes back as its account is deleted leaves nothing of the account behind",
     ]);
   });
 
@@ -2097,12 +2097,12 @@ const OPEN_PUSH_FIRST: string[] = ["use-209-shared-title"];
 /** A branch named for an issue, as `use-145-bounded-search-words` or `origin/use-145-…`, and never a link to a heading. */
 const BRANCH = /(?<![\w#-])use-\d+-[a-z0-9][a-z0-9-]*/g;
 
-describe("the README's upgrade notes, for an older copy", () => {
+describe("the upgrade notes, for an older copy", () => {
   // From main, one push brings every migration a copy lacks, and main's deploy
   // needs them all, so a note's own order of deploy and push holds only for a
   // copy one version behind (USE-160).
   it("open with how to catch up: oldest first, reading each note before pushing, then one push and main's deploy straight after", () => {
-    const intro = section("## Upgrade notes").join("\n").split("\n### ")[0];
+    const intro = section("# Upgrade notes").join("\n").split("\n## ")[0];
     expect(intro).toContain("**Catching up an older copy.**");
     expect(intro).toContain("apply the notes oldest first");
     expect(intro).toContain("read each note before you push");
@@ -2115,8 +2115,8 @@ describe("the README's upgrade notes, for an older copy", () => {
     expect("see [USE-207](#use-207-a-link-whose-page) to reuse-12-times".match(BRANCH)).toBeNull();
   });
 
-  it("name no branch, anywhere in the README, but an open push-first pull request's own", () => {
-    const named = readme.flatMap((line) => line.match(BRANCH) ?? []);
+  it("name no branch, there or anywhere in the README, but an open push-first pull request's own", () => {
+    const named = [...upgradeNotes, ...readme].flatMap((line) => line.match(BRANCH) ?? []);
     expect(named.filter((branch) => !OPEN_PUSH_FIRST.includes(branch))).toEqual([]);
     // A branch whose note no longer names it is off the list too.
     expect(OPEN_PUSH_FIRST.filter((branch) => !named.includes(branch))).toEqual([]);

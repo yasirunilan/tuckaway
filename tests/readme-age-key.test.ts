@@ -18,6 +18,7 @@ import { readAgeIdentities } from "../scripts/backup-restore.mjs";
 // age-keygen would make them: no key is ever written into the repository.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
+const UPGRADE_NOTES = readFileSync(path.join(process.cwd(), "docs/UPGRADE_NOTES.md"), "utf8");
 
 /** The check of the paper copy, word for word. */
 const CHECK = `read -rs L; printf '%s\\n' "$L" | age-keygen -y; unset L`;
@@ -106,6 +107,8 @@ describe("the README's steps that make the backup's age key", () => {
     expect(uses.filter((use) => kindOf(use) === "checks")).toHaveLength(1);
     expect(uses.filter((use) => kindOf(use) === "prints").length).toBeGreaterThanOrEqual(2);
     expect(useProblems(README)).toEqual([]);
+    // The upgrade notes have none today; one added there keeps the same rule.
+    expect(useProblems(UPGRADE_NOTES)).toEqual([]);
   });
 
   // A bare -o makes the post-quantum kind with today's age and the classic kind with an older one.

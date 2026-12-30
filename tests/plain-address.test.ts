@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // addresses may go in before its first statement, and each section a request
 // sends the owner to points back to it wherever an address goes in.
 
-const readme = readFileSync(path.join(process.cwd(), "README.md"), "utf8").split("\n");
+const [readme, upgradeNotes] = ["README.md", "docs/UPGRADE_NOTES.md"].map((file) => readFileSync(path.join(process.cwd(), file), "utf8").split("\n"));
 const FENCE = /^\s*(```|~~~)/;
 const RULE = "**Paste only a plain address.** ";
 const POINTER = '(a plain address only: see "Requests about an account")';
@@ -16,13 +16,13 @@ const PARAGRAPH =
   "**Paste only a plain address.** Before you put an address from an email, or any address someone gave you, into a statement in the SQL Editor or a command on your computer, check that it has only letters a to z, digits, dots, hyphens, underscores and plus signs before a single @, and only letters, digits, dots and hyphens after it. An address with anything else in it, such as an apostrophe or another quote mark, a space, a bracket or a semicolon, can change what the statement or command does. Don't paste it, and don't retype it without the odd character: tell the team that a request came from such an address, without the address. If a statement or a command answers with an error, stop there and tell the team, without the address.";
 
 /** A section's lines, from its heading to the next heading at its level or above, headings in code blocks aside. */
-function section(heading: string): string[] {
-  const start = readme.indexOf(heading);
+function section(heading: string, file = readme): string[] {
+  const start = file.indexOf(heading);
   if (start === -1) return [];
   const level = heading.indexOf(" ");
   const lines = [heading];
   let fenced = false;
-  for (const line of readme.slice(start + 1)) {
+  for (const line of file.slice(start + 1)) {
     if (FENCE.test(line)) fenced = !fenced;
     else if (!fenced && /^#{1,6} /.test(line) && line.indexOf(" ") <= level) break;
     lines.push(line);
@@ -128,11 +128,11 @@ describe("the README's lookups of an account by its address", () => {
   // address is written into, so no line may say a slip past the rule is safe
   // (QA on #260, finding 1; po111's words of 22:31 UTC).
   it("say, with USE-301's upgrade note, that only the rule keeps out an address that changes the statement itself", () => {
-    const note = section("### USE-301: deleting, stopping or restarting an account refuses an address that isn't plain").join("\n");
+    const note = section("## USE-301: deleting, stopping or restarting an account refuses an address that isn't plain", upgradeNotes).join("\n");
     expect(note).toContain(
       'The three functions refuse an address that isn\'t plain, and change nothing, and the lookup in step 2 of "Requests about an account" finds no row for one, so it gets email 1. None of them can stop an address that changes the statement itself: the rule in that section is still what keeps such an address out.',
     );
-    const text = readme.join("\n");
+    const text = [...readme, ...upgradeNotes].join("\n");
     for (const claim of ["finds no row here", "slips past the rule", "can't reach an account"]) expect(text).not.toContain(claim);
   });
 });

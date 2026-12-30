@@ -2,7 +2,7 @@
 // (USE-222, decision 231), as one line: each key's table and column, the table
 // it points to, and what a delete there does. The function locks the rows of
 // every table here that holds any, so a sign-in service with another table in
-// this list needs the function read again. The README's USE-222 upgrade note
+// this list needs the function read again. The USE-222 upgrade note
 // shows the line its check gives on the live project
 // (tests/upgrade-notes.test.ts), and P2 in tests/db/delete-account.test.ts
 // reads it from the local stack's catalog.

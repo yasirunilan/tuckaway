@@ -7,7 +7,7 @@ import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { createUserWithData, deleteUser, parkQueuedJobs } from "./helpers";
 
 // USE-174's code on a database its migration has not reached yet: the
-// owner may merge it first and push the migration after (README, upgrade
+// owner may merge it first and push the migration after (the upgrade
 // note "USE-174"). The column is renamed for the first part of this file to
 // stand in for a database without it. That changes the settings row every
 // account reads, so this file runs alone (tests/db/stack-alone.json).

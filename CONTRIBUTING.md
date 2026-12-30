@@ -22,7 +22,7 @@ pnpm test:db   # cross-account isolation tests; needs `pnpm db:start`
 pnpm build && pnpm test:built   # security headers on every reply of the built app, and its pages in Chrome; needs `pnpm db:start` and Chrome
 ```
 
-`pnpm check` compares the word cutter's `versions.txt` with `origin/main`, as CI's secret scan job does with a pull request's base, so run `git fetch origin main` first (README, "Checks").
+`pnpm check` compares the word cutter's `versions.txt` with `origin/main`, as CI's secret scan job does with a pull request's base, so run `git fetch origin main` first ([README, "Checks"](README.md#checks)).
 
 About once a week, Supabase CLI 3 suggests switching `supabase/config.toml` to its experimental local stack, and asks coding agents to offer that switch. Don't take it or offer it: CI and the tests rely on the fixed ports in `config.toml`.
 

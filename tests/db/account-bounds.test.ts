@@ -881,8 +881,8 @@ describe("the scheduled run's clean-up of session renewals, code checks, unfinis
     expect(await Promise.all([over, wide].map(storedSession))).toEqual(cut);
   });
 
-  it("is what the README's upgrade note counts: something before a run, and nothing after it", async () => {
-    const lines = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
+  it("is what the upgrade note counts: something before a run, and nothing after it", async () => {
+    const lines = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
     const [query, ...more] = lines.filter((line) => line.startsWith("select (select count(*) from auth.refresh_tokens t where t.session_id is not null"));
     expect(more).toEqual([]);
     const counts = async () => (await sql.begin("read only", (tx) => tx.unsafe(query))).map((row) => [Number(row.renewals), Number(row.checks), Number(row.sign_ins)])[0];
@@ -1006,7 +1006,7 @@ describe("the scheduled run's clean-up of session renewals, code checks, unfinis
   it("has the rights it needs on its four tables, and the upgrade note's query says so", async () => {
     const rights = await sql`select t, has_table_privilege('postgres', t, 'DELETE') as removes, has_table_privilege('postgres', t, 'UPDATE') as locks from unnest(array['auth.refresh_tokens', 'auth.mfa_challenges', 'auth.flow_state', 'auth.sessions']) t`;
     expect(rights.map((row) => [row.t, row.removes, row.locks])).toEqual([["auth.refresh_tokens", true, true], ["auth.mfa_challenges", true, true], ["auth.flow_state", true, true], ["auth.sessions", true, true]]);
-    const lines = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
+    const lines = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
     const [query, ...more] = lines.filter((line) => line.startsWith("select bool_and(has_table_privilege('postgres', t, 'DELETE')"));
     expect(more).toEqual([]);
     expect((await sql.unsafe(query)).map((row) => ({ ...row }))).toEqual([{ clean_up: true }]);
