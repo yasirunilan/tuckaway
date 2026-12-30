@@ -61,7 +61,6 @@ function body(state: ExportState, parts: number): string {
       run: {} as ExportRun,
       onCountAgain() {},
       onSave() {},
-      onBuild() {},
       onCancel() {},
       onDone() {},
     }),

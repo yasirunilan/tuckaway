@@ -104,6 +104,8 @@ const rowDelete = (n: number) => rowLink(n).closest("li")!.querySelector<HTMLBut
 const alert = () => screen.getByRole("alert");
 /** The alert's lines that are drawn: everything in it that is not kept unseen. */
 const shownLines = () => [...alert().querySelectorAll("p")].filter((line) => !line.closest(".invisible"));
+/** The day's line at the end of the list, in the alert region or beside it. */
+const dayLine = () => screen.getByText(/^You've reached today's limit for loading items\. It works again from /).closest("p")!;
 
 function expectBusy(pressed: HTMLButtonElement) {
   expect(button()).toBe(pressed);
@@ -244,11 +246,8 @@ describe("home's Show more, while it loads", () => {
     expectKept(MINUTE_TEXT);
 
     await network.answer();
-    const day = shownLines();
-    expect(day).toHaveLength(1);
-    expect(day[0].textContent).toMatch(/^You've reached today's limit for loading items\./);
-    expect(document.activeElement).toBe(day[0]);
-    expect(alert().querySelector(".invisible")).toBeNull();
+    expect(document.activeElement).toBe(dayLine());
+    expect(alert().children).toHaveLength(0);
     expect(document.querySelector(LIST_BUTTON)).toBeNull();
   });
 });
@@ -298,13 +297,64 @@ describe("home's Show more, when its answer takes it away", () => {
     expect(shownLines().map((line) => line.textContent)).toEqual(["You've been signed out. Sign in again to see more."]);
   });
 
-  it("moves focus to the day's line in the task that takes it away, when the answer is a slow-down for the day", async () => {
+  // The day's line is read once (USE-254, docs/DESIGN.md, "Limits", "Focus"):
+  // as it takes focus, outside the alert region, or by that region.
+  it.each([
+    ["on it", () => {}],
+    ["on nothing", (more: HTMLElement) => more.blur()],
+  ])("moves focus to the day's line in the task that takes it away, when focus is still %s, and no alert says the line too", async (_where, move) => {
     const { network, more } = await pressed(DAY);
+    move(more);
     const focused = await focusWhenGone(more, network.release);
-    const day = shownLines();
-    expect(day.map((line) => line.textContent)).toEqual([expect.stringMatching(/^You've reached today's limit for loading items\./)]);
-    expect(focused).toBe(day[0]);
-    expect(document.activeElement).toBe(day[0]);
+    expect(focused).toBe(dayLine());
+    expect(document.activeElement).toBe(dayLine());
+    expect(dayLine().getAttribute("tabindex")).toBe("-1");
+    expect(dayLine().closest('[role="alert"]')).toBeNull();
+    expect(alert().children).toHaveLength(0);
+    // In the button's place: the region before it is empty, and so not drawn.
+    expect(dayLine().previousElementSibling).toBe(alert());
+  });
+
+  it("leaves focus on a row it was moved to while it loaded, when the answer is the day's line, which the alert says", async () => {
+    const { network, user, more } = await pressed(DAY);
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(rowDelete(7));
+    const focused = await focusWhenGone(more, network.release);
+    expect(focused).toBe(rowDelete(7));
+    expect(document.activeElement).toBe(rowDelete(7));
+    expect(shownLines()).toEqual([dayLine()]);
+    expect(dayLine().hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("leaves focus in the search box when a search is cleared and the day's line is back with the list", async () => {
+    const { network, user, more } = await pressed(DAY, () => Response.json({ items: [], more: false, owner: OWNER }));
+    await focusWhenGone(more, network.release);
+    expect(document.activeElement).toBe(dayLine());
+    const box = screen.getByRole("textbox", { name: "Search everything you've saved" });
+    await user.type(box, "made-up{Enter}");
+    await network.answer();
+    expect(screen.getByRole("heading", { name: "No matches" })).toBeTruthy();
+    await user.clear(box);
+    await settle();
+    expect(dayLine().textContent).toBeTruthy();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("doesn't give the day's line focus when home was left before the answer, and is shown again", async () => {
+    const network = server(DAY, FAILED);
+    const user = userEvent.setup();
+    const at = (mode: "visible" | "hidden") =>
+      createElement(Activity, { mode } as ActivityProps, createElement(SaveProvider, null, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }))));
+    const view = render(at("visible"));
+    await user.click(button());
+    view.rerender(at("hidden"));
+    // As the browser does for a control that is no longer drawn.
+    (document.activeElement as HTMLElement).blur();
+    await network.answer();
+    view.rerender(at("visible"));
+    await settle();
+    expect(dayLine().hasAttribute("tabindex")).toBe(false);
+    expect(document.activeElement).not.toBe(dayLine());
   });
 
   it.each([

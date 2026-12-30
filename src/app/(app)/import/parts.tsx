@@ -281,7 +281,9 @@ export function Confirm({ open, heading, text, primary, secondary, safe, onPrima
   // Each confirmation's own: one sliding out can still be drawn as the next opens.
   const ids = { heading: useId(), text: useId() };
 
-  useEffect(() => {
+  // In a layout effect, so it has closed by the time the screen behind moves
+  // focus in its own: that page is inert until then (USE-251).
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

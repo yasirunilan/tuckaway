@@ -202,9 +202,11 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
 
   // Whether the sheet is open follows `open` and nothing else. Focus starts
   // on "Cancel", and goes where the opener says when the sheet closes, also
-  // when the browser closed the dialog before `open` turned false.
+  // when the browser closed the dialog before `open` turned false. In the
+  // task that draws the change: a sheet that closes is inert from then on, and
+  // a page shown again has focus nowhere (USE-399).
   const showing = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {

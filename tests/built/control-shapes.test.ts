@@ -33,7 +33,8 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   else in the sheet moves, and it comes back when the delete fails. A new
 //   token's sheet never has one;
 // - in every sheet with a close button, its cross is level with the heading's
-//   first line (USE-380).
+//   first line (USE-380), and beside it "Tuckaway" is whole on one line at
+//   320px with 200% text (USE-387).
 // 200% text is the root at 200%. Needs `pnpm build`, the local stack, and
 // Google Chrome or Chromium (README, "Checks").
 
@@ -507,6 +508,17 @@ const LEVEL = `(() => {
   };
 })()`;
 
+/** On how many lines the name stands in the open sheet's heading, the gap before the close button, and how far the sheet scrolls sideways. */
+const NAME = `(() => {
+  const heading = document.querySelector("dialog:modal h2");
+  const sheet = heading.closest("dialog");
+  const at = heading.firstChild.data.indexOf("Tuckaway");
+  const name = document.createRange();
+  name.setStart(heading.firstChild, at);
+  name.setEnd(heading.firstChild, at + "Tuckaway".length);
+  return { lines: name.getClientRects().length, gap: parseFloat(getComputedStyle(heading.parentElement).columnGap), sideways: sheet.scrollWidth - sheet.clientWidth };
+})()`;
+
 describe("the close button's cross is level with its heading's first line (USE-380)", () => {
   const LEVELS: Screen[] = [...SCREENS, { ...SCREENS[1], name: "a 320px phone, 200% text, light", theme: "light" }];
   let owner: SessionUser;
@@ -533,6 +545,25 @@ describe("the close button's cross is level with its heading's first line (USE-3
       expect(read.room, `${at}: from the heading's words to the button`).toBeGreaterThanOrEqual(0);
       await controlsHold(tab, at, 2);
     }
+  }
+
+  /** The name in the open sheet's heading is whole, with the gap that leaves it the room (USE-387). */
+  async function nameWhole(tab: ChromeTab) {
+    // No scrollbar takes room, and two pixels to each CSS pixel, so that the letters have the same widths on every system.
+    await tab.send("Emulation.setScrollbarsHidden", { hidden: true });
+    for (const [width, percent, theme, gap] of [
+      [320, 200, "light", 6],
+      [320, 200, "dark", 6],
+      [320, 100, "light", 12],
+      [360, 200, "light", 12],
+    ] as const) {
+      await tab.send("Emulation.setDeviceMetricsOverride", { width, height: HEIGHT, deviceScaleFactor: 2, mobile: true });
+      await tab.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }, { name: "prefers-reduced-motion", value: "reduce" }] });
+      await tab.run(`(document.documentElement.style.fontSize = "${percent}%", document.fonts.ready.then(() => new Promise((done) => setTimeout(() => done(true), 250))))`);
+      const at = `${width}px, ${percent}% text, ${theme}`;
+      expect({ at, ...((await tab.run(NAME)) as object) }).toEqual({ at, lines: 1, gap, sideways: 0 });
+    }
+    await tab.send("Emulation.setScrollbarsHidden", { hidden: false });
   }
 
   /** Each heading, the page it is on, when that page is ready, and what opens the sheet. */
@@ -582,6 +613,7 @@ describe("the close button's cross is level with its heading's first line (USE-3
     await press("Continue");
     const first = await key();
     await level(tab, "Add Tuckaway to your authenticator app");
+    await nameWhole(tab);
     await press("Next");
     await level(tab, "Enter the code from your app");
 

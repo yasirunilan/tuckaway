@@ -245,17 +245,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
   }, []);
 
-  // Whether the sheet is open follows the value and nothing else.
-  useEffect(() => {
+  // Whether the sheet is open follows the value and nothing else. In a layout
+  // effect, as the focus below is, which needs the dialog open or closed.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) element.showModal();
     else if (!open && element.open) element.close();
   }, [open]);
 
-  // Focus goes where the design says after each change, once the dialog has opened or closed.
+  // Focus goes where the design says after each change, once the dialog has
+  // opened or closed, in the task that draws the change: what had focus went
+  // with the view it was in, or with the sheet (USE-251).
   const focus = screen.focus;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus) return;
     if (focus.target === "tokens") return onSeeTokens();
     document.getElementById(FOCUS_IDS[focus.target])?.focus();
@@ -563,10 +566,11 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
 function Header({ title, onClose, disabled = false }: { title: string; onClose(): void; disabled?: boolean }) {
   return (
     // The close button keeps the design's 48px, and its gap 12px, at every text
-    // size: at 200% text and 320px the heading then has room for "Tuckaway".
+    // size, except below 360px: there the gap shrinks at large text, to 6px at
+    // 200%, so that the heading has room for "Tuckaway" (USE-387).
     // A word still too long for the line breaks at a syllable (HEADING), so
     // the button stays inside the sheet.
-    <div className={`${SHEET_HEADER} gap-[12px]`}>
+    <div className={`${SHEET_HEADER} gap-[12px] max-[360px]:gap-[clamp(6px,38px_-_1rem,12px)]`}>
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>
