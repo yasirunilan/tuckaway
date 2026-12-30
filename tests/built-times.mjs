@@ -2,10 +2,10 @@
 // split in tests/built-shards.mjs. From the vitest lines of the built-app
 // jobs' logs in run 51919925607, and for busy.test.ts, which has grown
 // since, in run 51930111021, both on 26 December 2026; for
-// sign-out-empties.test.ts, which has not run there yet, from a run on a
-// developer's computer. A file that isn't here counts as the average of the
-// files that are. CONTRIBUTING.md, "How the built-app tests are split", says
-// when to add an entry and when to bring them all up to date.
+// open-tabs.test.ts and sign-out-empties.test.ts, which have not run there
+// yet, from runs on a developer's computer. A file that isn't here counts as
+// the average of the files that are. CONTRIBUTING.md, "How the built-app tests
+// are split", says when to add an entry and when to bring them all up to date.
 
 /** @type {Record<string, number>} */
 export const builtSeconds = {
@@ -28,6 +28,7 @@ export const builtSeconds = {
   "tests/built/import-minute.test.ts": 2,
   "tests/built/live-rows.test.ts": 69,
   "tests/built/lost-app.test.ts": 2,
+  "tests/built/open-tabs.test.ts": 220,
   "tests/built/page-change.test.ts": 221,
   "tests/built/page-policy.test.ts": 49,
   "tests/built/play-test-notice.test.ts": 4,

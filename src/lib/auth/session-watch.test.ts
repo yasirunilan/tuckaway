@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { checkSession, checkWhileVisible, sessionVerifier, VISIBLE_CHECK_MS, type SessionAnswer as Answer } from "./session-watch";
+import { checkSession, checkWhileVisible, isWatched, seenSoFar, sessionVerifier, VISIBLE_CHECK_MS, type SessionAnswer as Answer } from "./session-watch";
 
 /** A check whose answers the test hands out one at a time. */
 function heldCheck() {
@@ -123,6 +123,102 @@ describe("sessionVerifier", () => {
     await verifier.verify();
     await verifier.verify();
     expect(check).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("sessionVerifier's onSettled", () => {
+  it("is called when the session is the same, and when there is no usable answer", async () => {
+    for (const answer of ["same", "unknown"] as const) {
+      const onSettled = vi.fn();
+      await sessionVerifier(async () => answer, vi.fn(), onSettled).verify();
+      expect(onSettled).toHaveBeenCalledExactlyOnceWith(answer);
+    }
+  });
+
+  it("is not called when the session changed or ended", async () => {
+    for (const answer of ["changed", "ended"] as const) {
+      const onSettled = vi.fn();
+      const verifier = sessionVerifier(async () => answer, vi.fn(), onSettled);
+      await verifier.verify();
+      await verifier.verify();
+      expect(onSettled, answer).not.toHaveBeenCalled();
+    }
+  });
+
+  it("waits for the last answer when there was more than one request", async () => {
+    const { check, answer } = heldCheck();
+    const onSettled = vi.fn();
+    const verifier = sessionVerifier(check, vi.fn(), onSettled);
+    const first = verifier.verify();
+    void verifier.verify();
+    await answer("unknown");
+    expect(onSettled).not.toHaveBeenCalled();
+    await answer("same");
+    await first;
+    expect(onSettled).toHaveBeenCalledExactlyOnceWith("same");
+  });
+
+  it("is not called once stopped, with an answer already on its way", async () => {
+    const { check, answer } = heldCheck();
+    const onSettled = vi.fn();
+    const verifier = sessionVerifier(check, vi.fn(), onSettled);
+    const first = verifier.verify();
+    verifier.stop();
+    await answer("same");
+    await first;
+    expect(onSettled).not.toHaveBeenCalled();
+  });
+});
+
+describe("sessionVerifier's outdate", () => {
+  it("has the answer on its way asked for once more", async () => {
+    const { check, answer } = heldCheck();
+    const onChanged = vi.fn();
+    const onSettled = vi.fn();
+    const verifier = sessionVerifier(check, onChanged, onSettled);
+    const first = verifier.verify();
+    verifier.outdate();
+    expect(check).toHaveBeenCalledOnce();
+    await answer("same");
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(onSettled).not.toHaveBeenCalled();
+    await answer("changed");
+    await first;
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing when no answer is on its way, then or later", async () => {
+    const check = vi.fn(async (): Promise<Answer> => "same");
+    const verifier = sessionVerifier(check, vi.fn());
+    verifier.outdate();
+    expect(check).not.toHaveBeenCalled();
+    await verifier.verify();
+    expect(check).toHaveBeenCalledOnce();
+  });
+});
+
+describe("isWatched", () => {
+  it("leaves export, import and share to their own rules, and no other page", () => {
+    for (const path of ["/export", "/import", "/share"]) expect(isWatched(path), path).toBe(false);
+    for (const path of ["/", "/settings", "/delete-account", "/guide", "/items/0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a", "/items/share"]) expect(isWatched(path), path).toBe(true);
+  });
+});
+
+describe("seenSoFar", () => {
+  const record = (...names: string[]) => names.map((name) => ({ name }));
+
+  it("takes the browser's record of the page since it began to load, and how it is now", () => {
+    expect(seenSoFar("visible", record("visible"))).toEqual({ shown: true, behind: false });
+    expect(seenSoFar("hidden", record("hidden"))).toEqual({ shown: false, behind: true });
+    expect(seenSoFar("visible", record("hidden", "visible"))).toEqual({ shown: true, behind: true });
+    expect(seenSoFar("hidden", record("hidden", "visible", "hidden"))).toEqual({ shown: true, behind: true });
+    // The record can be a moment behind the page.
+    expect(seenSoFar("visible", record("hidden"))).toEqual({ shown: true, behind: true });
+  });
+
+  it("goes by how it is now where the browser keeps no record", () => {
+    expect(seenSoFar("visible", [])).toEqual({ shown: true, behind: false });
+    expect(seenSoFar("hidden", [])).toEqual({ shown: false, behind: true });
   });
 });
 
