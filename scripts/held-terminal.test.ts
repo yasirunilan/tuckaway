@@ -228,8 +228,7 @@ print(json.dumps({"screen": out.decode("utf8", "replace").replace("\\r\\n", "\\n
 
 type Step = { after: string; type?: string; listed?: string[] };
 
-// Each starts python, bash and Node, so a busy computer gets more than the usual 5 seconds.
-describe("in a real terminal", { timeout: 30_000 }, () => {
+describe("in a real terminal", () => {
   const folders: string[] = [];
   afterEach(() => {
     for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });

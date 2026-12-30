@@ -73,6 +73,15 @@ const HEADINGS = read(NOTES)
   .join("\n");
 const hasNote = (issue: string) => new RegExp(String.raw`\b${issue}\b`).test(HEADINGS);
 
+/** One sentence for each heading in the README's `text`, outside code blocks, that starts with an issue number, as an upgrade note's does. */
+function misplacedNotes(text: string): string[] {
+  let fenced = false;
+  return text.split("\n").flatMap((line) => {
+    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
+    return !fenced && /^#{1,6}\s+[^\p{L}\p{N}]*USE-\d/iu.test(line) ? [`"${line}" in README.md is an upgrade note: it belongs in ${NOTES}.`] : [];
+  });
+}
+
 describe("the links to the README and the upgrade notes", () => {
   it("each lead to a document and a heading that are there", () => {
     // Positive case, so the test can't pass on documents it read nothing of.
@@ -123,5 +132,20 @@ describe("the upgrade notes that a document, a comment, a test or a migration na
     expect(named('USE-222\'s [upgrade note](UPGRADE_NOTES.md), step 3; ("USE-170 and USE-165" in the [upgrade notes](UPGRADE_NOTES.md))')).toEqual(["USE-222", "USE-170"]);
     expect(hasNote("USE-222")).toBe(true);
     expect(hasNote("USE-22")).toBe(false);
+  });
+});
+
+describe("a new upgrade note", () => {
+  it("is written into the upgrade notes, not into the README", () => {
+    expect(misplacedNotes(read("README.md"))).toEqual([]);
+  });
+
+  it("is found in the README by its heading, and nothing else is", () => {
+    // Every note there is would be found.
+    const headings = HEADINGS.split("\n");
+    expect(headings.length).toBeGreaterThan(5);
+    expect(misplacedNotes(HEADINGS)).toHaveLength(headings.length);
+    expect(misplacedNotes("## Upgrade notes\n\n### USE-123: what changed\n\n1. Push.\n")).toEqual(['"### USE-123: what changed" in README.md is an upgrade note: it belongs in docs/UPGRADE_NOTES.md.']);
+    expect(misplacedNotes("### Backups (USE-47)\n\nUSE-123: said in a sentence.\n\n```sh\n# USE-123: a comment\n```\n")).toEqual([]);
   });
 });

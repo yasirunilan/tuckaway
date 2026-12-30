@@ -8,8 +8,8 @@
 // check only when this script answers `false` for it.
 //
 // It reads the runner's GITHUB_* variables, and BASE_SHA and HEAD_SHA for a
-// pull request. It writes `code` and `database` to GITHUB_OUTPUT, and the
-// reasons to the run's summary page. File names go to the summary only, never
+// pull request. It writes `code`, `database` and `built` to GITHUB_OUTPUT, and
+// the reasons to the run's summary page. File names go to the summary only, never
 // to the log. The rules are tested by scripts/ci-plan.test.ts.
 //
 // CI plans a pull request with main's copy of this file, run on its own from a
@@ -35,38 +35,52 @@ const TESTED = [
   /^(babel\.config\.[a-z]+|\.babelrc(\.[a-z]+)?|postcss\.config\.[a-z]+|\.postcssrc(\.[a-z]+)?|\.browserslistrc|browserslist)$/,
   /^\.env(\.(local|development|production|test)(\.local)?)?$/,
 ];
-// Documentation: Markdown, docs/ and the issue templates...
-const DOCS = /\.md$|^docs\/|^\.github\/ISSUE_TEMPLATE\//;
+// The documents that a unit or database test reads, pictures included, and no
+// built-app test (USE-292). tests/documents.test.ts fails when a test starts to
+// read one that isn't here, or a built-app test any.
+const READ = /^((README|CONTRIBUTING|SECURITY)\.md$|docs\/)/;
+// Documentation that no test reads: other Markdown and the issue templates...
+const DOCS = /\.md$|^\.github\/ISSUE_TEMPLATE\//;
 // ...but never a file that lint and the type check read, wherever it is.
 const LINTED = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
-/** What a changed file asks for: "tested" (every check), "code" (all but the database tests) or "docs" (none). */
+/** What a changed file asks for: "tested" (every check), "read" (all but the built-app tests), "code" (all but the database and built-app tests) or "docs" (none). */
 export function kindOf(file) {
   // The tested folders come first, so Markdown in them counts as tested.
   if (TESTED.some((rule) => rule.test(file))) return "tested";
+  if (READ.test(file)) return "read";
   if (DOCS.test(file) && !LINTED.test(file)) return "docs";
   return "code";
 }
 
 /** Every check runs. */
 function everything(why, warning = false) {
-  return { code: true, database: true, whyCode: why, whyDatabase: why, warning, files: [] };
+  return { code: true, database: true, built: true, whyCode: why, whyDatabase: why, whyBuilt: why, warning, files: [] };
+}
+
+/** Only the secret scan runs. */
+function nothing(why, files) {
+  return { code: false, database: false, built: false, whyCode: why, whyDatabase: why, whyBuilt: why, warning: false, files };
 }
 
 /** The plan for a list of changed files, in a repository without symlinks. */
 export function decide(changed) {
   if (changed.length === 0) return everything("No changed file was found, so every check runs to be safe.");
   const files = changed.map((file) => ({ file, kind: kindOf(file) }));
-  const notDocs = files.filter(({ kind }) => kind !== "docs").length;
-  const tested = files.filter(({ kind }) => kind === "tested").length;
-  if (notDocs === 0) {
-    return { code: false, database: false, whyCode: "Only documentation changed.", whyDatabase: "Only documentation changed.", warning: false, files };
-  }
+  const count = (...kinds) => files.filter(({ kind }) => kinds.includes(kind)).length;
+  const code = files.length - count("docs");
+  const database = count("tested", "read");
+  const built = count("tested");
+  if (code === 0) return nothing("Only documentation that no test reads changed.", files);
+  const read = count("read") > 0 ? ", or documents that a test reads" : "";
+  const why = (number, or = "") => (number > 0 ? `Changed files they depend on${or}: ${number}.` : "No changed file is one they depend on.");
   return {
     code: true,
-    database: tested > 0,
-    whyCode: `Changed files that are not documentation: ${notDocs} of ${files.length}.`,
-    whyDatabase: tested > 0 ? `Changed files they depend on: ${tested}.` : "No changed file is one they depend on.",
+    database: database > 0,
+    built: built > 0,
+    whyCode: `Changed files that lint, the type check, a test or the build can read: ${code} of ${files.length}.`,
+    whyDatabase: why(database, read),
+    whyBuilt: why(built),
     warning: false,
     files,
   };
@@ -142,8 +156,7 @@ export async function pushPlan(git, sha, api, { attempts = 3, wait = (ms) => new
     const branchTree = (await api(`git/commits/${pull.head.sha}`)).tree.sha;
     const tree = git(["rev-parse", `${sha}^{tree}`]).trim();
     if (tree === branchTree) {
-      const why = `A push to main from #${pull.number}, with the same files as its branch. Its pull request ran the checks they needed.`;
-      return { code: false, database: false, whyCode: why, whyDatabase: why, warning: false, files: [] };
+      return nothing(`A push to main from #${pull.number}, with the same files as its branch. Its pull request ran the checks they needed.`, []);
     }
     return everything(`The files on main differ from the branch of #${pull.number}, which did not contain main when it was merged, so every check runs.`);
   } catch {
@@ -178,22 +191,32 @@ const runs = (yes) => (yes ? "runs" : "skipped");
 // would break out of it.
 const shown = (file) => file.replace(/[\p{Cc}`]/gu, "?");
 const LISTED = 500;
+const NAMED = 3;
+
+/** The reason for a check in the summary's table, with the first files behind it. A | would end the table's cell. */
+function because(why, files) {
+  if (files.length === 0) return why;
+  const names = files.slice(0, NAMED).map(({ file }) => `\`${shown(file).replaceAll("|", "?")}\``);
+  return `${why} ${names.join(", ")}${files.length > NAMED ? ` and ${files.length - NAMED} more` : ""}`;
+}
 
 /** The summary page's text for a plan. */
 export function summary(plan) {
+  const of = (...kinds) => plan.files.filter(({ kind }) => kinds.includes(kind));
   const lines = [
     "### What this run checks",
     "",
     "| Check | This run | Why |",
     "|---|---|---|",
     "| Secret scan of the full history | runs | Every run. |",
-    `| Lint, type check, unit tests, build | ${runs(plan.code)} | ${plan.whyCode} |`,
-    `| \`test:db\` and \`test:built\`, against a local Supabase | ${runs(plan.database)} | ${plan.whyDatabase} |`,
+    `| Lint, type check, unit tests, build | ${runs(plan.code)} | ${because(plan.whyCode, of("tested", "read", "code"))} |`,
+    `| Database tests (\`test:db\`), against a local Supabase | ${runs(plan.database)} | ${because(plan.whyDatabase, of("tested", "read"))} |`,
+    `| Built-app tests (\`test:built\`), against a local Supabase | ${runs(plan.built)} | ${because(plan.whyBuilt, of("tested"))} |`,
   ];
   if (plan.files.length > 0) {
     lines.push(
       "",
-      `<details><summary>Changed files: ${plan.files.length} (docs: documentation only; tested: a file test:db and test:built depend on)</summary>`,
+      `<details><summary>Changed files: ${plan.files.length} (docs: documentation that no test reads; code: lint, the type check, the unit tests or the build can read it; read: a document that a test reads, so all but the built-app tests run; tested: a file that every test can depend on)</summary>`,
       "",
       "```",
       ...plan.files.slice(0, LISTED).map(({ file, kind }) => `${kind.padEnd(7)} ${shown(file)}`),
@@ -213,16 +236,18 @@ export async function main(env = process.env, cwd = process.cwd()) {
   else if (env.GITHUB_EVENT_NAME === "push") plan = await pushPlan(git, env.GITHUB_SHA, githubApi(env));
   else plan = everything(`This workflow does not expect a "${env.GITHUB_EVENT_NAME}" event, so every check runs.`, true);
 
-  const outputs = `code=${plan.code}\ndatabase=${plan.database}\n`;
+  const outputs = `code=${plan.code}\ndatabase=${plan.database}\nbuilt=${plan.built}\n`;
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, outputs);
   else process.stdout.write(outputs);
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, summary(plan));
 
   console.log(`Lint, type check, unit tests, build: ${runs(plan.code)}. ${plan.whyCode}`);
-  console.log(`test:db and test:built: ${runs(plan.database)}. ${plan.whyDatabase}`);
+  console.log(`test:db: ${runs(plan.database)}. ${plan.whyDatabase}`);
+  console.log(`test:built: ${runs(plan.built)}. ${plan.whyBuilt}`);
   if (plan.warning) console.log(`::warning title=Every check runs::${plan.whyCode}`);
   else if (!plan.code) console.log(`::notice title=Only the secret scan runs::${plan.whyCode}`);
   else if (!plan.database) console.log(`::notice title=Database tests skipped::test:db and test:built are skipped. ${plan.whyDatabase}`);
+  else if (!plan.built) console.log(`::notice title=Built-app tests skipped::test:built is skipped. ${plan.whyBuilt}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
