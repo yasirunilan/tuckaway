@@ -34,8 +34,20 @@ const plan = {
 };
 
 const page = (mode: "visible" | "hidden") => createElement(SaveProvider, null, createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })));
+// The app's own header, whose links ask before leaving an export.
+const withHeader = (mode: "visible" | "hidden") =>
+  createElement(
+    SaveProvider,
+    null,
+    createElement("header", null, createElement("a", { href: "/settings" }, "Back")),
+    createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })),
+  );
 const region = () => document.querySelector<HTMLElement>('p[role="status"]')!;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** The same for long enough to hear what a live region says: in steps, so that each text is drawn. */
+async function listen(ms: number) {
+  for (let passed = 0; passed < ms; passed += 250) await settle(250);
+}
 
 /** Lets time pass, a little at a time, until `check` holds or 3 seconds are up. */
 async function until(check: () => boolean) {
@@ -72,9 +84,9 @@ describe("the export page, left and shown again", () => {
     expect(ready).toMatch(/^Ready to export: 3 items/);
 
     // Left while those words still hold the region, and shown again: it counts afresh.
+    const texts = heard(region());
     view.rerender(page("hidden"));
     await settle();
-    const texts = heard(region());
     view.rerender(page("visible"));
     await until(() => texts.at(-1) === ready);
     expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
@@ -113,21 +125,25 @@ describe("the export page, left and shown again", () => {
   });
 
   it("shown again, no longer holds the alert of what went wrong before it counted afresh", async () => {
-    const alert = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+    // The failed count's own alert, which says it 2 seconds after it shows (USE-392).
+    const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join("");
     let failing = true;
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/export") return failing ? new Response(null, { status: 500 }) : Response.json(plan);
       throw new Error(`unexpected request ${String(input)}`);
     });
     const view = render(page("visible"));
-    await until(() => alert().textContent !== "");
+    await until(() => alerts() !== "");
+    expect(alerts()).toMatch(/^Couldn't count what you've saved\./);
 
     view.rerender(page("hidden"));
     await settle();
     failing = false;
     view.rerender(page("visible"));
     await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
-    expect(alert().textContent).toBe("");
+    expect(alerts()).toBe("");
+    await settle(5000);
+    expect(alerts()).toBe("");
   });
 
   // Design review, fix round 2: a state with a heading of its own, such as a
@@ -166,15 +182,6 @@ describe("the export page, left and shown again", () => {
 // "Leave" was for the build it left: shown again, the page counts afresh and
 // asks again.
 describe("the export page, shown again after the app's own 'Leave'", () => {
-  // The app's own header, whose links ask before leaving an export.
-  const withHeader = (mode: "visible" | "hidden") =>
-    createElement(
-      SaveProvider,
-      null,
-      createElement("header", null, createElement("a", { href: "/settings" }, "Back")),
-      createElement(Activity, { mode } as ActivityProps, createElement(ExportScreen, { owner: OWNER })),
-    );
-
   /** The tab is closed: true when the page asks first. */
   function closeTab(): boolean {
     const event = new Event("beforeunload", { cancelable: true });
@@ -357,11 +364,11 @@ describe("the export page while Tuckaway is busy", () => {
 });
 
 // USE-226, B36: the count before the export starts. The busy line in place of
-// the counting line, with "Try again", announced once from the alert; a plain
+// the counting line, with "Try again", announced once from an alert; a plain
 // 503 keeps today's words. Counting never tries again by itself.
 describe("counting while Tuckaway is busy (USE-226)", () => {
   it("shows B36 in the Notice look with Try again, never counts again by itself, and a plain 503 keeps today's words", async () => {
-    const alert = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+    const alerts = () => [...document.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join("");
     let answer = () => sessionBusyResponse();
     vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
       if (String(input) === "/api/export") return answer();
@@ -374,9 +381,10 @@ describe("counting while Tuckaway is busy (USE-226)", () => {
     expect(line.className).not.toContain("text-danger");
     expect(line.hasAttribute("data-fade-in")).toBe(true);
     expect(line.querySelector("svg path")?.getAttribute("d")).toBe("M10 6v4l2.5 1.5");
-    // Announced once, from the page's alert region, as the count's other failures are.
-    await until(() => alert().textContent !== "");
-    expect(alert().textContent).toBe(BUSY_EXPORT_COUNT_TEXT);
+    // Announced once, 2 seconds after it shows, as the count's other failures are (USE-392).
+    expect(alerts()).toBe("");
+    await until(() => alerts() !== "");
+    expect(alerts()).toBe(BUSY_EXPORT_COUNT_TEXT);
     const asked = vi.mocked(fetch).mock.calls.length;
     await settle(5 * 60_000);
     expect(vi.mocked(fetch).mock.calls.length).toBe(asked);
@@ -658,5 +666,263 @@ describe("the export page moves focus in the task that draws the change (USE-251
     await until(() => !building.isConnected);
     expect(h1().textContent).toBe("Download everything");
     expect(document.activeElement).toBe(h1());
+  });
+});
+
+// USE-253, docs/DESIGN.md, "A heading that takes focus is read once". Focus
+// goes to the heading, which a screen reader reads with the paragraph that
+// describes it, so an alert with the same words would be heard as well.
+describe("an export that stops is read once, from its heading (USE-253)", () => {
+  const IMAGE = "00000000-0000-4000-8000-000000000002";
+  const note = { id: "00000000-0000-4000-8000-000000000001", kind: "note", status: "ready", createdAt: plan.asOf, updatedAt: plan.asOf, url: null, finalUrl: null, sharedTitle: null, unreadable: false, note: "a made-up note", analyze: false, description: null, edited: null };
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  /** What describes the heading, as a screen reader reads it with the heading. */
+  const description = () => (h1().getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+  const alertRegion = () => document.querySelector<HTMLElement>('p[role="alert"]')!;
+  let answers: { plan: object; items: () => Response; links: () => Response };
+
+  beforeEach(() => {
+    answers = {
+      plan: { ...plan, items: 1 },
+      items: () => Response.json({ items: [note], nextCursor: null, owner: OWNER }),
+      links: () => Response.json({ error: "export_limit", allowance: { cap: 200, today: "2026-12-10", week: [{ day: "2026-12-10", images: 200 }] } }, { status: 429 }),
+    };
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(answers.plan);
+      if (url.startsWith("/api/export/items")) return answers.items();
+      if (url === "/api/export/links") return answers.links();
+      if (url === "/api/session") return new Response(null, { status: 204 });
+      throw new Error(`unexpected request ${url}`);
+    });
+  });
+
+  async function start(tree = page("visible")) {
+    render(tree);
+    await until(() => screen.queryByRole("button", { name: "Start export" }) !== null);
+    // Until "Ready to export: …" has been said, with nothing waiting after it.
+    await listen(2000);
+    const heardThere = { alerts: heard(alertRegion()), statuses: heard(region()) };
+    act(() => screen.getByRole("button", { name: "Start export" }).click());
+    return heardThere;
+  }
+
+  const withImage = { ...plan, items: 1, images: 1, bytes: 1000, parts: [{ number: 1, bytes: 1000, images: [{ id: IMAGE, bytes: 1000 }] }] };
+  // The last: what the status said before the heading took focus. An export that stops at once never says that it started.
+  const STOPS: [string, () => void, string, RegExp, string[]][] = [
+    ["at the weekly image limit", () => (answers.plan = withImage), "Weekly image limit reached", /^Nothing has been saved yet\. .*Then start the export again; it begins from part 1\.$/, []],
+    ["for the day", () => (answers.items = () => Response.json({ error: "slow_down", retryAfter: 6 * 60 * 60 }, { status: 429, headers: { "retry-after": String(6 * 60 * 60) } })), "Export stopped for today", /^Nothing was saved\. You've reached today's limit for exporting\./, []],
+    ["after an error on our side", () => (answers.items = () => new Response(null, { status: 500 })), "Export stopped", /^Something went wrong on our side while building your export\.$/, ["Export started."]],
+    ["signed out", () => (answers.items = () => Response.json({ error: "signed_out" }, { status: 401 })), "You've been signed out", /^Nothing was saved\. Sign in again, then start the export again\.$/, []],
+    ["signed in to another account", () => (answers.items = () => Response.json({ error: "account_changed" }, { status: 409 })), "Export stopped", /^This tab is signed in to a different account now\./, []],
+  ];
+
+  it.each(STOPS)("%s: focus moves to a new heading, described by its paragraph, and nothing is said after it", async (_why, set, words, paragraph, saidBefore) => {
+    set();
+    const { alerts, statuses } = await start();
+    const before = h1();
+    for (let waited = 0; waited < 60_000 && h1().textContent !== words; waited += 500) await settle(500);
+    expect(h1().textContent).toBe(words);
+    expect(document.activeElement).toBe(h1());
+    // Focus may be on the building state's heading: a screen reader hears of it only as it moves to another element.
+    expect(before.isConnected).toBe(false);
+    expect(description()).toMatch(paragraph);
+    await listen(10_000);
+    expect(alerts.filter(Boolean)).toEqual([]);
+    expect(statuses.filter(Boolean)).toEqual(saidBefore);
+  });
+
+  it.each(STOPS)("%s while a question is open: 'Export started.', which waited behind it, isn't said after the heading", async (_why, set, words) => {
+    set();
+    const { alerts, statuses } = await start();
+    act(() => screen.getByRole("button", { name: "Cancel export" }).click());
+    for (let waited = 0; waited < 60_000 && h1().textContent !== words; waited += 500) await settle(500);
+    expect(h1().textContent).toBe(words);
+    await listen(10_000);
+    expect(statuses.filter(Boolean)).toEqual([]);
+    expect(alerts.filter(Boolean)).toEqual([]);
+  });
+
+  /** Sent to the downloads: Done. */
+  async function done() {
+    const texts = await start();
+    await until(() => screen.queryByRole("button", { name: "Save export" }) !== null);
+    await listen(5000);
+    texts.statuses.length = 0;
+    act(() => screen.getByRole("button", { name: "Save export" }).click());
+    await until(() => h1().textContent === "Export finished");
+    expect(h1().textContent).toBe("Export finished");
+    await listen(5000);
+    return texts;
+  }
+
+  it("Done says no status when it would only repeat the heading, whose paragraph, with file names, isn't read out", async () => {
+    const { statuses, alerts } = await done();
+    expect(statuses.filter(Boolean)).toEqual([]);
+    expect(alerts.filter(Boolean)).toEqual([]);
+    expect(h1().hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("Done says what couldn't be included", async () => {
+    answers.plan = { ...plan, items: 1, missingIds: [IMAGE] };
+    const { statuses } = await done();
+    expect(statuses.filter(Boolean)).toEqual(["Export finished. 1 image couldn't be included."]);
+  });
+
+  // TalkBack read "Export started." once more after "Stop export", because
+  // the region still held it as the page came back from behind the question.
+  it("'Stop export' is followed by nothing that was said before it", async () => {
+    // The items never come: the build goes on until it is stopped.
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === "/api/export") return Response.json(answers.plan);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    });
+    const { statuses } = await start();
+    await until(() => region().textContent === "Export started.");
+    expect(region().textContent).toBe("Export started.");
+    act(() => screen.getByRole("button", { name: "Cancel export" }).click());
+    expect(region().textContent).toBe("");
+    await listen(3000);
+    statuses.length = 0;
+    act(() => screen.getByRole("button", { name: "Stop export" }).click());
+    await until(() => region().textContent !== "");
+    await listen(5000);
+    expect(statuses.filter(Boolean)).toEqual(["Ready to export: 1 item and 0 images, in one file."]);
+  });
+
+  // A part got ready while the question was open. Its words wait until the
+  // question closes, and aren't true any more once the export is stopped or left.
+  it.each<[string, () => HTMLElement, string[]]>([
+    ["Stop export", () => screen.getByRole("button", { name: "Cancel export" }), ["Ready to export: 1 item and 0 images, in one file."]],
+    ["Leave", () => screen.getByRole("link", { name: "Back" }), []],
+  ])("'%s' drops what waited behind the question", async (answer, asks, after) => {
+    let answerItems: (response: Response) => void = () => {};
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(answers.plan);
+      if (url.startsWith("/api/export/items")) return new Promise<Response>((resolve) => (answerItems = resolve));
+      throw new Error(`unexpected request ${url}`);
+    });
+    const { statuses } = await start(withHeader("visible"));
+    await until(() => region().textContent === "Export started.");
+    act(() => asks().click());
+    statuses.length = 0;
+    await act(async () => answerItems(answers.items()));
+    await until(() => screen.queryByRole("button", { name: "Save export", hidden: true }) !== null);
+    expect(screen.queryByRole("button", { name: "Save export", hidden: true })).not.toBeNull();
+    await listen(3000);
+    expect(statuses.filter(Boolean)).toEqual([]);
+    act(() => screen.getByRole("button", { name: answer }).click());
+    await until(() => region().textContent !== "");
+    await listen(8000);
+    expect(statuses.filter(Boolean)).toEqual(after);
+  });
+
+  // The question is still open when the tab turns out to be signed out. "Your
+  // export is ready to save." waited behind it, and isn't true any more.
+  it.each<[string, Response, string]>([
+    ["signed out", Response.json({ error: "signed_out" }, { status: 401 }), "You've been signed out"],
+    ["signed in to another account", Response.json({ error: "account_changed" }, { status: 409 }), "Export stopped"],
+  ])("%s while a question is open: what waited behind it isn't said after the heading", async (_why, session, words) => {
+    let answerItems: (response: Response) => void = () => {};
+    let checked = new Response(null, { status: 204 });
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/export") return Response.json(answers.plan);
+      if (url.startsWith("/api/export/items")) return new Promise<Response>((resolve) => (answerItems = resolve));
+      if (url === "/api/session") return checked.clone();
+      throw new Error(`unexpected request ${url}`);
+    });
+    const { alerts, statuses } = await start();
+    await until(() => region().textContent === "Export started.");
+    act(() => screen.getByRole("button", { name: "Cancel export" }).click());
+    await act(async () => answerItems(answers.items()));
+    await listen(3000);
+    expect(screen.queryByRole("button", { name: "Save export", hidden: true })).not.toBeNull();
+    statuses.length = 0;
+    checked = session;
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await until(() => h1().textContent === words);
+    expect(h1().textContent).toBe(words);
+    await listen(10_000);
+    expect(statuses.filter(Boolean)).toEqual([]);
+    expect(alerts.filter(Boolean)).toEqual([]);
+  });
+});
+
+// USE-392. TalkBack drops what is waiting to be said as it lands on what took
+// focus, so a count that failed again is said once it has landed, and the
+// first press of "Try again" must move focus to an element that it hasn't
+// been told of yet.
+describe('"Try again" after a count that failed, and what is said (USE-392)', () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  const FAILED = "Couldn't count what you've saved. Something went wrong on our side. Try again.";
+  /** What the page's alerts hold now. */
+  const said = () => [...document.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join("");
+  let waiting: ((response: Response) => void)[];
+  const answer = (response: Response) => act(async () => waiting.shift()!(response));
+
+  beforeEach(async () => {
+    waiting = [];
+    vi.mocked(fetch).mockImplementation(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    render(page("visible"));
+    await settle();
+    await answer(Response.json({ error: "unavailable" }, { status: 503 }));
+    await until(() => screen.queryByRole("button", { name: "Try again" }) !== null);
+    // Past what the count on arrival says.
+    await listen(5000);
+  });
+
+  it("the first press moves focus to a heading other than the one that had it on arrival", async () => {
+    const onArrival = h1();
+    const button = screen.getByRole("button", { name: "Try again" });
+    act(() => button.focus());
+    act(() => button.click());
+    expect(onArrival.isConnected).toBe(false);
+    expect(h1().textContent).toBe("Download everything");
+    expect(document.activeElement).toBe(h1());
+    // The same one once it has counted: focus isn't lost with it.
+    const counting = h1();
+    await answer(Response.json(plan));
+    expect(screen.getByRole("button", { name: "Start export" })).toBeTruthy();
+    expect(h1()).toBe(counting);
+    expect(document.activeElement).toBe(counting);
+  });
+
+  it("a press that left focus on the heading moves it to the new one, and another failure to the button", async () => {
+    const onArrival = h1();
+    expect(document.activeElement).toBe(onArrival);
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    expect(onArrival.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1());
+    await answer(Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+  });
+
+  it("focus moved elsewhere before the press stays there", async () => {
+    const other = document.body.appendChild(document.createElement("button"));
+    act(() => other.focus());
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    expect(document.activeElement).toBe(other);
+    await answer(Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it("another failure is said once, 2 seconds after it shows, when focus is back on the button", async () => {
+    const button = screen.getByRole("button", { name: "Try again" });
+    act(() => button.focus());
+    act(() => button.click());
+    await answer(Response.json({ error: "unavailable" }, { status: 503 }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByText(FAILED).closest('[role="alert"]')).toBeNull();
+    await settle(1900);
+    expect(said()).toBe("");
+    await settle(200);
+    expect(said()).toBe(FAILED);
+    await settle(1500);
+    expect(said()).toBe("");
+    await listen(60_000);
+    expect(said()).toBe("");
   });
 });

@@ -83,6 +83,7 @@ function harness(answer: (save: ImageSave, attempt: number) => SaveResult = () =
         });
       }),
     sleep: async (ms) => void sleeps.push(ms),
+    recorded: async () => {},
   };
   return {
     deps,
@@ -572,6 +573,7 @@ describe("the import driver leaving room in each minute (USE-194)", () => {
         sleeps.push(ms);
         return stood.sleep(ms);
       },
+      recorded: async () => {},
     };
     createDriver(store, files, deps).start();
     return { store, sleeps };

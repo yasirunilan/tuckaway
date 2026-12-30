@@ -20,14 +20,15 @@ export const REGION_GAP_MS = 50;
  * by hiding is said on coming back. One said with `lasting` false is dropped
  * instead: it is only true of the showing it was said in (USE-303).
  *
- * Home alone gives `held`: whether a sheet is open over it, which makes the
- * rest of home inert. A text waits then too. For `REGION_HOLD_MS` after it is
- * no longer held every text waits, also one that first comes in that time:
- * what the sheet said as it closed, such as "Saved.", is heard first
- * (USE-336), and TalkBack, landing on the Save button, drops nothing
- * (USE-359). Home's region is also emptied as a sheet opens and as home is
- * left, because a screen reader reads again what it still holds when the
- * sheet closes, or home is shown.
+ * `held` says whether a sheet is open over the page, which makes the rest of
+ * it inert. Home gives it, and so do import and export for their status and
+ * the questions they ask (USE-253). A text waits then too. For
+ * `REGION_HOLD_MS` after it is no longer held every text waits, also one that
+ * first comes in that time: what the sheet said as it closed, such as
+ * "Saved.", is heard first (USE-336), and TalkBack, landing on the Save
+ * button, drops nothing (USE-359). A region given `held` is also emptied as a
+ * sheet opens and as the page is left, because a screen reader reads again
+ * what it still holds when the sheet closes, or the page is shown.
  */
 export function useRegion(held?: boolean): [string, (text: string, lasting?: boolean) => void, () => void] {
   const [text, setText] = useState("");

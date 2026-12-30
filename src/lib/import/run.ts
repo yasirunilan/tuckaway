@@ -52,6 +52,14 @@ export type DriverDeps = {
    * waits again and the lane stops; uploads already on their way finish.
    */
   mayUpload(): boolean;
+  /**
+   * Resolves once this device's record holds every save counted so far, or
+   * at once when nothing may be written (USE-155). A lane waits for it before
+   * it takes a file, so the record is never behind by more than the files on
+   * their way, one a lane. Never rejects, and never waits for good: a store
+   * that hangs doesn't stop the import.
+   */
+  recorded(): Promise<void>;
 };
 
 export const LANES = 2;
@@ -136,7 +144,10 @@ export function createDriver(store: ImportStore, files: readonly (Blob | null)[]
   }
 
   async function lane(): Promise<void> {
-    for (let index = next(); running() && index >= 0; index = next()) {
+    for (;;) {
+      await deps.recorded();
+      const index = next();
+      if (!running() || index < 0) return;
       const file = files[index];
       if (!file) return;
       store.dispatch({ type: "preparing", index });

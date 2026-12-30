@@ -1137,7 +1137,7 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 * **The error on screen is the field's description** from the moment it shows, and isn't an alert itself. The field doesn't name it with `aria-errormessage`: TalkBack then said it up to three times for one press.
 * **Two fields refused at once** say their errors one after the other, in the page's order.
 * **The same goes for** the checkbox, and for every field built as the Text field, such as the edit sheet's title and add fields.
-* **Only a field's error waits.** A notice, a refusal and an answer that is no error are said when they show, from the field's alert region. So is a message in an error area.
+* **Only a field's error waits.** A notice, a refusal and an answer that is no error are said when they show, from the field's alert region. So is a message in an error area. The one exception is a message whose answer moves focus to "Try again" or "Sign in again" in Settings, on the import or export page, or under the item page's picture (USE-392, **"Try again" for something that couldn't be read**, below).
 
 **Search box.** A text field drawn as a full pill, 3.5rem (56px) tall, with a 20px magnifier icon on the left and, once it holds text, a round 48px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
@@ -1196,7 +1196,8 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 * **While it waits.** Where "Try again" stays, marked busy, it keeps focus, as a **Busy button** does. Where something else takes its place, focus goes to the heading of what is loading, without scrolling the page.
 * **Another failure, or a busy answer,** brings the line and "Try again" back, and focus is on "Try again". On export, the day's line comes without a button ([Limits](#limits-use-100-use-101-use-102-use-116-use-189)), and the `h1` keeps focus.
-* **Signed out, in Settings and on the import page.** "Sign in again" takes the place of "Try again", and focus moves to it. The message above it is read out as today. As on home, the link isn't inside the alert, so it isn't read twice. It looks as it does today.
+* **Signed out, in Settings and on the import page.** "Sign in again" takes the place of "Try again", and focus moves to it. As on home, the link isn't inside an alert, so it isn't read twice. It looks as it does today.
+* **When the message is said** (USE-392). Where focus moves as the answer shows, the message is said 2 seconds later by a visually hidden alert, once for each press, as a field's error is (**When a field's error is said**, above). The line on screen is then no alert. That covers "You've been signed out. Sign in again to continue." in all five places, each failure of "Don't analyze new items", and each failure of export's count. A screen reader that lands on the link or button drops what was waiting, so a message said at once was lost. The same goes for the item page's picture, when "Try again" finds the person signed out ([Retry states](#retry-states-use-148)). Where "Try again" stays and keeps focus, its line is an alert and is said at once, as before. What Settings says before anything is pressed isn't announced.
 * **What was read takes its place,** and focus moves to it:
 
 | "Try again" | While it waits | Once it has read |
@@ -1206,7 +1207,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 | Settings, capture tokens | Stays, busy | The first token row, with the outline it shows after a revoke. With no tokens, the "No tokens yet." line (`tabindex="-1"`, no outline). On the review account, which shows no line, the "Capture tokens" heading |
 | Settings, the authenticator app | Stays, busy | "Turn on" or "Turn off". On the review account, which has no "Turn on", the "Sign-in" heading |
 | Import, the setting for new items | Stays, reading "Loading…" | The "Don't analyze" switch |
-| Export, counting | The counting line takes its place, so focus goes to the `h1`, as on arrival | The `h1` keeps focus, as on arrival |
+| Export, counting | The counting line takes its place, so focus goes to the `h1`, as on arrival. Each press draws the `h1` anew, because it may still have focus from arrival, and then nothing would move and TalkBack would say "main" (USE-392) | The `h1` keeps focus, as on arrival |
 
 * **These already keep focus, and don't change.** The setup sheet's "Try again" sends focus to the sheet's heading, whatever the answer. Import's "Try 9 again" reads "Checking…" and then sends focus to the heading. Export's "Try again", "Try part 3 again" and "Try the 2 again" send focus to the `h1` as the build starts. "Try now", on import and on export, is the same button as "Pause", "Resume" or "Cancel export", so focus stays on it.
 * **Another account.** In Settings the out-of-date notice takes the screen (USE-248). Import and export show their own stopped view, with focus on its heading.
@@ -1239,6 +1240,24 @@ A pending or failed item with no title shows its raw link or note as the title. 
 * **Read once: the heading, then the paragraph.** The heading is described by the paragraph (`aria-describedby`), the screen's added sentence included. When the heading takes focus, the notice is not an alert, so a screen reader reads the heading, then the paragraph, once. When focus stays on the wordmark, the notice is an alert, as today. Behind the open add sheet it isn't an alert either: the sheet says the tab is out of date in its own words, and the notice is read when the sheet closes.
 * **Before anything is painted.** Focus moves in the same task as the change that puts the notice up or closes the sheet, as in USE-240. Whether the notice is an alert is settled in that task too, before a screen reader learns of it.
 * **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words and its look stay as they are. Since USE-172, home's notice shows "Reload" only once nothing added in this visit can come back in the sheet, and on the other screens "Reload" opens home while anything added there isn't saved (USE-172 section 6, "No other Reload drops one unseen").
+
+**A heading that takes focus is read once** (USE-253). When an import or an export ends or stops, focus moves to the page's new heading. In the views below, the heading is described by the paragraph under it (`aria-describedby`), and no alert says the same words. A screen reader then reads the heading and the paragraph, once each. TalkBack says the paragraph first, and either order is fine.
+
+| Page | View | Heading |
+|---|---|---|
+| Import | Signed out | You've been signed out |
+| Import | Signed in to another account, found while importing or before it started | Import stopped |
+| Import | Stopped by the item limit, or with no space left for images | 20 of 400 imported, or Nothing was imported |
+| Export | Weekly image limit reached part-way | Weekly image limit reached |
+| Export | Stopped for today | Export stopped for today |
+| Export | Server error while building | Export stopped |
+| Export | Signed out | You've been signed out |
+| Export | Signed in to another account | Export stopped |
+
+* **The heading of these views is always a new element,** never the old one with new words. "Import 400 images" and "Start export" put focus on the heading, and it is often still there when the import or export stops. Focus on an element that already has it moves nothing, so a screen reader would say nothing.
+* **Import's Finished, Cancelled and "Done for today" keep their polite status,** and so does export's Done when something couldn't be included. Each says what the heading doesn't. These headings have no description.
+* **Export's Done posts no status** when it would say only "Export finished.", the heading's own words.
+* **Alerts that come without a focus move stay:** "Connection lost", and export's "Could not count".
 
 ## Logo (USE-73)
 
@@ -2762,7 +2781,7 @@ For image items, in every status.
 | The message | Its words go, but its space stays, at the height it had. Nothing in that space is shown or read |
 | "Try again" | Stays exactly where it is, marked busy (`aria-disabled`, `muted`), with focus on it. A second press sends nothing |
 | How long | From the press until the answer shows, including drawing a picture that came back |
-| The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
+| The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before (signed out: section 2). If it takes more or fewer lines than the message before it, what is below moves then, once |
 
 * **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
 * **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and the 0.5rem above it: 28px for "Couldn't show this image." at 320px, and 94px with 200% text.
@@ -2772,7 +2791,7 @@ For image items, in every status.
 
 * The message becomes the item page's signed-out message, "You've been signed out. Sign in again to continue.", with the text link "Sign in again" below it, as for the page's other controls ([Other states](#other-states)).
 * "Try again" goes. No press can work until the person signs in.
-* Focus moves to "Sign in again". When the page asked by itself, without a press, focus stays where it was.
+* Focus moves to "Sign in again", and the message is said 2 seconds later (USE-392, **"Try again" for something that couldn't be read** in [Components](#components)). When the page asked by itself, without a press, focus stays where it was, and the message is said as it shows.
 
 **3. Where focus goes after a press.**
 
@@ -3810,8 +3829,7 @@ Screen readers must hear progress without being flooded. One polite status regio
 | Paused by the owner / resumed | status | Import paused. / Import resumed. |
 | Connection lost | alert, once | Connection lost. 143 of 400 saved. The import carries on when you're back online. |
 | Back online, carrying on | status | Import resumed. |
-| Signed out | alert, once | You've been signed out. 143 of 400 saved. |
-| Account changed | alert, once | Import stopped. This tab is signed in to a different account now. |
+| Signed out, account changed | none (USE-253) | Nothing: focus goes to the heading, which is read with its paragraph |
 | Finished | status | Import finished. 388 of 400 imported, 12 couldn't be. |
 | Retry starts | status | Trying 9 again. |
 | Every image read (checked while the page is open) | status, once | All 388 are read. With any not read: "Reading is done. The 3 not read are saved in your list; open one to see why." (USE-207), the same text as on screen |
@@ -3822,6 +3840,8 @@ Screen readers must hear progress without being flooded. One polite status regio
 - Announce the same text twice in a row (two pauses) by emptying the region first, as the copy result does on settings.
 - Announcements are queued: each stays in its region at least 1.5 seconds before the next replaces it, so none is lost when two moments come together (finished and all read).
 - When the connection returns, the alert region is emptied.
+- **While a question is open** ("Stop this import?", "Leave the import?"), both regions are empty, because TalkBack reads again what they hold as it closes (USE-253). They are emptied as the question opens. What comes meanwhile waits until 1.5 seconds after it has closed, as on home. "Stop import" and "Leave" drop what was waiting.
+- **When focus moves to the heading** of a view that is described by its paragraph, nothing else is said: see **A heading that takes focus is read once** in [Components](#components) (USE-253).
 - Numbers are written as on screen (1,000). "Import stopped. 143 saved." gives the count once uploads already under way have ended.
 - Shown again, a kept import that was running or waiting for the connection says "Import paused." once (USE-149). So does one the page was left with while "Import 400 images" read "Starting…", instead of "Import started: 400 images.".
 - "Try now", or the connection coming back, while the browser is still offline: once the checks end, the "Connection lost" alert is said again, with the counts as they are (USE-149).
@@ -5143,17 +5163,15 @@ One polite status region and one alert region, as on the import page. Nothing el
 | Export starts | status | Export started. |
 | A part is ready to save | status | Part 2 of 5 is ready to save. (one part: "Your export is ready to save.") Since USE-58, followed by how many images couldn't be downloaded and how many can't be exported, each only above zero: see [USE-58](#export-files-that-couldnt-be-cleaned-use-58) |
 | Part sent to downloads | status | Part 2 of 5 sent to your downloads. |
-| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero; the number is the "Images not included" total, USE-58) |
+| Finished | status | Export finished. (plus " 4 images couldn't be included." when above zero; the number is the "Images not included" total, USE-58). Nothing when it would be only "Export finished.", the heading's own words (USE-253) |
 | Connection lost | alert, once | Connection lost. The export carries on when you're back online. |
 | Back online | status | Export resumed. |
-| Weekly limit reached part-way | alert | Weekly image limit reached. Parts 1 and 2 are saved. |
-| Signed out | alert | You've been signed out. The export stopped. |
-| Account changed | alert | Export stopped. This tab is signed in to a different account now. |
-| Server error while building | alert | Export stopped. Something went wrong on our side. |
-| Could not count | alert | The error text as shown |
+| Weekly limit reached part-way, stopped for today, signed out, account changed, server error while building | none (USE-253) | Nothing: focus goes to the heading, which is read with its paragraph |
+| Could not count | alert, once, 2 seconds after it shows (USE-392) | The error text as shown |
 
 - **Never announced:** each image, each items page, the counts or bar as they change, file names, sizes as they grow.
 - Same text twice in a row is announced again by emptying the region first; each announcement stays at least 1.5 seconds before the next replaces it (the import page's rules).
+- **While a question is open** ("Stop this export?", "Leave the export?"), both regions are empty, and **when focus moves to the heading** of a view that is described by its paragraph, nothing else is said. Both are the import page's rules too (USE-253).
 
 ### Focus
 
@@ -7053,8 +7071,8 @@ The refusal means "this file would pass the limit", not "you are at 25 MB". So t
 | -- | -- | -- | -- | -- |
 | `daily_limit`, planned or part-way | pause-circle, **Done for today**, `pending` | 38 of 400 imported | Today's limit of 50 new items is reached. The other 362 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 38 of 400 imported." |
 | `import_cap`, planned or part-way (USE-189) | pause-circle, **Done for today**, `pending` | 40 of 400 imported | Imports stop at 40 of the day's 50 new items, so the last 10 are kept for everything else you save later today. The other 360 can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 40 of 400 imported." |
-| `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 20 of 400 imported. Your library is full." |
-| `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | alert: "Import stopped. 120 of 400 imported. No space left for images." |
+| `item_limit` | stop icon, **Stopped**, `foreground` | 20 of 400 imported | Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped. | none (USE-253): focus goes to the heading, which is read with its paragraph |
+| `storage_full` | stop icon, **Stopped**, `foreground` | 120 of 400 imported | There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped. | none (USE-253): focus goes to the heading, which is read with its paragraph |
 | `slow_down` for the day | pause-circle, **Done for today**, `pending` | 143 of 400 imported | Tuckaway has had too many requests from your account today, so the other 257 weren't imported. They can be imported from 1:00 tomorrow: open Import and choose the same images. The ones already saved are skipped. | status: "Import done for today. 143 of 400 imported." |
 
 * Focus goes to the `h1`.
@@ -7163,7 +7181,7 @@ The `app` case is required by USE-100. If the others are left out, those pauses 
 | Item data | Home's "Show more", "Check now" and "Show all". Home shown again (USE-154) is counted too: its rows stay as they were left, and the line shows above them, in the look for a wait (USE-303) | The minute sentence, in that place's existing slot and style, with its button. "Check now" gets the line under the button | The day sentence with "loading items". No button |
 | Images (USE-130) | The picture's "Try again" on the item page | The minute sentence under the picture, with "Try again" | The day sentence with "loading images". No button. A thumbnail on home or in search shows its placeholder |
 | Export | Counting | "Couldn't count what you've saved. Too many requests at once. Wait a minute, then try again." and "Try again" | "Couldn't count what you've saved. You've reached today's limit for exporting. It works again from 1:00 tomorrow." No button |
-| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow.") Primary "Done". Alert: "Export stopped. Parts 1 and 2 are saved." (nothing saved: "Export stopped. Nothing was saved.") Focus goes to the `h1` |
+| Export | Building | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The export carries on by itself in a minute." Status, once: "Export waiting a minute." | Status pause-circle, "Stopped", `pending`. Heading **Export stopped for today**. Paragraph "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow; it begins from part 1." (when the image limit stopped a download, USE-130: "…today's limit for images…") (nothing saved: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 tomorrow.") Primary "Done". Focus goes to the `h1`, which is read with its paragraph, and there is no alert (USE-253) |
 | Capture | Add sheet | "Couldn't save: too many requests at once. Wait a minute, then try again." (the error slot as today) | "Couldn't save: too many requests from your account today. You can save again from 1:00 tomorrow." (pause-circle `pending`) |
 | Capture | Share page | It stays in "Saving" and waits by itself. Paragraph: "Too many requests at once. This saves by itself in a minute." Status, once: "Waiting a minute, then saving." | Status pause-circle, "Not saved", `pending`. Heading "This wasn't saved". Paragraph "Tuckaway has had too many requests from your account today. Share it again from 1:00 tomorrow." Outlined "Go to your items" only |
 | Capture | Import | It waits by itself. A note under the counts (clock icon `muted`): "Too many requests at once. The import carries on by itself in a minute." Status, once: "Import waiting a minute." | Section 4, the end states |

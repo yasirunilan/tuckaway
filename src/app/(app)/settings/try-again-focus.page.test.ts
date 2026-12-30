@@ -89,14 +89,14 @@ const answer = (result: unknown) => () => server.waiting.shift()?.(result);
 const takesFocus = (element: Element | null) => element !== null && element.matches('button, a[href], [tabindex="-1"]');
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 
-/** One "Sign in again", said once: it isn't in the alert that says why. */
+/** One "Sign in again", which isn't in an alert, under the line that says why, which isn't either: it is said later (USE-392, ./try-again-said.page.test.ts). */
 function expectOnSignInAgain(focused: Element | null, section: HTMLElement) {
   const link = signInAgain(section);
   expect(focused).toBe(link);
   expect(document.activeElement).toBe(link);
-  const alert = within(section).getByRole("alert");
-  expect(alert.textContent).toBe("You've been signed out. Sign in again to continue.");
-  expect(alert.contains(link)).toBe(false);
+  expect(link.closest('[role="alert"]')).toBeNull();
+  expect(within(section).getByText("You've been signed out. Sign in again to continue.").closest('[role="alert"]')).toBeNull();
+  expect(within(section).getByRole("alert").textContent).toBe("");
 }
 
 beforeEach(() => {

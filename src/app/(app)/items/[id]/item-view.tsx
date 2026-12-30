@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 import { BesideLine } from "@/components/beside-line";
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { LateAlert } from "@/components/late-alert";
 import { PICTURE_FADE } from "@/components/motion";
 import { BUSY_CHECK_NOW_TEXT, BUSY_NOT_STARTED_TEXT, BUSY_PICTURE_TEXT, BUSY_SHOW_ALL_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -110,20 +111,26 @@ function orFailed<T>(result: T | Slowed): T | "failed" {
   return isSlowed(result) ? "failed" : result;
 }
 
+const SIGNED_OUT = "You've been signed out. Sign in again to continue.";
+
 /**
  * Under the control that was pressed, when the reply says the session is
- * gone. `takeFocus`: it replaces the button that was just pressed, so focus
+ * gone. `replaces`: the press whose button it takes the place of, so focus
  * moves to "Sign in again", in the task that takes the button away (USE-251),
- * rather than being lost with the button.
+ * rather than being lost with the button. A screen reader that lands on the
+ * link drops what was waiting to be said, so the message is then said 2
+ * seconds later, and is drawn outside any other alert (USE-392).
  */
-function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
+function SignedOut({ replaces = null }: { replaces?: object | null }) {
   const link = useRef<HTMLAnchorElement>(null);
+  const takeFocus = replaces !== null;
   useLayoutEffect(() => {
     if (takeFocus) link.current?.focus();
   }, [takeFocus]);
   return (
     <>
-      <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>
+      <ErrorLine>{SIGNED_OUT}</ErrorLine>
+      {takeFocus ? <LateAlert words={SIGNED_OUT} answer={replaces} /> : null}
       {/* A plain link, so the sign-in page loads as a new document. */}
       <a ref={link} href={SIGN_IN_PATH} className={TEXT_LINK}>
         Sign in again
@@ -1829,8 +1836,13 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
         {lineTakesFocus ? null : heldLine}
         {phase === "failed" && busyAnswer ? <BusyLine>{BUSY_PICTURE_TEXT}</BusyLine> : null}
         {phase === "failed" && !slowed && !held && !busyAnswer ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
-        {phase === "signed_out" ? <SignedOut takeFocus={pressedUnder !== null} /> : null}
+        {phase === "signed_out" && !pressedUnder ? <SignedOut /> : null}
       </div>
+      {phase === "signed_out" && pressedUnder ? (
+        <div className="mt-2">
+          <SignedOut replaces={pressedUnder} />
+        </div>
+      ) : null}
       {lineTakesFocus ? (
         <div className="mt-2">
           {slowedLine}

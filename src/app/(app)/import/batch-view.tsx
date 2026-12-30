@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
@@ -15,7 +15,7 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, importPausedSaid, importReadingNotice } from "@/lib/limits/data-budget-words";
 import { checkImport, type ReadCounts } from "@/lib/import/client";
 import type { UploadGate } from "@/lib/import/gate";
-import { browserRecordStore, findImport } from "@/lib/import/manifest";
+import { browserRecordStore, readImport } from "@/lib/import/manifest";
 import { createDriver, createImportStore, type ImportStore } from "@/lib/import/run";
 import { createRecordWriter } from "@/lib/import/writer";
 import { BUSY_IMPORT_STATUS, BUSY_IMPORT_TEXT } from "@/lib/auth/busy-words";
@@ -41,8 +41,10 @@ const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
 /** Counts and the bar are redrawn at most this often; a change of phase is drawn at once. */
 const REDRAW_MS = 250;
-/** The device's record is written at most this often; a change of phase is written at once. */
+/** The device's record is written at most this often; a save and a change of phase are written at once. */
 const RECORD_MS = 1000;
+/** The import waits this long for a save to be in the device's record, then goes on: a store that hangs doesn't stop it. */
+const RECORD_WAIT_MS = 10_000;
 /** While the page is open, the server is asked how reading is going this often (and may start reading). */
 const CHECK_MS = 30_000;
 /** "Checking…" stays on the button at least this long, so a press is always seen to do something, as on the item page. */
@@ -229,14 +231,29 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       save: (input) => saveImage(fetcher, input, owner),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       mayUpload: () => mayUpload(),
+      recorded: () => recorded(),
     }),
   );
   // The batch as drawn: from the store, while the page is shown (below).
   const [batch, setBatch] = useState(store.get);
   const counts = countsOf(batch.entries);
   const phase = batch.phase;
-  const [status, announce] = useRegion();
-  const [alert, alarm, clearAlert] = useRegion();
+  const inProgress = IN_PROGRESS.includes(phase);
+  const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
+  // Emptied as a confirmation opens over the page: a screen reader reads again
+  // what the regions still hold once it closes (USE-253).
+  const asking = confirm !== null && inProgress;
+  const [status, announce, clearStatus] = useRegion(asking);
+  const [alert, alarm, clearAlert] = useRegion(asking);
+  /**
+   * What waits to be said isn't said any more (USE-253): after "Stop import" or
+   * "Leave", and as a view shows whose heading is read with its paragraph,
+   * which says how the import stands now.
+   */
+  function dropWaiting() {
+    clearStatus();
+    clearAlert();
+  }
   const [reading, setReading] = useState<ReadCounts | null>(null);
   const [budget, setBudget] = useState<BudgetStatus | null>(firstBudget);
   const [dataBudget, setDataBudget] = useState<DataBudget | null>(firstDataBudget);
@@ -248,8 +265,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const hold = allowanceHold(dataBudget, paused, clock.now);
   // A pause is said once in a visit, whatever its kind, the first time a check reports one.
   const announcedPause = useRef(false);
-  const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const paragraph = useId();
   const announcedStart = useRef(false);
   // The button whose press is being checked (USE-149), which reads "Checking…" meanwhile.
   const [checking, setChecking] = useState<"first" | "retry" | null>(null);
@@ -293,7 +310,25 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   // this page still sends can be, by its next write (USE-155).
   const mayWrite = useRef(true);
   function writeRecord() {
-    if (mayWrite.current) writer.write(store.get());
+    if (mayWrite.current) void writer.write(store.get());
+  }
+
+  /**
+   * Before each file, the driver waits until this device's record holds the
+   * saves counted so far (USE-155). So a tab that closes leaves a record that
+   * is behind by at most the two images on their way, and never ahead. While
+   * nothing may be written, there is nothing to wait for: the import has
+   * stopped sending.
+   */
+  function recorded(): Promise<void> {
+    if (!mayWrite.current) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, RECORD_WAIT_MS);
+      void writer.write(store.get()).then(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
   }
 
   function dropRecord(): Promise<void> {
@@ -312,20 +347,27 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
    * last round): there was none for this page to carry on from, and it never
    * managed to write one (no store, writes that fail, or a new import drawn
    * while the page was hidden), or the device can't read it now.
+   *
+   * What the record holds as saved is saved here from then on: another tab
+   * may have carried the import on meanwhile, and this page's next write
+   * must not take those saves out of the record again (USE-155).
    */
   async function onDevice(): Promise<"held" | GoneWhy> {
     if (writer.signedOut()) return "signed_out";
     await writer.settled();
     if (!started.recorded && !writer.wrote()) return "held";
-    const found = await findImport(browserRecordStore(), owner, store.get().importId);
-    if (found === "held" || found === "unavailable") return "held";
-    return found === "gone" ? "ended" : "unreadable";
+    const found = await readImport(browserRecordStore(), owner, store.get().importId);
+    if (found === "unavailable") return "held";
+    if (typeof found === "string") return found === "gone" ? "ended" : "unreadable";
+    store.dispatch({ type: "recorded", saved: new Set(found.entries.filter((entry) => entry.state === "saved").map((entry) => entry.itemId)) });
+    return "held";
   }
 
   /**
    * The import while the page is shown: the batch is drawn (at most every
    * 250ms, except when its phase changes), its record written while that is
-   * allowed (at most every second, likewise), and the connection followed.
+   * allowed (at most every second, likewise; each save is written at once,
+   * by `recorded`), and the connection followed.
    * Returns what hiding does.
    */
   function watch(): () => void {
@@ -438,6 +480,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       // written once more, as it is now. The return, above, sees to the rest.
       store.dispatch({ type: "pause" });
       writeRecord();
+      mayWrite.current = false;
       // Shown again, the page can be pressed before this effect has run: until
       // it has, a press does nothing. One let through would be dropped as this
       // runs, and its button would stay on "Checking…".
@@ -591,12 +634,6 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       case "offline":
         alarm(offlineText());
         break;
-      case "signed_out":
-        alarm(`You've been signed out. ${n(saved)} of ${n(total)} saved.`);
-        break;
-      case "account_changed":
-        alarm("Import stopped. This tab is signed in to a different account now.");
-        break;
       case "cancelled": {
         // Uploads under way when Cancel was pressed still finish: the count is
         // said once they have, as the heading shows it (at most 15 s later).
@@ -614,12 +651,18 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       case "limited": {
         // Its end screen says to open Import and choose the same images: the page reads the record when shown again.
         onOver();
-        // The daily limit is a wait, said politely; the item limit asks the person to act.
         const end = limitEndOf(store.get(), Date.now());
         if (end?.kind === "daily") announce(end.announcement);
-        else if (end) alarm(end.announcement);
+        else dropWaiting();
         break;
       }
+      // These two, and the item and space limits above, say nothing here, and
+      // what waited isn't said either: focus goes to the heading, which is
+      // read with its paragraph (USE-253).
+      case "signed_out":
+      case "account_changed":
+        dropWaiting();
+        break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -736,7 +779,6 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   }, [batch.skipAi, analysisStopped, stopped, done, answered]);
 
   // --- leaving with the app's own controls asks first ----------------------
-  const inProgress = IN_PROGRESS.includes(phase);
   useEffect(() => {
     if (!inProgress) return;
     const onClick = (event: MouseEvent) => {
@@ -783,6 +825,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const lists = failureLists(batch.entries);
   // The end state when one of the account's limits stopped the import (USE-102).
   const end = limitEndOf(batch, clock.now);
+  // Stopped with nothing said but the heading that takes focus, and its paragraph (USE-253).
+  const readTogether = phase === "signed_out" || phase === "account_changed" || end?.kind === "items";
   // Every image saved, and they were all imports had left today (USE-189): nothing more fits today.
   const doneToday = doneTodayOf(batch, counts, clock.now);
   // The note before starting stays while uploading, and goes for the rest of
@@ -795,15 +839,17 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
     <Page>
       {/* Keyed by the phase, so each new status line is put in afresh and fades in (look A, moment 14). */}
       <Status key={phase} phase={phase} saved={counts.saved} end={end} />
-      <Heading headingRef={heading} afterStatus>
+      <Heading key={readTogether ? `heading-${phase}` : "heading"} headingRef={heading} afterStatus describedBy={readTogether ? paragraph : undefined}>
         {end?.heading ?? headingOf(phase, counts)}
       </Heading>
       {end ? (
-        <p className="mt-3 text-body-sm text-muted">{end.paragraph}</p>
+        <p id={paragraph} className="mt-3 text-body-sm text-muted">
+          {end.paragraph}
+        </p>
       ) : doneToday ? (
         <p className="mt-3 text-body-sm text-muted">{doneToday}</p>
       ) : (
-        <Paragraph phase={phase} counts={counts} />
+        <Paragraph id={paragraph} phase={phase} counts={counts} />
       )}
 
       {phase === "account_changed" ? null : (
@@ -945,6 +991,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
         safe="secondary"
         onPrimary={() => {
           setConfirm(null);
+          dropWaiting();
           store.dispatch({ type: "cancel" });
           void dropRecord();
         }}
@@ -962,6 +1009,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
         onSecondary={() => {
           const href = confirm?.kind === "leave" ? confirm.href : "/";
           setConfirm(null);
+          dropWaiting();
           store.dispatch({ type: "pause" });
           writeRecord();
           router.push(href);
@@ -1063,7 +1111,7 @@ export function headingOf(phase: Phase, counts: BatchCounts): string {
 }
 
 /** Exported for tests. */
-export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts }) {
+export function Paragraph({ phase, counts, id }: { phase: Phase; counts: BatchCounts; id?: string }) {
   const saved = `${n(counts.saved)} of ${n(counts.total)} saved.`;
   let text: string | null = null;
   switch (phase) {
@@ -1090,7 +1138,11 @@ export function Paragraph({ phase, counts }: { phase: Phase; counts: BatchCounts
       else if (counts.failed > 0) text = `${n(counts.failed)} can't be imported. ${listedBelow(counts.failed)}`;
       break;
   }
-  return text ? <p className="mt-3 text-body-sm text-muted">{text}</p> : null;
+  return text ? (
+    <p id={id} className="mt-3 text-body-sm text-muted">
+      {text}
+    </p>
+  ) : null;
 }
 
 /**

@@ -164,7 +164,6 @@ describe("the import's end state when a limit stops it", () => {
       heading: "20 of 400 imported",
       paragraph:
         "Your library has reached its limit of 500 items, so the other 380 weren't imported. To import them, delete items you don't need, then open Import and choose the same images. The ones already saved are skipped.",
-      announcement: "Import stopped. 20 of 400 imported. Your library is full.",
     });
   });
 
@@ -437,14 +436,13 @@ describe("the space for images (USE-101)", () => {
     });
   });
 
-  it("the import's end state when the space stopped it: Stopped, as an alert, and nothing about waiting", () => {
+  it("the import's end state when the space stopped it: Stopped, and nothing about waiting", () => {
     expect(limitEnd(FULL, { total: 400, saved: 120, left: 280 }, NOW, ZONE)).toEqual({
       kind: "items",
       status: "Stopped",
       heading: "120 of 400 imported",
       paragraph:
         "There isn't enough space left for images, so the other 280 weren't imported. To import them, delete images you don't need, then open Import and choose the same images. The ones already saved are skipped.",
-      announcement: "Import stopped. 120 of 400 imported. No space left for images.",
     });
     expect(limitEnd(FULL, { total: 400, saved: 0, left: 400 }, NOW, ZONE)).toMatchObject({
       heading: "Nothing was imported",

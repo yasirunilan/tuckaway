@@ -13,6 +13,8 @@ export const SAID_FOR_MS = 1500;
  * said", USE-362). As an error shows, focus goes to its field, and TalkBack
  * lands there, and often on the pressed button or the keyboard too. Each
  * landing drops what was waiting to be said, so words said at once are lost.
+ * Settings, import and export use it too, for a message whose answer moves
+ * focus to a button or link (USE-392).
  *
  * Draw it only while there are `words`: gone before the 2 seconds are up,
  * they aren't said. `answer` is what they came with, a new one each time, so

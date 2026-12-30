@@ -52,7 +52,7 @@ import { useFocusHandOver } from "../focus-hand-over";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
 import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
-import { ErrorLine, InfoLine, SignedOutLine, SignInAgain } from "./messages";
+import { ErrorLine, InfoLine, SignedOutAnswer } from "./messages";
 import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
 
@@ -432,21 +432,21 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
         <p className="mt-4 text-body font-medium">Authenticator app</p>
         {section.kind === "unknown" ? (
           <div className="mt-1">
-            <div role="alert">
-              {section.signedOut ? (
-                <SignedOutLine />
-              ) : section.sessionBusy ? (
-                <BusyLine>{BUSY_SECOND_STEP_TEXT}</BusyLine>
-              ) : (
-                <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>
-              )}
-            </div>
             {section.signedOut ? (
-              <SignInAgain ref={signInAgain} />
+              <SignedOutAnswer ref={signInAgain} answer={section} />
             ) : (
-              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
-                Try again<span className="sr-only"> to check the authenticator app</span>
-              </Button>
+              <>
+                <div role="alert">
+                  {section.sessionBusy ? (
+                    <BusyLine>{BUSY_SECOND_STEP_TEXT}</BusyLine>
+                  ) : (
+                    <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>
+                  )}
+                </div>
+                <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+                  Try again<span className="sr-only"> to check the authenticator app</span>
+                </Button>
+              </>
             )}
           </div>
         ) : (

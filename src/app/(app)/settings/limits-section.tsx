@@ -18,7 +18,7 @@ import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
 import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
-import { ErrorLine, SignedOutLine, SignInAgain } from "./messages";
+import { ErrorLine, SignedOutAnswer } from "./messages";
 import { SettingsReadingNotice } from "./reading-notice";
 import { SECTION } from "./section-styles";
 
@@ -102,18 +102,18 @@ export function LimitsSection({
         </>
       ) : (
         <div className="mt-4 px-4 md:px-0">
-          <div role="alert">
-            {/* Each answer's line is a new one, so it is said even when its words are the same. */}
-            <Fragment key={load.answers}>
-              {load.error === "signed_out" ? <SignedOutLine /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
-            </Fragment>
-          </div>
           {load.error === "signed_out" ? (
-            <SignInAgain ref={signInAgain} />
+            <SignedOutAnswer ref={signInAgain} answer={load} />
           ) : (
-            <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={load.busy || undefined} className="mt-3 w-auto! px-5 aria-disabled:text-muted">
-              {load.busy ? "Loading…" : "Try again"}
-            </Button>
+            <>
+              <div role="alert">
+                {/* Each answer's line is a new one, so it is said even when its words are the same. */}
+                <Fragment key={load.answers}>{load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}</Fragment>
+              </div>
+              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={load.busy || undefined} className="mt-3 w-auto! px-5 aria-disabled:text-muted">
+                {load.busy ? "Loading…" : "Try again"}
+              </Button>
+            </>
           )}
         </div>
       )}

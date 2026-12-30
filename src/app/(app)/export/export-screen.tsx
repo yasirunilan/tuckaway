@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK, Button } from "@/components/button";
@@ -22,6 +22,7 @@ import {
   WarningIcon,
   WindowIcon,
 } from "@/components/icons";
+import { LateAlert } from "@/components/late-alert";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { SESSION_CHANGED, SESSION_CHANNEL } from "@/lib/auth/session-watch";
 import { checkExportSession, downloadImage, fetchItems, fetchLinks, fetchPlan, type ExportPlan } from "@/lib/export/client";
@@ -160,9 +161,22 @@ export function ExportScreen({ owner }: { owner: string }) {
   const state = useRunState(run);
   // For the image allowance's times (USE-166): the browser's own clock, every 30 seconds.
   const { now } = usePauseClock(0);
-  const [status, announce, clearStatus] = useRegion();
-  const [alert, alarm, clearAlert] = useRegion();
+  const holding = HOLDING.includes(state.phase);
   const [confirm, setConfirm] = useState<null | { kind: "cancel" } | { kind: "leave"; href: string }>(null);
+  // Emptied as a confirmation opens over the page: a screen reader reads again
+  // what the regions still hold once it closes (USE-253).
+  const asking = confirm !== null && holding;
+  const [status, announce, clearStatus] = useRegion(asking);
+  const [alert, alarm, clearAlert] = useRegion(asking);
+  /**
+   * What waits to be said isn't said any more (USE-253): after "Stop export" or
+   * "Leave", and as a view shows whose heading is read with its paragraph,
+   * which says how the export stands now.
+   */
+  function dropWaiting() {
+    clearStatus();
+    clearAlert();
+  }
   const heading = useRef<HTMLHeadingElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const buildButton = useRef<HTMLButtonElement>(null);
@@ -179,6 +193,8 @@ export function ExportScreen({ owner }: { owner: string }) {
   // to the heading, which has it until that count's answer (USE-250).
   const countAgainButton = useRef<HTMLButtonElement>(null);
   const countedAgain = useRef(false);
+  // Counts the presses of "Try again": each draws the heading as a new element.
+  const [recounts, setRecounts] = useState(0);
   const handOver = useFocusHandOver(state);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
@@ -285,8 +301,15 @@ export function ExportScreen({ owner }: { owner: string }) {
   }, [run]);
 
   // --- "Try again" after a count that failed (USE-250) -----------------------
+  // The heading is a new element after each press (USE-392): the one before
+  // had focus as the page opened, and Chrome tells a screen reader nothing
+  // when focus goes back to the element it last told it of. TalkBack then
+  // said "main". Focus that was on that heading, as in a browser that gives
+  // a clicked button none, moves to the new one.
   function countAgain() {
-    countedAgain.current = handOver(countAgainButton.current, () => heading.current?.focus({ preventScroll: true }));
+    const toHeading = () => heading.current?.focus({ preventScroll: true });
+    countedAgain.current = handOver(countAgainButton.current, toHeading) || handOver(heading.current, toHeading);
+    setRecounts((count) => count + 1);
     run.count();
   }
   // Asked as the answer comes, before it is drawn: whether focus is still on
@@ -367,28 +390,26 @@ export function ExportScreen({ owner }: { owner: string }) {
       case "part_saved":
         announce(`${partOf(current.part, parts)} sent to your downloads.`);
         break;
-      case "done":
-        announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable, current.ended?.notExported ?? 0));
+      case "done": {
+        const left = current.plan.missingIds.length + current.sent.failed + current.sent.notClean;
+        const notExported = current.ended?.notExported ?? 0;
+        // With nothing to add, it would only repeat the heading, which has just taken focus (USE-253).
+        if (left + current.sent.unreadable + notExported > 0) announce(finishedAnnouncement(left, current.sent.unreadable, notExported));
         break;
+      }
+      // The weekly limit, the day's limit, an error on our side, signed out and
+      // another account say nothing here, and what waited isn't said either:
+      // focus goes to the heading, which is read with its paragraph (USE-253).
       case "limit":
-        alarm(`Weekly image limit reached. ${savedSentence(current.sent.parts)}`);
-        break;
       case "slowed":
-        alarm(exportStoppedView(current.sent.parts, current.slowDown, {}, current.limit).alert);
-        break;
       case "stopped":
-        alarm("Export stopped. Something went wrong on our side.");
-        break;
       case "signed_out":
-        alarm("You've been signed out. The export stopped.");
+        dropWaiting();
         break;
       case "account_changed":
+        dropWaiting();
         // The top bar goes to the wordmark alone, as on every page that is out of date.
         dispatch({ type: "account_changed" });
-        alarm("Export stopped. This tab is signed in to a different account now.");
-        break;
-      case "count_failed":
-        alarm(countFailedText(current));
         break;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -421,7 +442,6 @@ export function ExportScreen({ owner }: { owner: string }) {
   }, [building]);
 
   // --- leaving ----------------------------------------------------------------
-  const holding = HOLDING.includes(phase);
   // The browser's own prompt while a part builds or a built part has not been
   // sent. Not after the app's own "Leave": the owner has already said yes.
   const unsent = phase === "building" || phase === "part_ready";
@@ -479,7 +499,7 @@ export function ExportScreen({ owner }: { owner: string }) {
     <Page>
       {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
       <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
-      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} countAgainRef={countAgainButton} onCountAgain={countAgain} run={run} onSave={() => void save()} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} recounts={recounts} saveRef={saveButton} buildRef={buildButton} countAgainRef={countAgainButton} onCountAgain={countAgain} run={run} onSave={() => void save()} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
         run.release();
         router.push("/settings");
       }} />
@@ -491,6 +511,8 @@ export function ExportScreen({ owner }: { owner: string }) {
       <p role="alert" className="sr-only">
         {alert}
       </p>
+      {/* After "Try again" focus goes back to the button as this shows, so it is said after that (USE-392). */}
+      {state.phase === "count_failed" ? <LateAlert words={countFailedText(state)} answer={state} /> : null}
 
       <Confirm
         open={confirm?.kind === "cancel" && holding}
@@ -501,6 +523,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         safe="secondary"
         onPrimary={() => {
           setConfirm(null);
+          dropWaiting();
           run.cancel();
         }}
         onSecondary={() => setConfirm(null)}
@@ -517,6 +540,7 @@ export function ExportScreen({ owner }: { owner: string }) {
         onSecondary={() => {
           const href = confirm?.kind === "leave" ? confirm.href : "/settings";
           setConfirm(null);
+          dropWaiting();
           // If the router falls back to a full page load, the browser does not ask again.
           leaving.current = true;
           run.release();
@@ -535,6 +559,8 @@ type BodyProps = {
   /** The browser's clock, for the image allowance's times (USE-166). */
   now: number;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  /** How often "Try again" was pressed: the heading's key until the export starts. */
+  recounts?: number;
   saveRef: RefObject<HTMLButtonElement | null>;
   buildRef: RefObject<HTMLButtonElement | null>;
   countAgainRef: RefObject<HTMLButtonElement | null>;
@@ -545,13 +571,13 @@ type BodyProps = {
   onDone(): void;
 };
 
-export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, countAgainRef, run, onCountAgain, onSave, onCancel, onDone }: BodyProps) {
+export function Body({ state, parts, wide, now, headingRef, recounts = 0, saveRef, buildRef, countAgainRef, run, onCountAgain, onSave, onCancel, onDone }: BodyProps) {
   switch (state.phase) {
     case "counting":
-      return <ExportIntro counting headingRef={headingRef} />;
+      return <ExportIntro counting headingRef={headingRef} headingKey={recounts} />;
     case "count_failed":
       return (
-        <ExportIntro headingRef={headingRef}>
+        <ExportIntro headingRef={headingRef} headingKey={recounts}>
           {state.reason === "slow_down" ? (
             <SlowDownLine slowDown={state.slowDown}>{countFailedText(state)}</SlowDownLine>
           ) : state.reason === "session_busy" ? (
@@ -569,7 +595,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
       );
     case "too_large":
       return (
-        <ExportIntro headingRef={headingRef}>
+        <ExportIntro headingRef={headingRef} headingKey={recounts}>
           <ErrorLine>
             Your library is too large to export here: more than {n(MAX_EXPORT_ITEMS)} items or {n(MAX_EXPORT_FILES)} images. Nothing was downloaded.
           </ErrorLine>
@@ -587,7 +613,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
       );
     case "ready":
       return (
-        <ExportIntro headingRef={headingRef}>
+        <ExportIntro headingRef={headingRef} headingKey={recounts}>
           <PlanReady plan={state.plan} now={now} onStart={(withImages) => run.start(withImages)} />
         </ExportIntro>
       );
@@ -784,12 +810,9 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
           <StatusLine key="stopped" icon={<ErrorIcon size={20} />} tone="danger">
             Stopped
           </StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            Export stopped
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">
+          <StoppedHeading key="stopped-heading" headingRef={headingRef} heading="Export stopped">
             Something went wrong on our side while building {parts === 1 ? "your export" : `part ${state.part}`}.{state.sent.parts > 0 ? ` ${savedSentence(state.sent.parts)}` : ""}
-          </p>
+          </StoppedHeading>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={() => run.retryPart()} className={BUTTON_WIDTH}>
               {parts === 1 ? "Try again" : `Try part ${state.part} again`}
@@ -808,10 +831,9 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
           <StatusLine key="slowed" icon={<PauseCircleIcon size={20} />} tone="pending">
             Stopped
           </StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            {view.heading}
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">{view.paragraph}</p>
+          <StoppedHeading key="slowed-heading" headingRef={headingRef} heading={view.heading}>
+            {view.paragraph}
+          </StoppedHeading>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
               Done
@@ -826,10 +848,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
           <StatusLine key="limit" icon={<PauseCircleIcon size={20} />} tone="pending">
             Stopped
           </StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            Weekly image limit reached
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">
+          <StoppedHeading key="limit-heading" headingRef={headingRef} heading="Weekly image limit reached">
             {savedSentence(state.sent.parts)}{" "}
             {state.sent.parts === 0
               ? state.from
@@ -839,7 +858,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
                 ? `The rest can be exported from ${shortDay(state.from, state.plan.imageAllowance.today)}.`
                 : "The rest can't be exported within one week."}{" "}
             Then start the export again; it begins from part 1.
-          </p>
+          </StoppedHeading>
           <div className={BUTTONS}>
             <Button variant="primary" onClick={onDone} className={BUTTON_WIDTH}>
               Done
@@ -851,12 +870,9 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
       return (
         <>
           <StatusLine key="signed_out" icon={<PadlockIcon size={20} />}>Stopped</StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            You&apos;ve been signed out
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">
+          <StoppedHeading key="signed_out-heading" headingRef={headingRef} heading="You've been signed out">
             {state.sent && state.sent.parts > 0 ? `${savedSentence(state.sent.parts)} Sign in again, then start the export again from the beginning.` : "Nothing was saved. Sign in again, then start the export again."}
-          </p>
+          </StoppedHeading>
           <div className={BUTTONS}>
             {/* A plain link, so the sign-in page loads as a new document. */}
             <a href={SIGN_IN_PATH} className={`${BUTTON_LINK.primary} ${BUTTON_WIDTH}`}>
@@ -871,16 +887,35 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, c
           <StatusLine key="account_changed" icon={<ErrorIcon size={20} />} tone="danger">
             Stopped
           </StatusLine>
-          <Heading headingRef={headingRef} afterStatus>
-            Export stopped
-          </Heading>
-          <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account.</p>
+          <StoppedHeading key="account_changed-heading" headingRef={headingRef} heading="Export stopped">
+            This tab is signed in to a different account now. Nothing more was downloaded, and the part being built was dropped. Reload to continue as that account.
+          </StoppedHeading>
           <div className={BUTTONS}>
             <ReloadOrHome variant="outlined" className={BUTTON_WIDTH} />
           </div>
         </>
       );
   }
+}
+
+/**
+ * The heading of a view that stopped the export, and its paragraph. Focus
+ * goes to the heading, which a screen reader reads once with the paragraph,
+ * and no alert repeats either (USE-253). Each use has a key of its own, so
+ * it is a new heading in each view: see `Heading`.
+ */
+function StoppedHeading({ headingRef, heading, children }: { headingRef: RefObject<HTMLHeadingElement | null>; heading: string; children: ReactNode }) {
+  const paragraph = useId();
+  return (
+    <>
+      <Heading headingRef={headingRef} afterStatus describedBy={paragraph}>
+        {heading}
+      </Heading>
+      <p id={paragraph} className="mt-3 text-body-sm text-muted">
+        {children}
+      </p>
+    </>
+  );
 }
 
 function Spinner({ size: iconSize = 20 }: { size?: 16 | 20 }) {
@@ -908,11 +943,11 @@ function NotEncrypted({ children }: { children: ReactNode }) {
  * plan ready, could not count, too large and the weekly limit. Also the
  * page's loading state, so the words are there before the session is read.
  */
-export function ExportIntro({ counting = false, headingRef, children }: { counting?: boolean; headingRef?: RefObject<HTMLHeadingElement | null>; children?: ReactNode }) {
+export function ExportIntro({ counting = false, headingRef, headingKey, children }: { counting?: boolean; headingRef?: RefObject<HTMLHeadingElement | null>; headingKey?: number; children?: ReactNode }) {
   const fallback = useRef<HTMLHeadingElement>(null);
   return (
     <div className={headingRef ? "" : "px-4 md:px-0"}>
-      <Heading headingRef={headingRef ?? fallback} afterStatus={false}>
+      <Heading key={headingKey} headingRef={headingRef ?? fallback} afterStatus={false}>
         Download everything
       </Heading>
       <p className="mt-3 text-body-sm text-muted">Everything you&apos;ve saved, as files other apps can open. Your browser saves them where it saves downloads.</p>

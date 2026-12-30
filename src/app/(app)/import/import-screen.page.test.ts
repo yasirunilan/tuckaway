@@ -1296,9 +1296,16 @@ describe("the import page, shown again on an import it can't carry on", () => {
     await user.upload(picker(), shots());
     await settle();
     expect(document.getElementById("tab-current")).not.toBeNull();
+    const before = screen.getByRole("heading", { level: 1 });
     await user.click(button("Import 3 images"));
     await settle();
     expect(heading()).toBe("Import stopped");
+    // Read once, from a new heading that its paragraph describes: no alert says it again (USE-253).
+    const h1 = screen.getByRole("heading", { level: 1 });
+    expect(before.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1);
+    expect(document.getElementById(h1.getAttribute("aria-describedby")!)?.textContent).toMatch(/^This tab is signed in to a different account now\. Nothing more was uploaded\./);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
     // The whole tab is out of date (USE-172), so home brings back what isn't saved before any reload.
     expect(document.getElementById("tab-current")).toBeNull();
     // The other account's page cleared this account's records, and left one of its own.
@@ -1963,6 +1970,8 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
 // marked busy, while the setting is read. What takes its place then takes
 // focus too, in the same task, unless focus was moved elsewhere meanwhile.
 describe('"Try again" for the setting for new items, and where focus goes (USE-250)', () => {
+  const SIGNED_OUT = "You've been signed out. Sign in again to continue.";
+
   /** Pressed, with the setting's answer waiting for the test. */
   async function pressed() {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -1990,8 +1999,18 @@ describe('"Try again" for the setting for new items, and where focus goes (USE-2
     const link = screen.getByRole("link", { name: "Sign in again" });
     expect(focused).toBe(link);
     expect(document.activeElement).toBe(link);
-    const alert = screen.getByText("You've been signed out. Sign in again to continue.").closest('[role="alert"]')!;
-    expect(alert.contains(link)).toBe(false);
+    // The line above it isn't an alert: it is said 2 seconds later, once a screen reader has landed on the link (USE-392).
+    expect(screen.getByText(SIGNED_OUT).closest('[role="alert"]')).toBeNull();
+    const said = () => screen.getByRole("alert").textContent;
+    const pass = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 100) await settle();
+    };
+    await pass(1_800);
+    expect(said()).toBe("");
+    await pass(300);
+    expect(said()).toBe(SIGNED_OUT);
+    await pass(1_500);
+    expect(said()).toBe("");
   });
 
   it.each(["failed", "session_busy"])("stays on it after another answer that reads nothing: %s", async (error) => {
@@ -2144,5 +2163,77 @@ describe('"Show all" files that couldn\'t be imported', () => {
     expect(focused).toBe(screen.getAllByRole("listitem")[50]);
     expect(focused?.textContent).toContain("made-up-51.heic");
     expect(document.activeElement).toBe(focused);
+  });
+});
+
+// USE-155: another tab may carry the import on from the device's record, and
+// pause it, while this page shows "Continue your last import".
+describe('"Import 2 images" after another tab carried the import on (USE-155)', () => {
+  type Row = { importId: string; entries: { state: string }[] };
+  const held = () => [...records.values()][0] as Row;
+  const savedIn = (row: Row) => row.entries.filter((entry) => entry.state === "saved").length;
+
+  async function continuing() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    recordOfShots();
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    return user;
+  }
+
+  it("sends only what is left now, and never writes fewer saved than the record held", async () => {
+    const user = await continuing();
+    const row = structuredClone(held());
+    row.entries[1].state = "saved";
+    records.set(row.importId, row);
+    const written: number[] = [];
+    const set = records.set.bind(records);
+    const spy = vi.spyOn(records, "set").mockImplementation((id, record) => {
+      written.push(savedIn(record as Row));
+      return set(id, record);
+    });
+    prepare.answer = async () => ready;
+    await user.click(button("Import 2 images"));
+    await settle();
+    expect(saves).toHaveLength(1);
+    await answer(SAVED);
+    spy.mockRestore();
+    expect(written.length).toBeGreaterThan(0);
+    expect(Math.min(...written)).toBe(2);
+    expect(heading()).toBe("3 screenshots imported");
+  });
+
+  it("sends nothing yet when some of the images are no longer in it, and offers them as others to import", async () => {
+    const user = await continuing();
+    // The other tab carried it on without shot 3.
+    const row = structuredClone(held());
+    row.entries.pop();
+    records.set(row.importId, row);
+    await user.click(button("Import 2 images"));
+    await settle();
+    expect(saves).toHaveLength(0);
+    expect(heading()).toBe("Continue your last import");
+    expect(button("Import 1 image")).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+  });
+
+  it("sends nothing when all the chosen images are saved by now", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    recordOfShots();
+    render(page("visible"));
+    await settle();
+    await user.upload(picker(), shots().slice(0, 2));
+    await settle();
+    const row = structuredClone(held());
+    row.entries[1].state = "saved";
+    records.set(row.importId, row);
+    await user.click(button("Import 1 image"));
+    await settle();
+    expect(saves).toHaveLength(0);
+    expect(heading()).toBe("These are all imported already");
+    expect(savedIn(held())).toBe(2);
   });
 });

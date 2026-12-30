@@ -49,8 +49,13 @@ export function signedOutSince(since: number, markers: MarkerStore | null = brow
 }
 
 export type RecordWriter = {
-  /** Write the batch's record, unless this tab's session was signed out on purpose or the record was dropped. */
-  write(batch: Batch): void;
+  /**
+   * Write the batch's record, unless this tab's session was signed out on
+   * purpose or the record was dropped. A write still waiting for the one
+   * before it takes the newer batch instead of being followed by another.
+   * Resolves when the write has ended, whether it landed or failed.
+   */
+  write(batch: Batch): Promise<void>;
   /** Delete the record for good: the owner is done with this import. */
   drop(importId: string): Promise<void>;
   /** Whether this tab may still write (for tests). */
@@ -85,36 +90,44 @@ export function createRecordWriter({ records, owner, openedAt, now, markers = br
   let dropped = false;
   let landed = false;
   // Writes run one after another, so a later state never lands before an earlier one.
-  let chain: Promise<unknown> = Promise.resolve();
+  let chain: Promise<void> = Promise.resolve();
+  // What the write that waits its turn, the last in the chain, will write.
+  let next: Batch | null = null;
   const signedOut = () => signedOutSince(openedAt, markers);
   const ended = () => dropped || signedOut();
 
   return {
     write(batch) {
-      if (!records || dropped || batch.phase === "account_changed") return;
+      if (!records || dropped || batch.phase === "account_changed") return Promise.resolve();
+      const waiting = next !== null;
+      next = batch;
+      if (waiting) return chain;
       chain = chain
         .then(async () => {
+          const latest = next ?? batch;
+          next = null;
           // Checked when the write runs, not when it was asked for: a
           // "Sign out" in another tab may have happened in between.
           if (dropped) return;
           if (signedOutSince(openedAt, markers)) {
-            await records.delete(batch.importId);
+            await records.delete(latest.importId);
             return;
           }
-          await records.put(recordOf(owner, batch, now()));
+          await records.put(recordOf(owner, latest, now()));
           landed = true;
         })
         .catch(() => {});
+      return chain;
     },
     drop(importId) {
       dropped = true;
       if (!records) return Promise.resolve();
       chain = chain.then(() => records.delete(importId)).catch(() => {});
-      return chain.then(() => {});
+      return chain;
     },
     ended,
     signedOut,
     wrote: () => landed,
-    settled: () => chain.then(() => {}),
+    settled: () => chain,
   };
 }

@@ -92,12 +92,10 @@ describe("the words", () => {
     expect(exportStoppedView(2, day, UTC)).toEqual({
       heading: "Export stopped for today",
       paragraph: "Parts 1 and 2 are saved. You've reached today's limit for exporting. Start the export again from 1:00 AM tomorrow; it begins from part 1.",
-      alert: "Export stopped. Parts 1 and 2 are saved.",
     });
     expect(exportStoppedView(0, day, UTC)).toEqual({
       heading: "Export stopped for today",
       paragraph: "Nothing was saved. You've reached today's limit for exporting. Start the export again from 1:00 AM tomorrow.",
-      alert: "Export stopped. Nothing was saved.",
     });
   });
 
@@ -108,7 +106,6 @@ describe("the words", () => {
     expect(exportStoppedView(2, day, UTC, "images")).toEqual({
       heading: "Export stopped for today",
       paragraph: "Parts 1 and 2 are saved. You've reached today's limit for images. Start the export again from 1:00 AM tomorrow; it begins from part 1.",
-      alert: "Export stopped. Parts 1 and 2 are saved.",
     });
     expect(exportStoppedView(0, day, UTC, "images").paragraph).toBe("Nothing was saved. You've reached today's limit for images. Start the export again from 1:00 AM tomorrow.");
   });

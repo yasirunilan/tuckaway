@@ -393,3 +393,27 @@ describe("today's room for imports, kept for the end's words (USE-189)", () => {
     expect(again).toMatchObject({ phase: "limited", limit: CAP, day: DAY });
   });
 });
+
+describe("what the device's record holds, taken in before an import is carried on (USE-155)", () => {
+  const ids = (batch: Batch, ...indexes: number[]) => new Set(indexes.map((index) => batch.entries[index].itemId));
+
+  it("saves what another tab saved, also an image that failed here, and takes nothing back", () => {
+    const paused = run(batchOf(5), ...send(0), { type: "saved", index: 0 }, ...send(1), { type: "failed", index: 1, reason: "server" }, { type: "pause" });
+    const taken = run(paused, { type: "recorded", saved: ids(paused, 1, 2, 3) });
+    expect(taken.entries.map((entry) => entry.state)).toEqual(["saved", "saved", "saved", "saved", "waiting"]);
+    expect(taken.entries[1]).toMatchObject({ reason: null, failedOrder: null });
+    expect(taken.phase).toBe("paused");
+    expect(run(taken, { type: "resume" }).phase).toBe("running");
+  });
+
+  it("changes nothing when the record holds no more than the page, or names an image it doesn't have", () => {
+    const paused = run(batchOf(2), ...send(0), { type: "saved", index: 0 }, { type: "pause" });
+    expect(run(paused, { type: "recorded", saved: ids(paused, 0) })).toBe(paused);
+    expect(run(paused, { type: "recorded", saved: new Set(["not-one-of-them"]) })).toBe(paused);
+  });
+
+  it("is finished at Resume when the two between them saved everything", () => {
+    const paused = run(batchOf(2), ...send(0), { type: "saved", index: 0 }, { type: "pause" });
+    expect(run(paused, { type: "recorded", saved: ids(paused, 1) }, { type: "resume" })).toMatchObject({ phase: "finished" });
+  });
+});
