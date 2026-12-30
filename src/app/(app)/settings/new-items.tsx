@@ -1,8 +1,9 @@
 "use client";
 
-import { useReducer, useRef } from "react";
+import { useReducer, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
+import { LateAlert } from "@/components/late-alert";
 import { Switch, SwitchBlockLoading } from "@/components/switch";
 import { BUSY_SETTING_CHANGE_TEXT, BUSY_SETTING_LOAD_TEXT } from "@/lib/auth/busy-words";
 import { AI_NOTE_HEADING } from "@/lib/guide/ai-note";
@@ -13,7 +14,7 @@ import { callServer } from "@/lib/tokens/call";
 import { BusyLine } from "../busy-line";
 import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
-import { ErrorLine, SignedOut, SignedOutLine, SignInAgain } from "./messages";
+import { ErrorLine, SignedOut, SignedOutAnswer } from "./messages";
 
 // The "What's sent to an AI provider" section: the owner's "Don't analyze new
 // items" setting, on a block of its own (USE-322). Its ids and its fragment
@@ -26,6 +27,7 @@ import { ErrorLine, SignedOut, SignedOutLine, SignInAgain } from "./messages";
 const SWITCH_ID = "setting-skip-ai";
 const HEADING_ID = "new-items-heading";
 const LABEL = "Don't analyze new items";
+const UNREADABLE = "Couldn't load this setting. Check your connection and try again.";
 const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
 // Shown on and off alike, so it is read before the switch is pressed (USE-54).
 // Turning the setting on also stops items still waiting; the database does
@@ -80,6 +82,8 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
   const tryAgain = useRef<HTMLButtonElement>(null);
   const signInAgain = useRef<HTMLAnchorElement>(null);
   const handOver = useFocusHandOver(section);
+  // "Try again" was pressed: only its answers are said, not what the page came with.
+  const [asked, setAsked] = useState(false);
 
   /** A refusal that is not this section's to show: the whole screen goes. */
   function changed(error: string): boolean {
@@ -107,6 +111,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
     const heading = document.getElementById(HEADING_ID);
     // The empty block that takes the place of "Try again" can't have focus: the heading keeps it until the answer.
     const waits = handOver(tryAgain.current, () => heading?.focus({ preventScroll: true }));
+    setAsked(true);
     act({ type: "load_start" });
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
     if (waits) handOver(heading, () => (document.getElementById(SWITCH_ID) ?? tryAgain.current ?? signInAgain.current)?.focus());
@@ -119,6 +124,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
     act({ type: "load_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
+  const unread = section.load.error === "session_busy" ? BUSY_SETTING_LOAD_TEXT : UNREADABLE;
   return (
     <section aria-labelledby={HEADING_ID} className="mt-6">
       <NewItemsHeading className={headingClassName} />
@@ -127,23 +133,19 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
           <SettingLoading />
         ) : (
           <div className="mt-4 px-4 md:px-0">
-            <div role="alert">
-              {section.load.error === "signed_out" ? (
-                <SignedOutLine />
-              ) : section.load.error === "session_busy" ? (
-                <BusyLine>{BUSY_SETTING_LOAD_TEXT}</BusyLine>
-              ) : (
-                <ErrorLine>Couldn&apos;t load this setting. Check your connection and try again.</ErrorLine>
-              )}
-            </div>
             {section.load.error === "signed_out" ? (
-              <SignInAgain ref={signInAgain} />
+              <SignedOutAnswer ref={signInAgain} answer={section.load} />
             ) : (
-              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
-                Try again
-                {/* Another "Try again" on this page reloads the tokens. */}
-                <span className="sr-only"> loading this setting</span>
-              </Button>
+              <>
+                {section.load.error === "session_busy" ? <BusyLine>{unread}</BusyLine> : <ErrorLine>{unread}</ErrorLine>}
+                {/* Focus goes back to "Try again" as this shows, so the line is said after that (USE-392). */}
+                {asked ? <LateAlert words={unread} answer={section.load} /> : null}
+                <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
+                  Try again
+                  {/* Another "Try again" on this page reloads the tokens. */}
+                  <span className="sr-only"> loading this setting</span>
+                </Button>
+              </>
             )}
           </div>
         )

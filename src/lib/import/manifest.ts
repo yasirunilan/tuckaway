@@ -148,6 +148,12 @@ export async function readUnfinished(store: RecordStore, account: string, now: n
  * can't be read, and says so.
  */
 export async function findImport(store: RecordStore | null, account: string, importId: string): Promise<"held" | "gone" | "unreadable" | "unavailable"> {
+  const found = await readImport(store, account, importId);
+  return typeof found === "string" ? found : "held";
+}
+
+/** The same, with the record itself where it is held. */
+export async function readImport(store: RecordStore | null, account: string, importId: string): Promise<ImportRecord | "gone" | "unreadable" | "unavailable"> {
   if (!store) return "unavailable";
   let all: unknown[];
   try {
@@ -159,7 +165,7 @@ export async function findImport(store: RecordStore | null, account: string, imp
     if ((raw as { importId?: unknown } | null)?.importId !== importId) continue;
     const parsed = recordSchema.safeParse(raw);
     if (!parsed.success) return "unreadable";
-    return parsed.data.account === account && isUnfinished(parsed.data.entries) ? "held" : "gone";
+    return parsed.data.account === account && isUnfinished(parsed.data.entries) ? parsed.data : "gone";
   }
   return "gone";
 }

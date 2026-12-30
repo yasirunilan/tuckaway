@@ -159,3 +159,65 @@ describe("whether this page's write of the record has landed", () => {
     expect(tab.wrote()).toBe(false);
   });
 });
+
+// USE-155: the import waits for a save to be in the record before it sends
+// the next image, so a write says when it has ended.
+describe("a write that is waited for", () => {
+  /** A store whose writes land when the test says so. */
+  function slowly() {
+    const browser = sharedBrowser();
+    const waiting: (() => void)[] = [];
+    const put = browser.records.put;
+    const records: RecordStore = {
+      ...browser.records,
+      put: async (record) => {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+        await put(record);
+      },
+    };
+    const tab = createRecordWriter({ records, owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers });
+    return { ...browser, tab, waiting };
+  }
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  const savedIn = (record: ImportRecord | undefined) => record?.entries.filter((entry) => entry.state === "saved").length;
+
+  it("resolves once it has landed, and one waiting its turn takes the newest batch, so two writes carry four", async () => {
+    const { tab, rows, waiting } = slowly();
+    const none = batch();
+    const one = batchReducer(none, { type: "saved", index: 0 });
+    const two = batchReducer(one, { type: "saved", index: 1 });
+    const three = batchReducer(two, { type: "saved", index: 2 });
+    const ended: string[] = [];
+    void tab.write(none).then(() => ended.push("none"));
+    await turn();
+    for (const [name, state] of [["one", one], ["two", two], ["three", three]] as const) void tab.write(state).then(() => ended.push(name));
+    await turn();
+    expect(waiting).toHaveLength(1);
+    expect(ended).toEqual([]);
+
+    waiting.shift()!();
+    await turn();
+    expect(ended).toEqual(["none"]);
+    expect(savedIn(rows.get(none.importId))).toBe(0);
+    expect(waiting).toHaveLength(1);
+
+    waiting.shift()!();
+    await turn();
+    expect(ended).toEqual(["none", "one", "two", "three"]);
+    expect(savedIn(rows.get(none.importId))).toBe(3);
+    expect(waiting).toHaveLength(0);
+  });
+
+  it("resolves too when it fails, when there is no store, and once the import was dropped", async () => {
+    const browser = sharedBrowser();
+    const options = { owner: ALICE, openedAt: 1000, now: () => 2000, markers: browser.markers };
+    const failing = createRecordWriter({ ...options, records: { ...browser.records, put: async () => Promise.reject(new Error("quota")) } });
+    await expect(failing.write(batch())).resolves.toBeUndefined();
+    await expect(createRecordWriter({ ...options, records: null }).write(batch())).resolves.toBeUndefined();
+    const dropped = createRecordWriter({ ...options, records: browser.records });
+    const state = batch();
+    await dropped.drop(state.importId);
+    await expect(dropped.write(state)).resolves.toBeUndefined();
+    expect(browser.rows.size).toBe(0);
+  });
+});

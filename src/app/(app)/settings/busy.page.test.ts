@@ -92,21 +92,22 @@ async function press(button: HTMLElement) {
   });
 }
 
-function busyLine(words: string): HTMLElement {
+/** `late`: said by the hidden alert after focus has moved, so the line itself is no alert (USE-392). */
+function busyLine(words: string, late = false): HTMLElement {
   const line = screen.getByText(words).closest("p")!;
   expect(line.className).toContain("text-pending");
   expect(line.className).not.toContain("text-danger");
   // It fades in as the failure line in its place does (look A's moment 14).
   expect(line.hasAttribute("data-fade-in")).toBe(true);
   expect(line.querySelector("svg path")?.getAttribute("d")).toBe(CLOCK_HANDS);
-  expect(line.closest('[role="alert"]')).not.toBeNull();
+  expect(line.closest('[role="alert"]') === null).toBe(late);
   return line;
 }
 
-function errorLine(words: string): HTMLElement {
+function errorLine(words: string, late = false): HTMLElement {
   const line = screen.getByText(words).closest("p")!;
   expect(line.className).toContain("text-danger");
-  expect(line.closest('[role="alert"]')).not.toBeNull();
+  expect(line.closest('[role="alert"]') === null).toBe(late);
   return line;
 }
 
@@ -190,12 +191,12 @@ describe("Settings while Tuckaway is busy (USE-226)", () => {
     sessionLive();
     server.getSkipAiByDefault.mockImplementation(busyAnswer);
     await press(screen.getByRole("button", { name: "Try again loading this setting" }));
-    busyLine(BUSY_SETTING_LOAD_TEXT);
+    busyLine(BUSY_SETTING_LOAD_TEXT, true);
 
     server.getSkipAiByDefault.mockImplementation(plainAnswer);
     await press(screen.getByRole("button", { name: "Try again loading this setting" }));
     expect(screen.queryByText(BUSY_SETTING_LOAD_TEXT)).toBeNull();
-    errorLine("Couldn't load this setting. Check your connection and try again.");
+    errorLine("Couldn't load this setting. Check your connection and try again.", true);
   });
 
   it("changing “Don't analyze new items”: B21 under the switch, which keeps its state; another failure keeps today's words", async () => {

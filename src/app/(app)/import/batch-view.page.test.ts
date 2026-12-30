@@ -105,6 +105,10 @@ const status = () => document.querySelector('p[role="status"]')!.textContent;
 const alertText = () => document.querySelector('p[role="alert"]')!.textContent;
 const first = () => document.getElementById("import-first") as HTMLButtonElement;
 const settle = (ms = 10) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+/** The same for long enough to hear what a live region says: in steps, so that each text is drawn. */
+async function listen(ms: number) {
+  for (let passed = 0; passed < ms; passed += 250) await settle(250);
+}
 /** "Checking…" stays at least 600ms on a button whose press carries the import on (CHECKING_MIN_MS). */
 const CHECKING_MS = 600;
 /** Lets the checks of such a press end, and what follows them. */
@@ -635,15 +639,39 @@ describe("a kept import, shown again", () => {
     expect(heading()).toBe("2 of 3 imported");
   });
 
-  it("writes as it is hidden what was saved in the second before, which no write had caught yet", async () => {
+  it("holds in its record what was saved in the second before it is hidden", async () => {
     work.prepare = async () => ready;
     const shown = render(kept("visible"));
     await settle();
     await act(async () => work.saves.shift()!(SAVED));
-    expect(saved(records.get(IMPORT_ID))).toBe(0);
+    // Written with the save, not up to a second later (USE-155).
+    expect(saved(records.get(IMPORT_ID))).toBe(1);
     shown.rerender(kept("hidden"));
     await settle();
     expect(saved(records.get(IMPORT_ID))).toBe(1);
+  });
+
+  // "Don't analyze new items" was turned on, and the reading check brought it
+  // back. No save writes that, so the write as the page is hidden has to.
+  it("writes as it is hidden what changed in the second before, which no write had caught yet", async () => {
+    work.prepare = async () => ready;
+    let answerCheck: (response: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) => (String(input) === "/api/session" ? server.session() : new Promise<Response>((resolve) => (answerCheck = resolve)))),
+    );
+    const started = { ...three, batch: { ...three.batch, skipAi: false } };
+    const stopped = () => (records.get(IMPORT_ID) as Pick<Batch, "analysisStopped">).analysisStopped;
+    const shown = render(kept("visible", { started }));
+    await settle();
+    await act(async () => work.saves.shift()!({ outcome: "saved", skipAi: false }));
+    // The check asks how reading goes every 30 seconds, once something is saved.
+    await settle(30_500);
+    await act(async () => answerCheck(Response.json({ ready: 0, pending: 1, failed: 0, skipAi: true })));
+    expect(stopped()).toBe(false);
+    shown.rerender(kept("hidden", { started }));
+    await settle();
+    expect(stopped()).toBe(true);
   });
 
   it("signed out when left, shows 'You've been signed out' while its record is here, and gives way once another tab discarded it", async () => {
@@ -782,9 +810,9 @@ describe("'Resume' and its checks", () => {
     await backPaused();
     serverSays(409);
     await user.click(first());
-    await until(() => alertText() !== "");
+    await until(() => heading() === "Import stopped");
     expect(heading()).toBe("Import stopped");
-    expect(alertText()).toBe("Import stopped. This tab is signed in to a different account now.");
+    expect(screen.getByText(/^This tab is signed in to a different account now\./)).toBeTruthy();
     expect(work.saves).toHaveLength(0);
   });
 
@@ -793,9 +821,9 @@ describe("'Resume' and its checks", () => {
     await backPaused();
     serverSays(401);
     await user.click(first());
-    await until(() => alertText() !== "");
+    await until(() => heading() === "You've been signed out");
     expect(heading()).toBe("You've been signed out");
-    expect(alertText()).toBe("You've been signed out. 2 of 3 saved.");
+    expect(screen.getByText(/^2 of 3 saved\./)).toBeTruthy();
     expect(work.saves).toHaveLength(0);
     expect(records.has(IMPORT_ID)).toBe(true);
   });
@@ -1646,5 +1674,270 @@ describe("an import that ends moves focus to its heading in the task that draws 
     await checked();
     expect(pause.textContent).toBe("Pause");
     expect(document.activeElement).toBe(pause);
+  });
+});
+
+// USE-253, docs/DESIGN.md, "A heading that takes focus is read once". Focus
+// goes to the heading, which a screen reader reads with the paragraph that
+// describes it, so an alert with the same words would be heard as well.
+describe("an import that stops is read once, from its heading (USE-253)", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  /** What describes the heading, as a screen reader reads it with the heading. */
+  const description = () => (h1().getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+  /** Every text the alert region holds from now on. */
+  function alarms(): string[] {
+    const texts: string[] = [];
+    new MutationObserver(() => texts.push(alertText() ?? "")).observe(document.querySelector('p[role="alert"]')!, { childList: true, characterData: true, subtree: true });
+    return texts;
+  }
+  async function running() {
+    work.prepare = async () => ready;
+    render(kept("visible"));
+    // Until "Import started: 3 images." has been said, with nothing waiting after it.
+    await listen(2000);
+    expect(work.saves).toHaveLength(2);
+  }
+
+  const STOPS: [string, SaveResult, string, RegExp][] = [
+    ["signed out", { outcome: "signed_out" }, "You've been signed out", /^1 of 3 saved\. Sign in again, then open Import and choose the same images to carry on\.$/],
+    ["signed in to another account", { outcome: "account_changed" }, "Import stopped", /^This tab is signed in to a different account now\. Nothing more was uploaded\. Reload to continue as that account\.$/],
+    ["at the item limit", { outcome: "item_limit", limit: 500 }, "1 of 3 imported", /^Your library has reached its limit of 500 items, so the other 2 weren't imported\./],
+    ["with no space left for images", { outcome: "storage_full", limitBytes: 26_214_400 }, "1 of 3 imported", /^There isn't enough space left for images, so the other 2 weren't imported\./],
+  ];
+
+  it.each(STOPS)("%s: the heading takes focus, described by its paragraph, and nothing else is said", async (_why, answer, words, paragraph) => {
+    await running();
+    await act(async () => work.saves.shift()!(SAVED));
+    await listen(2000);
+    const alerts = alarms();
+    const statuses = heard();
+    await act(async () => work.saves.shift()!(answer));
+    await until(() => h1().textContent === words);
+    expect(h1().textContent).toBe(words);
+    expect(document.activeElement).toBe(h1());
+    expect(description()).toMatch(paragraph);
+    await listen(10_000);
+    expect(alerts.filter(Boolean)).toEqual([]);
+    expect(statuses.filter(Boolean)).toEqual([]);
+  });
+
+  // Focus stays on the heading from "Import 3 images" on, unless something
+  // else is pressed. A screen reader hears of focus only as it moves.
+  it.each(STOPS)("%s: focus that was on the running import's heading moves to a new one", async (_why, answer, words) => {
+    await running();
+    const before = h1();
+    expect(document.activeElement).toBe(before);
+    await act(async () => work.saves.shift()!(SAVED));
+    await act(async () => work.saves.shift()!(answer));
+    await until(() => h1().textContent === words);
+    expect(before.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1());
+  });
+
+  it.each<[string, SaveResult, string]>([
+    ["finished", SAVED, "Import finished. 2 of 2 imported."],
+    ["done for today", { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-11T00:00:00Z" }, "Import done for today. 1 of 2 imported."],
+  ])("%s: the status says what the heading doesn't, and nothing describes the heading", async (_why, last, said) => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: two }));
+    await listen(2000);
+    await act(async () => work.saves.shift()!(SAVED));
+    await act(async () => work.saves.shift()!(last));
+    await until(() => status() === said);
+    expect(status()).toBe(said);
+    expect(h1().hasAttribute("aria-describedby")).toBe(false);
+  });
+});
+
+// USE-253: TalkBack read "Import started: 1 image." once more after "Stop
+// import", because the region still held it as the page came back from behind
+// the question.
+describe("the import's status and its questions (USE-253)", () => {
+  async function asked(options: { header?: boolean } = {}) {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    render(kept("visible", { started: begun(shots(4)), ...options }));
+    await until(() => status() === "Import started: 4 images.");
+    expect(status()).toBe("Import started: 4 images.");
+    await user.click(screen.getByRole("button", { name: "Cancel import" }));
+    // Nothing is left for a screen reader to find when the question closes.
+    expect(status()).toBe("");
+    return { user, texts: heard() };
+  }
+
+  it("'Stop import' is followed by its own status alone, also when another waited behind the question", async () => {
+    const { user, texts } = await asked();
+    // A quarter is saved while the question is open: it waits.
+    await act(async () => work.saves.shift()!(SAVED));
+    await listen(3000);
+    expect(texts.filter(Boolean)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Stop import" }));
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await until(() => status() !== "");
+    await listen(5000);
+    expect(texts.filter(Boolean)).toEqual(["Import stopped. 3 saved."]);
+  });
+
+  it("'Connection lost' waits behind the question too, and 'Leave' drops what waited", async () => {
+    const { user } = await asked({ header: true });
+    await user.click(screen.getByRole("button", { name: "Keep importing" }));
+    await listen(5000);
+    await user.click(screen.getByRole("link", { name: "Tuckaway" }));
+    expect(screen.getByRole("button", { name: "Leave" })).toBeTruthy();
+    const alerts: string[] = [];
+    new MutationObserver(() => alerts.push(alertText() ?? "")).observe(document.querySelector('p[role="alert"]')!, { childList: true, characterData: true, subtree: true });
+    connection(false);
+    await listen(3000);
+    expect(heading()).toBe("Connection lost");
+    expect(alerts.filter(Boolean)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    await listen(10_000);
+    expect(alerts.filter(Boolean)).toEqual([]);
+  });
+
+  it("'Leave' is followed by 'Import paused.' alone, also when a count waited behind the question", async () => {
+    const { user, texts } = await asked({ header: true });
+    await user.click(screen.getByRole("button", { name: "Keep importing" }));
+    await listen(5000);
+    await user.click(screen.getByRole("link", { name: "Tuckaway" }));
+    await act(async () => work.saves.shift()!(SAVED));
+    await listen(3000);
+    expect(texts.filter(Boolean)).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Leave" }));
+    await listen(5000);
+    expect(texts.filter(Boolean)).toEqual(["Import paused."]);
+  });
+
+  it("'Keep importing' is followed by what waited, once a screen reader has landed", async () => {
+    const { user, texts } = await asked();
+    await act(async () => work.saves.shift()!(SAVED));
+    await listen(3000);
+    await user.click(screen.getByRole("button", { name: "Keep importing" }));
+    await settle(1400);
+    expect(texts.filter(Boolean)).toEqual([]);
+    await until(() => status() !== "");
+    expect(texts.filter(Boolean)).toEqual(["1 of 4 saved."]);
+  });
+
+  // The heading's paragraph says how many are saved: the count that waited would say it again.
+  it.each<[string, SaveResult, string]>([
+    ["signed out", { outcome: "signed_out" }, "You've been signed out"],
+    ["signed in to another account", { outcome: "account_changed" }, "Import stopped"],
+    ["the library is full", { outcome: "item_limit", limit: 500 }, "1 of 4 imported"],
+  ])("%s while a question is open: a count that waited behind it isn't said after the heading", async (_why, stops, words) => {
+    const { texts } = await asked();
+    await act(async () => work.saves.shift()!(SAVED));
+    await listen(3000);
+    await act(async () => work.saves.shift()!(stops));
+    await until(() => heading() === words);
+    expect(heading()).toBe(words);
+    await listen(10_000);
+    expect(texts.filter(Boolean)).toEqual([]);
+  });
+
+  it("signed out while a count waits its turn, with no question open: the count isn't said after the heading", async () => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: begun(shots(4)) }));
+    await until(() => status() === "Import started: 4 images.");
+    // Behind "Import started: …", the count waits its 1.5 seconds.
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle(300);
+    const texts = heard();
+    await act(async () => work.saves.shift()!({ outcome: "signed_out" }));
+    await until(() => heading() === "You've been signed out");
+    expect(heading()).toBe("You've been signed out");
+    await listen(10_000);
+    expect(texts.filter(Boolean)).toEqual([]);
+  });
+});
+
+// USE-155: the record used to be written at most once a second, so what was
+// saved in the second before a tab closed was missing from it.
+describe("the device's record after each save (USE-155)", () => {
+  const six = begun(shots(6));
+
+  it("holds a save before the next file is sent, so a tab that closes loses at most the two on their way", async () => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: six }));
+    await settle();
+    for (let done = 1; done <= 4; done += 1) {
+      expect(work.saves).toHaveLength(2);
+      device.holdPuts = true;
+      await act(async () => work.saves.shift()!(SAVED));
+      // Not yet in the record: the lane that is free sends nothing more.
+      expect(work.saves).toHaveLength(1);
+      device.holdPuts = false;
+      for (const put of device.waitingPuts.splice(0)) await act(async () => put());
+      // No timer has run since the save.
+      expect(saved(records.get(IMPORT_ID))).toBe(done);
+      await act(async () => {});
+      expect(work.saves).toHaveLength(2);
+    }
+  });
+
+  it("goes on after 10 seconds when the device never takes the write", async () => {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: six }));
+    await settle();
+    device.holdPuts = true;
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle(9_900);
+    expect(work.saves).toHaveLength(1);
+    await settle(200);
+    expect(work.saves).toHaveLength(2);
+  });
+
+  /** Another tab carried the import on from the record, and saved one more. */
+  function anotherTabSaves(index: number) {
+    const record = structuredClone(records.get(IMPORT_ID)) as { entries: { state: string }[] };
+    record.entries[index].state = "saved";
+    records.set(IMPORT_ID, record);
+  }
+
+  it("'Resume' first takes in what another tab saved, and never writes less than the record held", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    work.prepare = async () => ready;
+    render(kept("visible", { started: six }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    await user.click(first());
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    const here = saved(records.get(IMPORT_ID));
+    for (const index of [3, 4]) anotherTabSaves(index);
+    const written: number[] = [];
+    const set = records.set.bind(records);
+    vi.spyOn(records, "set").mockImplementation((id, record) => {
+      written.push(saved(record));
+      return set(id, record);
+    });
+    await user.click(first());
+    await checked();
+    expect(written.length).toBeGreaterThan(0);
+    expect(Math.min(...written)).toBeGreaterThanOrEqual(here + 2);
+    await saveAll();
+    expect(heading()).toBe("6 screenshots imported");
+  });
+
+  it("shown again, a paused import shows what another tab saved meanwhile", async () => {
+    const shown = await leftWithTwoSaved({ started: six });
+    for (const index of [0, 1, 2, 3]) anotherTabSaves(index);
+    shown.rerender(kept("visible", { started: six }));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(document.body.textContent).toMatch(/Saved\s*4/);
+  });
+
+  it("isn't written by a save that ends once the page was taken out", async () => {
+    work.prepare = async () => ready;
+    const shown = render(kept("visible", { started: six }));
+    await settle();
+    shown.unmount();
+    await settle();
+    const puts = device.puts;
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle(20_000);
+    expect(device.puts).toBe(puts);
+    expect(saved(records.get(IMPORT_ID))).toBe(0);
   });
 });

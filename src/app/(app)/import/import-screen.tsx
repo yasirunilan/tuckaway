@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
@@ -15,7 +15,7 @@ import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, importStartNote } from "@/lib/limits/data-budget-words";
 import { createImport, type CallError, type StartError } from "@/lib/import/client";
 import { createUploadGate, type Press } from "@/lib/import/gate";
-import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
+import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
 import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importDay, importFit, planStop, type Fit, type ImportDay, type MyLimits } from "@/lib/limits/limits";
@@ -30,7 +30,7 @@ import { useRegion } from "../live-region";
 import { usePageShown } from "../page-shown";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
-import { SignedOut, SignedOutLine, SignInAgain } from "../settings/messages";
+import { SignedOut, SignedOutAnswer } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
 
@@ -221,6 +221,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // images are chosen or the page is left, and said once (USE-149).
   const [gaveWay, setGaveWay] = useState<GaveWayLine | null>(null);
   const [status, say, unsay] = useRegion();
+  const stoppedParagraph = useId();
   // What the next read as on arrival shows, after the page gave way.
   const after = useRef<GaveWay | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -502,15 +503,28 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : batchNote(note), since: press.at } });
   }
 
-  async function continueOld(record: ImportRecord, files: File[], match: Match) {
+  async function continueOld(drawn: ImportRecord, files: File[], shown: Match) {
     // Another tab may have discarded or finished this import since the page
     // read the device's record, and imported the same images again. Carried
     // on here, they would be stored twice: the page shows what the record
     // holds now, as on arrival (USE-149, QA fix round 3). A record that can't
     // be read fails the same way, and the page says so.
     const press = gate.press();
-    const found = fromRecord(await findImport(browserRecordStore(), owner, record.importId));
-    if (found !== "held") return arriveAgain(found === "unreadable" ? { why: "unreadable", total: record.entries.length } : null);
+    const record = await readImport(browserRecordStore(), owner, drawn.importId);
+    if (typeof record === "string") return arriveAgain(record === "gone" ? null : { why: "unreadable", total: drawn.entries.length });
+    // Or it carried the import on and paused it: what it saved is taken from
+    // the record as it is now, so it isn't sent again or written back as
+    // waiting (USE-155). The entries may have changed too, so the images are
+    // matched again. With nothing left to send of them, or some that are no
+    // longer in the import, the page shows that before anything starts.
+    const match = matchChosen(entriesOf(record), files);
+    // New files join only when they all fit: an import holds at most 1,000 (threat 109).
+    const joining = withExtras && continueRoom(entriesOf(record), match).extrasFit ? match.extras : [];
+    if (match.toImport.size + joining.length === 0 || match.extras.length > shown.extras.length) {
+      focusNext.current = "heading";
+      setWithExtras(false);
+      return setView({ kind: "rechosen", record, files, match });
+    }
     const entries: Entry[] = [];
     const aligned: (File | null)[] = [];
     entriesOf(record).forEach((entry, index) => {
@@ -525,12 +539,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       entries.push({ ...entry, state: "waiting", reason: null, failedOrder: null });
       aligned.push(files[file]);
     });
-    // New files join only when they all fit: an import holds at most 1,000 (threat 109).
-    if (withExtras && continueRoom(entriesOf(record), match).extrasFit) {
-      for (const index of match.extras) {
-        entries.push(entryFor(files[index], crypto.randomUUID()));
-        aligned.push(files[index]);
-      }
+    for (const index of joining) {
+      entries.push(entryFor(files[index], crypto.randomUUID()));
+      aligned.push(files[index]);
     }
     if (entries.length > MAX_FILES) return;
     const sending = aligned.filter((file) => file !== null).length;
@@ -611,16 +622,16 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         <StatusLine icon={<ErrorIcon size={20} />} tone="danger">
           Stopped
         </StatusLine>
-        <Heading headingRef={heading} afterStatus>
+        {/* Read once, with its paragraph, as in a running import: no alert repeats it (USE-253). */}
+        <Heading key="heading-account_changed" headingRef={heading} afterStatus describedBy={stoppedParagraph}>
           Import stopped
         </Heading>
-        <p className="mt-3 text-body-sm text-muted">This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.</p>
+        <p id={stoppedParagraph} className="mt-3 text-body-sm text-muted">
+          This tab is signed in to a different account now. Nothing more was uploaded. Reload to continue as that account.
+        </p>
         <div className={BUTTONS}>
           <ReloadOrHome variant="primary" className={BUTTON_WIDTH} />
         </div>
-        <p role="alert" className="sr-only">
-          Import stopped. This tab is signed in to a different account now.
-        </p>
       </Page>
     );
   }
@@ -714,24 +725,24 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         </AnalyzeChoice>
       ) : (
         <div className="mt-6">
-          <div role="alert">
-            {/* Each answer's line is a new one, so it is said even when its words are the same. */}
-            <Fragment key={settingLoad.answers}>
-              {settingLoad.error === "signed_out" ? (
-                <SignedOutLine />
-              ) : settingLoad.error === "session_busy" ? (
-                <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
-              ) : (
-                <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
-              )}
-            </Fragment>
-          </div>
           {settingLoad.error === "signed_out" ? (
-            <SignInAgain ref={signInAgain} />
+            <SignedOutAnswer ref={signInAgain} answer={settingLoad} />
           ) : (
-            <Button ref={tryAgain} variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
-              {settingLoad.busy ? "Loading…" : "Try again"}
-            </Button>
+            <>
+              <div role="alert">
+                {/* Each answer's line is a new one, so it is said even when its words are the same. */}
+                <Fragment key={settingLoad.answers}>
+                  {settingLoad.error === "session_busy" ? (
+                    <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
+                  ) : (
+                    <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
+                  )}
+                </Fragment>
+              </div>
+              <Button ref={tryAgain} variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+                {settingLoad.busy ? "Loading…" : "Try again"}
+              </Button>
+            </>
           )}
         </div>
       )}

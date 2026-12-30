@@ -43,10 +43,16 @@ export function StatusLine({ icon, tone = "foreground", children }: { icon: Reac
 /**
  * The page's h1. Focus comes here on arrival and on each state that replaces
  * the page. `tabIndex` -1 and no visible outline, as on the share page.
+ *
+ * `describedBy`: the id of the paragraph under it, where an import or an
+ * export stopped and nothing else says so (docs/DESIGN.md, "A heading that
+ * takes focus is read once", USE-253). Give the heading a key of its own
+ * there: focus may be on the heading of the state before, and a screen
+ * reader is told only when focus moves to another element.
  */
-export function Heading({ headingRef, children, afterStatus }: { headingRef: RefObject<HTMLHeadingElement | null>; children: ReactNode; afterStatus: boolean }) {
+export function Heading({ headingRef, children, afterStatus, describedBy }: { headingRef: RefObject<HTMLHeadingElement | null>; children: ReactNode; afterStatus: boolean; describedBy?: string }) {
   return (
-    <h1 ref={headingRef} tabIndex={-1} className={`${afterStatus ? "mt-2" : "mt-6"} font-serif text-heading font-medium outline-none`}>
+    <h1 ref={headingRef} tabIndex={-1} aria-describedby={describedBy} className={`${afterStatus ? "mt-2" : "mt-6"} font-serif text-heading font-medium outline-none`}>
       {children}
     </h1>
   );

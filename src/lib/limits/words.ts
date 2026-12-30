@@ -196,15 +196,22 @@ export function spaceNote(limits: MyLimits, images: number): { icon: LimitIcon; 
 /** What a limit stopped an import with: the counts as the end state shows them. */
 export type StopCounts = { total: number; saved: number; left: number };
 
-export type LimitEnd = {
-  /** `daily`: pause-circle, "Done for today", in `pending`. `items`: the stop icon, "Stopped", in `foreground`, for the item limit and the space limit alike. */
-  kind: "daily" | "items";
-  status: string;
-  heading: string;
-  paragraph: string;
-  /** Said once: politely for the daily limit, as an alert for the item and space limits. */
-  announcement: string;
-};
+export type LimitEnd = { status: string; heading: string; paragraph: string } & (
+  | {
+      /** Pause-circle, "Done for today", in `pending`. */
+      kind: "daily";
+      /** Said once, politely. */
+      announcement: string;
+    }
+  | {
+      /**
+       * The stop icon, "Stopped", in `foreground`, for the item limit and the
+       * space limit alike. Focus goes to its heading, which is read with its
+       * paragraph, so nothing else is said (USE-253).
+       */
+      kind: "items";
+    }
+);
 
 /**
  * "40 of the day's 50 new items, so the last 10 are kept for everything else
@@ -275,7 +282,6 @@ export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, opti
       status: "Stopped",
       heading,
       paragraph: `There isn't enough space left for images, so ${rest} ${one ? "wasn't" : "weren't"} imported. To import ${one ? "it" : "them"}, delete images you don't need, then open Import and choose the same images.${skipped}`,
-      announcement: `Import stopped. ${progress} No space left for images.`,
     };
   }
   const limit = stop.limit === null ? "its limit of items" : `its limit of ${items(stop.limit)}`;
@@ -284,7 +290,6 @@ export function limitEnd(stop: ImportStop, counts: StopCounts, now: number, opti
     status: "Stopped",
     heading,
     paragraph: `Your library has reached ${limit}, so ${rest} ${one ? "wasn't" : "weren't"} imported. To import ${one ? "it" : "them"}, delete items you don't need, then open Import and choose the same images.${skipped}`,
-    announcement: `Import stopped. ${progress} Your library is full.`,
   };
 }
 

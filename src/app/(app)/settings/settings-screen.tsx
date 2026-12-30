@@ -46,7 +46,7 @@ import { BusyLine } from "../busy-line";
 import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
-import { ErrorLine, SignedOutLine, SignInAgain } from "./messages";
+import { ErrorLine, SignedOutAnswer } from "./messages";
 import { NewItems, NewItemsHeading, SettingLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
 import { SECTION, SECTION_HEADING } from "./section-styles";
@@ -556,21 +556,17 @@ function TokenList({ screen, serverNow, timeZone, act, onReload, tryAgainRef, si
   if (tokens === null) {
     return (
       <div className="mt-6 px-4 md:px-0">
-        <div role="alert">
-          {load.error === "signed_out" ? (
-            <SignedOutLine />
-          ) : load.error === "session_busy" ? (
-            <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine>
-          ) : (
-            <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>
-          )}
-        </div>
         {load.error === "signed_out" ? (
-          <SignInAgain ref={signInAgainRef} />
+          <SignedOutAnswer ref={signInAgainRef} answer={load} />
         ) : (
-          <Button ref={tryAgainRef} variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
-            Try again
-          </Button>
+          <>
+            <div role="alert">
+              {load.error === "session_busy" ? <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine> : <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>}
+            </div>
+            <Button ref={tryAgainRef} variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+              Try again
+            </Button>
+          </>
         )}
       </div>
     );

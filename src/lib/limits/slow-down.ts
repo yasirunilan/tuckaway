@@ -142,19 +142,17 @@ export function exportStoppedView(
   slowDown: SlowDown,
   options: TimeOptions = {},
   limit: "exporting" | "images" = "exporting",
-): { heading: string; paragraph: string; alert: string } {
+): { heading: string; paragraph: string } {
   const time = localTime(slowDown.resetsAt, slowDown.at, options);
   const heading = "Export stopped for today";
   if (saved <= 0) {
     return {
       heading,
       paragraph: `Nothing was saved. You've reached today's limit for ${limit}. Start the export again from ${time}.`,
-      alert: "Export stopped. Nothing was saved.",
     };
   }
   return {
     heading,
     paragraph: `${savedSentence(saved)} You've reached today's limit for ${limit}. Start the export again from ${time}; it begins from part 1.`,
-    alert: `Export stopped. ${savedSentence(saved)}`,
   };
 }

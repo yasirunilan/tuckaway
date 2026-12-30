@@ -604,7 +604,8 @@ describe("the What's sent to an AI provider section", () => {
   it("could not load: no switch at all, never one drawn as off, and Try again with its own name", () => {
     const html = section(render(initialTokenScreen([]), { skipAi: initialSkipAiSection(null) }));
     expect(toggle(html)).toBe("");
-    expect(html).toMatch(/<div role="alert">[\s\S]*Couldn&#x27;t load this setting. Check your connection and try again./);
+    // Not an alert: what the page came with isn't said, and an answer to "Try again" is said later (USE-392).
+    expect(html).toMatch(/<div class="mt-4 px-4 md:px-0"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t load this setting. Check your connection and try again./);
     expect(html).toContain('Try again<span class="sr-only"> loading this setting</span></button>');
   });
 

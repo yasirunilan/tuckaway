@@ -113,6 +113,8 @@ export type BatchAction =
   | { type: "limit"; index: number; stop: ImportStop }
   /** A lane starts, or ends, waiting out a minute of too many requests (USE-116). */
   | { type: "wait" | "waited" }
+  /** This device's record of the import was read again, before it is carried on: what another tab saved meanwhile is saved here too (USE-155). */
+  | { type: "recorded"; saved: ReadonlySet<string> }
   /** A lane waits because Tuckaway is busy (USE-162), to send the same file again. */
   | { type: "busy" }
   | { type: "pause" | "resume" | "offline" | "online" | "signed_out" | "account_changed" | "cancel" | "retry" | "analysis_stopped" };
@@ -270,6 +272,12 @@ function reduce(batch: Batch, action: BatchAction): Batch {
       if (batch.phase !== "finished") return batch;
       const entries = batch.entries.map((entry) => (entry.state === "failed" && canRetry(entry.reason) ? { ...entry, state: "waiting" as const, reason: null, failedOrder: null } : entry));
       return settle({ ...batch, entries, phase: "running", streak: [] });
+    }
+    case "recorded": {
+      // Only ever towards saved: this page may know of more than the record does.
+      if (!batch.entries.some((entry) => entry.state !== "saved" && action.saved.has(entry.itemId))) return batch;
+      const entries = batch.entries.map((entry) => (action.saved.has(entry.itemId) ? { ...entry, state: "saved" as const, reason: null, failedOrder: null } : entry));
+      return settle({ ...batch, entries });
     }
     case "analysis_stopped":
       // Only ever towards "don't analyze", and only for a batch that started analyzed.

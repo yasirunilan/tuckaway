@@ -357,7 +357,8 @@ describe('"Show all" on text with more to load', () => {
     draw(detail({ kind: "image", status: "ready", image: { url: `/api/items/${ID}/image` } }));
     await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
     expect(screen.queryByText("Couldn't show this image.")).toBeNull();
-    expect(screen.getByText("You've been signed out. Sign in again to continue.")).toBeTruthy();
+    // Focus stays where it was, so it is said as it shows.
+    expect(screen.getByText("You've been signed out. Sign in again to continue.").closest('[role="alert"]')).not.toBeNull();
     // Nothing was offered before, so nothing is offered now.
     expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
     // The page asked by itself, so focus stays where it was (USE-148).
@@ -405,8 +406,28 @@ describe('"Show all" on text with more to load', () => {
       expect(focused).toBe(screen.getByRole("link", { name: "Sign in again" }));
       expect(button.isConnected).toBe(false);
       expect(screen.queryByRole("button", { name: "Try again to show the image" })).toBeNull();
-      expect(pictureLine().textContent).toBe("You've been signed out. Sign in again to continue.Sign in again");
       expect(document.activeElement).toBe(screen.getByRole("link", { name: "Sign in again" }));
+    });
+
+    // USE-392: TalkBack drops what waits to be said as it lands on the link.
+    it("signed out: says why once, 2 seconds after the link took focus", async () => {
+      const words = "You've been signed out. Sign in again to continue.";
+      const { network } = await pressTryAgain();
+      await network.answer(Response.json({ error: "unauthorized", message: "Sign in first." }, { status: 401 }));
+      const section = screen.getByRole("heading", { name: "Image" }).closest("section")!;
+      const said = () => [...section.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent).join("");
+      expect(within(section).getByText(words).closest('[role="alert"]')).toBeNull();
+      expect(screen.getByRole("link", { name: "Sign in again" }).closest('[role="alert"]')).toBeNull();
+      const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      await wait(1_900);
+      expect(said()).toBe("");
+      await wait(200);
+      expect(said()).toBe(words);
+      await wait(1_500);
+      for (let step = 0; step < 20; step += 1) {
+        expect(said()).toBe("");
+        await wait(500);
+      }
     });
 
     it("moves it to View full size when the picture now loads, which the press's own answer brought, in the task that takes the button away", async () => {
