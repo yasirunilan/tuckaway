@@ -281,6 +281,48 @@ describe("a folder whose name starts with a dot", () => {
   });
 });
 
+/** What the scan's workflow says without its comments, with a stand-in for each action's commit. */
+const SCAN = `
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "40 5 * * 3"
+permissions:
+  contents: read
+concurrency:
+  group: codeql-\${{ github.event_name }}-\${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+jobs:
+  analyze:
+    name: Analyze (\${{ matrix.language }})
+    if: github.event.repository.private != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@<full commit>
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@<full commit>
+        with:
+          languages: \${{ matrix.language }}
+          build-mode: none
+          config-file: ./${LIST}
+      - uses: github/codeql-action/analyze@<full commit>
+        with:
+          category: /language:\${{ matrix.language }}
+`;
+
 describe("the scan's workflow", () => {
   const workflow = read(WORKFLOW);
 
@@ -299,5 +341,27 @@ describe("the scan's workflow", () => {
   it("takes the list from this one file, and leaves nothing out by itself", () => {
     expect(workflow.match(/^ *config-file: .*$/gm)?.map((line) => line.trim())).toEqual([`config-file: ./${LIST}`]);
     expect(workflow).not.toMatch(/^\s*(?:- )?paths(?:-ignore)?:/m);
+  });
+
+  // Line for line, because a change that stops the scan, leaves out a language
+  // or keeps the results from GitHub shows nowhere else: every check stays
+  // green. Only the comments and the actions' commits may change, so that an
+  // update of an action passes.
+  it("scans both languages, sends what it finds to GitHub, and has no right it doesn't need", () => {
+    const commits = new Map<string, string>();
+    const lines = workflow
+      .split("\n")
+      .map((line) =>
+        line.replace(/(?:^|\s+)#.*$/, "").replace(/^( +- uses: ([\w./-]+))@([0-9a-f]{40})$/, (_, uses: string, action: string, commit: string) => {
+          commits.set(action, commit);
+          return `${uses}@<full commit>`;
+        }),
+      )
+      .filter((line) => line.trim() !== "");
+    expect(
+      lines,
+      `${WORKFLOW} has changed in more than its comments and its actions' commits. If that is meant, change threat 23 in docs/THREAT_MODEL.md, which says what is scanned and when, the scan's lines in CONTRIBUTING.md, and then SCAN in this test.`,
+    ).toEqual(SCAN.trim().split("\n"));
+    expect(commits.get("github/codeql-action/analyze"), "both steps of the scan (threat 23) run the same commit of github/codeql-action").toBe(commits.get("github/codeql-action/init"));
   });
 });
