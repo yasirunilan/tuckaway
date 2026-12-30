@@ -9,13 +9,16 @@ import { isSessionCookie } from "@/lib/supabase/cookie-options";
 import {
   afterSignInCookie,
   callbackAddress,
+  GOOGLE_AGAIN,
   GOOGLE_FLOW_SECONDS,
+  GOOGLE_NOTICE_PARAM,
   googleNoticePath,
   isSupabaseAuthorizeUrl,
   isVerifierCookie,
   noticeForCallbackError,
   verifierCookieName,
 } from "./google";
+import { markerDeletions, markerNames } from "./marker-cookies";
 import { refusedForRoom } from "./no-room";
 import { appCodePathFor, safeNextPath, signInPathFor } from "./routes";
 
@@ -150,6 +153,14 @@ export async function startGoogleSignIn(request: NextRequest, cookies: Cookie[],
   // Checked when written, and again when read on the way back.
   const next = safeNextPath(request.nextUrl.searchParams.get("next"));
   if (!settings.enabled) return redirect(signInPathFor(next));
+  // A sign-out's marker is still there, so the sign-in page hasn't cleared
+  // this device yet: the link is a plain one, and a quick press can leave
+  // before the page's script runs. The browser goes back there once, and that
+  // page's link says so (USE-389). A link that says so without having been
+  // sent back only skips this, and the return step deletes the markers anyway.
+  const again = request.nextUrl.searchParams.get(GOOGLE_NOTICE_PARAM) === GOOGLE_AGAIN;
+  const markers = markerNames(settings.secure);
+  if (!again && cookies.some(({ name }) => markers.includes(name))) return redirect(googleNoticePath(next, GOOGLE_AGAIN));
   const pending: CookieToSet[] = [];
   const supabase = client(settings, cookies, pending);
 
@@ -266,6 +277,9 @@ export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[]
     for (const name of [base, ...Array.from({ length: SESSION_PARTS }, (_, index) => `${base}.${index}`)]) {
       if (!written.has(name)) response.cookies.set(name, "", removal(settings));
     }
+    // As after an email code (verifyCode in actions.ts): no marker of an
+    // earlier session can clear anything in this one (USE-389).
+    for (const { name, value, options } of markerDeletions(settings.secure)) response.cookies.set(name, value, options);
   }
   // The library removes only the verifier it read, and on a failed exchange
   // not even that, so every verifier this browser holds is cleared here.

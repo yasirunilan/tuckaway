@@ -1,5 +1,7 @@
 import { unstable_rethrow } from "next/navigation";
 
+import { forgetSignedIn } from "@/lib/share/sign-out";
+
 import { signInAgain } from "./actions";
 import { safeNextPath, signInAgainPathFor } from "./routes";
 
@@ -20,8 +22,12 @@ export function failedOnTheNetwork(error: unknown): boolean {
  * When nothing is left of the session, the sign-in gate turns the post away
  * before the function runs; the email step is then loaded directly, which is
  * where the function leads anyway. In the browser only.
+ *
+ * This is no sign-out: what this phone keeps to be saved later waits for the
+ * same person to be back (USE-389).
  */
 export async function signInAgainFromForm(formData: FormData): Promise<void> {
+  await forgetSignedIn();
   try {
     await signInAgain(formData);
   } catch (error) {

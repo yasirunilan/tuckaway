@@ -2,10 +2,11 @@ import { act, render } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SHARE_WORKER_SCOPE, SHARE_WORKER_URL } from "@/lib/share/ask-worker";
 import { FakeCacheStorage } from "@/lib/share/fake-caches";
 import { MAX_AGE_MS, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 
-import { SHARE_WORKER_SCOPE, SHARE_WORKER_URL, ShareWorker } from "./share-worker";
+import { ShareWorker } from "./share-worker";
 
 // Every page of the app registers the share worker, and in a browser that has
 // it asks once per page load for a newer one (USE-388). In Chrome, with the

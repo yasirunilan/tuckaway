@@ -65,8 +65,11 @@ export async function readEntry(storage: CacheStorage, id: string): Promise<Shar
 export async function markOpened(storage: CacheStorage, meta: ShareMeta, now: number): Promise<void> {
   try {
     const cache = await storage.open(SHARE_CACHE);
-    const stored: object | undefined = await (await cache.match(metaKey(meta.id)))?.json();
-    await cache.put(metaKey(meta.id), Response.json({ ...stored, ...meta, openedAt: now }));
+    const stored = await cache.match(metaKey(meta.id));
+    // Gone since the page read it, at a sign-out: it isn't written back.
+    if (!stored) return;
+    const description: object = await stored.json();
+    await cache.put(metaKey(meta.id), Response.json({ ...description, ...meta, openedAt: now }));
   } catch {
     // Without the mark a reload may save again; it sends the same id, so it cannot make a second item.
   }

@@ -23,6 +23,7 @@ import {
 } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
+import { emptyKept } from "@/lib/share/sign-out";
 import { explainFailure } from "@/lib/tokens/call";
 
 import { BusyLine } from "../busy-line";
@@ -199,6 +200,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
       check: () => explainFailure(fetcher, owner),
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
+      emptyKept: () => emptyKept(owner, true),
       leave: (path) => window.location.replace(path),
       now: Date.now,
     });
