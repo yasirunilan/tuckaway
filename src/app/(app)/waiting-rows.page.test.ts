@@ -89,11 +89,11 @@ type Reply = { status?: number; body?: Record<string, unknown>; headers?: Record
 /**
  * The made-up server. A status ask is answered at once: `finished` rows with
  * their row, the others waiting, or `reply` as given. A page read waits for
- * `answerPage`. Every request is recorded.
+ * `answerPage`, or for `failPage`. Every request is recorded.
  */
 function server() {
   const asked: { path: string; ids: string[]; account: string | null; at: number }[] = [];
-  const pages: ((response: Response) => void)[] = [];
+  const pages: ((response: Response | Promise<Response>) => void)[] = [];
   const world = { finished: {} as Finished, reply: null as Reply | null, owner: OWNER };
   /** The ids of the items saved through the sheet, in order. */
   const saved: string[] = [];
@@ -117,6 +117,11 @@ function server() {
     statusAsks: () => asked.filter((one) => one.path === "/api/items/status"),
     async answerPage(body: Record<string, unknown>) {
       pages.shift()?.(Response.json({ importBacklog: null, budget: null, owner: OWNER, nextCursor: null, ...body }));
+      await wait(0);
+    },
+    /** Answers the page read with no rows: `response` as it is, or a connection that was lost. */
+    async failPage(response: Response | null) {
+      pages.shift()?.(response ?? Promise.reject(new TypeError("Failed to fetch")));
       await wait(0);
     },
   };
@@ -467,6 +472,75 @@ describe("while Tuckaway is busy (USE-347)", () => {
     expect(rowOf(3).textContent).toContain("Made-up page 3");
     expect(linkOf(3)).toBe(link);
     expect(document.activeElement).toBe(link);
+  });
+});
+
+// A page carries its rows' states, so home counts its next ask from it, as from an ask's own answer.
+describe("when home asks next, after \"Show more\" (USE-348)", () => {
+  const WITH_MORE: Partial<ListProps> = { initial: { ...HOME.initial, nextCursor: "made-up-cursor" } };
+  const OLDER = { items: [item(0, { status: "ready", title: "An older made-up page" })] };
+  const press = () => act(async () => showMore().click());
+  /** When home asked about its waiting rows, in ms after its page was read. */
+  const askedAt = (network: ReturnType<typeof server>) => network.statusAsks().map((one) => one.at - LOADED_AT);
+
+  it("asks 10 s after a page's answer, not 10 s after the answer before it", async () => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    await wait(7_000);
+    await press();
+    await wait(1_000);
+    await network.answerPage(OLDER);
+    expect(rowOf(0).textContent).toContain("An older made-up page");
+    await wait(9_999);
+    expect(askedAt(network)).toEqual([]);
+    await wait(1);
+    expect(askedAt(network)).toEqual([18_000]);
+  });
+
+  it("is back at 10 s after a page's answer, when asks that failed had slowed it", async () => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    network.world.reply = { status: 500 };
+    // Two fail, the second 16 s after the first. The next would come 32 s after that, at 58 s.
+    await wait(30_000);
+    expect(askedAt(network)).toEqual([10_000, 26_000]);
+    await press();
+    await wait(1_000);
+    await network.answerPage(OLDER);
+    await wait(9_999);
+    expect(askedAt(network)).toHaveLength(2);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000, 26_000, 41_000]);
+  });
+
+  it.each([
+    ["an error", () => new Response(null, { status: 500 })],
+    ["no connection", () => null],
+    ["the minute's limit", () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } })],
+    ["a busy answer", () => Response.json({ error: SESSION_BUSY, message: "made-up" }, { status: 503, headers: { "retry-after": "60", "x-tuckaway-busy": "1" } })],
+  ])("asks when it would have, before and after asks that failed, when \"Show more\" gets %s", async (_what, failure) => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    network.world.reply = { status: 500 };
+    await wait(7_000);
+    await press();
+    await wait(1_000);
+    await network.failPage(failure());
+    expect(showMore().textContent).toBe("Try again");
+    await wait(1_999);
+    expect(askedAt(network)).toEqual([]);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000]);
+    await wait(20_000);
+    expect(askedAt(network)).toEqual([10_000, 26_000]);
+    await press();
+    await wait(1_000);
+    await network.failPage(failure());
+    expect(showMore().textContent).toBe("Try again");
+    await wait(26_999);
+    expect(askedAt(network)).toHaveLength(2);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000, 26_000, 58_000]);
   });
 });
 
