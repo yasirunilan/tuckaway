@@ -20,25 +20,39 @@ import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, sum
 // The rules that decide which CI checks a change runs (USE-63). The scenarios
 // come from the developer's and QA's harnesses on pull request #55. Each is a
 // change and what it must run: nothing but the secret scan, the code checks,
-// or the code checks and the database tests.
+// the code checks and the database tests, or those and the built-app tests.
 
-const NOTHING = { code: false, database: false };
-const CODE = { code: true, database: false };
-const ALL = { code: true, database: true };
+const NOTHING = { code: false, database: false, built: false };
+const CODE = { code: true, database: false, built: false };
+const READ = { code: true, database: true, built: false };
+const ALL = { code: true, database: true, built: true };
 
-type Runs = typeof NOTHING | typeof CODE | typeof ALL;
+type Runs = typeof NOTHING | typeof CODE | typeof READ | typeof ALL;
 
 const SCENARIOS: [string, string[], Runs][] = [
-  // Documentation: Markdown, docs/ and the issue templates.
-  ["README.md", ["README.md"], NOTHING],
-  ["docs/ARCHITECTURE.md", ["docs/ARCHITECTURE.md"], NOTHING],
-  ["an image under docs/", ["docs/design/home.png"], NOTHING],
+  // Documentation that no test reads: Markdown but the documents further down,
+  // and the issue templates.
+  ["CLAUDE.md", ["CLAUDE.md"], NOTHING],
   ["an issue template", [".github/ISSUE_TEMPLATE/bug.yml"], NOTHING],
   ["Markdown anywhere else", [".claude/agents/qa.md"], NOTHING],
-  ["several documentation files", ["README.md", "CONTRIBUTING.md", "docs/ARCHITECTURE.md", "docs/new.md"], NOTHING],
-  ["a non-ASCII name", ["docs/naïve.md"], NOTHING],
-  ["a name with a space", ["docs/my notes.md"], NOTHING],
-  ["a name with a quote, under docs/", ['docs/quote"name.md'], NOTHING],
+  ["several of them", ["CLAUDE.md", "AGENTS.md", ".github/ISSUE_TEMPLATE/bug.yml"], NOTHING],
+  ["another README, in a folder of its own", ["android/README.md"], NOTHING],
+
+  // The documents that a unit or database test reads, and no built-app test
+  // (USE-292): these three and everything under docs/.
+  ["README.md", ["README.md"], READ],
+  ["CONTRIBUTING.md", ["CONTRIBUTING.md"], READ],
+  ["SECURITY.md", ["SECURITY.md"], READ],
+  ["docs/ARCHITECTURE.md", ["docs/ARCHITECTURE.md"], READ],
+  ["an image under docs/", ["docs/design/home.png"], READ],
+  ["a text under docs/", ["docs/design/fonts/LICENSE.txt"], READ],
+  ["several documents", ["README.md", "CONTRIBUTING.md", "docs/ARCHITECTURE.md", "docs/new.md"], READ],
+  ["a non-ASCII name", ["docs/naïve.md"], READ],
+  ["a name with a space", ["docs/my notes.md"], READ],
+  ["a name with a quote, under docs/", ['docs/quote"name.md'], READ],
+  ["TypeScript under docs/", ["docs/qa-probe.ts"], READ],
+  ["a module under docs/", ["docs/examples/capture.mjs"], READ],
+  ["README.md and eslint.config.mjs", ["README.md", "eslint.config.mjs"], READ],
 
   // Code that lint, the type check, the unit tests or the build read, but
   // that test:db and test:built do not depend on.
@@ -57,11 +71,8 @@ const SCENARIOS: [string, string[], Runs][] = [
   ["notes.mdx is not Markdown", ["notes.mdx"], CODE],
   ["docs.txt at the root is not docs/", ["docs.txt"], CODE],
   ["proxy.ts at the root, which Next.js does not read beside src/", ["proxy.ts"], CODE],
-  ["README.md and eslint.config.mjs", ["README.md", "eslint.config.mjs"], CODE],
+  ["CLAUDE.md and eslint.config.mjs", ["CLAUDE.md", "eslint.config.mjs"], CODE],
   // Lint and the type check read these, wherever they are.
-  ["TypeScript under docs/", ["docs/qa-probe.ts"], CODE],
-  ["a module under docs/", ["docs/examples/capture.mjs"], CODE],
-  ["TSX under docs/", ["docs/examples/widget.tsx"], CODE],
   ["TypeScript in the issue templates", [".github/ISSUE_TEMPLATE/helper.ts"], CODE],
 
   // What test:db and test:built depend on.
@@ -133,8 +144,8 @@ describe("what a change runs", () => {
     expect(decide([])).toMatchObject({ ...ALL, warning: false });
   });
 
-  it("tells documentation, code and tested files apart", () => {
-    expect([kindOf("README.md"), kindOf("eslint.config.mjs"), kindOf("src/a.ts")]).toEqual(["docs", "code", "tested"]);
+  it("tells documentation, documents that tests read, code and tested files apart", () => {
+    expect([kindOf("CLAUDE.md"), kindOf("README.md"), kindOf("eslint.config.mjs"), kindOf("src/a.ts")]).toEqual(["docs", "read", "code", "tested"]);
   });
 });
 
@@ -211,14 +222,14 @@ describe("the changed files of a pull request", () => {
     repo.git(["checkout", "-q", "-B", "main-later", base]);
     repo.write("src/b.ts", "main moved\n");
     const mainLater = repo.commit("main moves on");
-    expect(plan(docsOnly, mainLater)).toMatchObject(NOTHING);
+    expect(plan(docsOnly, mainLater)).toMatchObject(READ);
     // An event that still names the older main.
-    expect(plan(docsOnly, base)).toMatchObject(NOTHING);
+    expect(plan(docsOnly, base)).toMatchObject(READ);
     // The branch merges the new main, as CONTRIBUTING.md asks.
     repo.git(["checkout", "-q", "work"]);
     repo.git(["merge", "-q", "--no-edit", "main-later"]);
     const merged = repo.git(["rev-parse", "HEAD"]).trim();
-    expect(plan(merged, mainLater)).toMatchObject(NOTHING);
+    expect(plan(merged, mainLater)).toMatchObject(READ);
     // With the older main named, the merge's src/ change counts too: more, never less.
     expect(plan(merged, base)).toMatchObject(ALL);
   });
@@ -324,8 +335,8 @@ describe("what a pull request changes through symlinks and submodules", () => {
     const base = repo.commit("base");
     repo.branch(base);
     repo.write("docs/content/data.json", "changed\n");
-    // Without the links, the same change runs only the secret scan.
-    expect(pullRequestPlan(repo.git, base, repo.commit("edit docs/ only"))).toMatchObject(NOTHING);
+    // Without the links, the same change doesn't run the built-app tests.
+    expect(pullRequestPlan(repo.git, base, repo.commit("edit docs/ only"))).toMatchObject(READ);
     for (const [at, pointsTo] of links) {
       mkdirSync(path.dirname(path.join(repo.dir, at)), { recursive: true });
       symlinkSync(pointsTo(repo.dir), path.join(repo.dir, at));
@@ -346,8 +357,8 @@ describe("what a pull request changes through symlinks and submodules", () => {
     repo.write("docs/notes.md", "changed\n");
     const head = repo.commit("remove the link, edit docs/ only");
     expect([symlinks(repo.git, base), symlinks(repo.git, head)]).toEqual([["docs/up"], []]);
-    // The changed files alone are documentation.
-    expect(decide(changedFiles(repo.git, base, head) ?? [])).toMatchObject(NOTHING);
+    // The changed files alone are documents.
+    expect(decide(changedFiles(repo.git, base, head) ?? [])).toMatchObject(READ);
     expect(pullRequestPlan(repo.git, base, head)).toMatchObject(SYMLINK);
   });
 
@@ -565,25 +576,26 @@ describe("the script as the workflow runs it", () => {
     expect(imported).toContain("node:child_process");
     expect(imported.filter((name) => !isBuiltin(name))).toEqual([]);
     // And the copy, with nothing of the repository beside it, starts and answers.
-    expect((await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head })).output).toBe("code=true\ndatabase=true\n");
+    expect((await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head })).output).toBe("code=true\ndatabase=true\nbuilt=true\n");
   });
 
   it("writes the outputs and the summary, and keeps file names out of the log", async () => {
     const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: head });
-    expect(result.output).toBe("code=true\ndatabase=true\n");
-    expect(result.summary).toContain("| `test:db` and `test:built`, against a local Supabase | runs | Changed files they depend on: 1. |");
+    expect(result.output).toBe("code=true\ndatabase=true\nbuilt=true\n");
+    expect(result.summary).toContain("| Database tests (`test:db`), against a local Supabase | runs | Changed files they depend on, or documents that a test reads: 2. `docs/notes.md`, `src/lib/distinctive-name.ts` |");
+    expect(result.summary).toContain("| Built-app tests (`test:built`), against a local Supabase | runs | Changed files they depend on: 1. `src/lib/distinctive-name.ts` |");
     expect(result.summary).toContain("tested  src/lib/distinctive-name.ts");
-    expect(result.summary).toContain("docs    docs/notes.md");
+    expect(result.summary).toContain("read    docs/notes.md");
     expect(result.stdout).not.toContain("distinctive-name");
     expect(result.stdout).not.toContain("notes.md");
   });
 
   it("runs every check, with a warning, when the plan cannot be made", async () => {
     const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: "", HEAD_SHA: head });
-    expect(result.output).toBe("code=true\ndatabase=true\n");
+    expect(result.output).toBe("code=true\ndatabase=true\nbuilt=true\n");
     expect(result.stdout).toContain("::warning title=Every check runs::");
     const unexpected = await run({ GITHUB_EVENT_NAME: "workflow_dispatch" });
-    expect(unexpected.output).toBe("code=true\ndatabase=true\n");
+    expect(unexpected.output).toBe("code=true\ndatabase=true\nbuilt=true\n");
   });
 
   it("asks GitHub which pull request a push came from", async () => {
@@ -594,12 +606,12 @@ describe("the script as the workflow runs it", () => {
       return [404, {}];
     };
     const scanOnly = await run(env);
-    expect(scanOnly.output).toBe("code=false\ndatabase=false\n");
+    expect(scanOnly.output).toBe("code=false\ndatabase=false\nbuilt=false\n");
     expect(scanOnly.stdout).toContain("::notice title=Only the secret scan runs::A push to main from #55");
 
     reply = () => [500, {}];
     const failed = await run(env);
-    expect(failed.output).toBe("code=true\ndatabase=true\n");
+    expect(failed.output).toBe("code=true\ndatabase=true\nbuilt=true\n");
     expect(failed.stdout).toContain("::warning title=Every check runs::");
     // Without a token, it does not ask at all.
     let asked = false;
@@ -607,24 +619,50 @@ describe("the script as the workflow runs it", () => {
       asked = true;
       return [500, {}];
     };
-    expect((await run({ ...env, GITHUB_TOKEN: "" })).output).toBe("code=true\ndatabase=true\n");
+    expect((await run({ ...env, GITHUB_TOKEN: "" })).output).toBe("code=true\ndatabase=true\nbuilt=true\n");
     expect(asked).toBe(false);
   });
 
-  it("writes code=true and database=false for a change the database tests do not depend on", async () => {
+  it("writes database=false and built=false for a change that neither the database nor the built-app tests depend on", async () => {
     repo.branch(base);
     repo.write("eslint.config.mjs");
     const codeOnly = repo.commit("lint configuration only");
     const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: codeOnly });
-    expect(result.output).toBe("code=true\ndatabase=false\n");
+    expect(result.output).toBe("code=true\ndatabase=false\nbuilt=false\n");
+    expect(result.stdout).toContain("::notice title=Database tests skipped::test:db and test:built are skipped. No changed file is one they depend on.");
+  });
+
+  it("writes built=false for a change to documents that the built-app tests do not read", async () => {
+    repo.branch(base);
+    repo.write("README.md", "more\n");
+    const readme = repo.commit("the README only");
+    const result = await run({ GITHUB_EVENT_NAME: "pull_request", BASE_SHA: base, HEAD_SHA: readme });
+    expect(result.output).toBe("code=true\ndatabase=true\nbuilt=false\n");
+    expect(result.stdout).toContain("::notice title=Built-app tests skipped::test:built is skipped. No changed file is one they depend on.");
+    expect(result.summary).toContain("| Database tests (`test:db`), against a local Supabase | runs | Changed files they depend on, or documents that a test reads: 1. `README.md` |");
+    expect(result.summary).toContain("| Built-app tests (`test:built`), against a local Supabase | skipped | No changed file is one they depend on. |");
   });
 });
 
 describe("the summary page", () => {
   it("shows a name that could break the listing with its characters replaced", () => {
-    const text = summary(decide(["src/a`b\nc.ts", "README.md"]));
+    const text = summary(decide(["src/a`b\nc.ts", "README.md", "CLAUDE.md"]));
     expect(text).toContain("tested  src/a?b?c.ts");
-    expect(text).toContain("docs    README.md");
+    expect(text).toContain("read    README.md");
+    expect(text).toContain("docs    CLAUDE.md");
+  });
+
+  // USE-292: the table names the files behind each check, so nobody has to work
+  // out which one made it run.
+  it("names the first files behind each check in the summary's table, and how many more", () => {
+    const row = (files: string[], check: string) => summary(decide(files)).split("\n").find((line) => line.startsWith(`| ${check}`));
+    const files = ["eslint.config.mjs", "README.md", "src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts"];
+    expect(row(files, "Built-app tests")).toMatch(/ \| Changed files they depend on: 4\. `src\/a\.ts`, `src\/b\.ts`, `src\/c\.ts` and 1 more \|$/);
+    expect(row(files, "Database tests")).toMatch(/ \| Changed files they depend on, or documents that a test reads: 5\. `README\.md`, `src\/a\.ts`, `src\/b\.ts` and 2 more \|$/);
+    expect(row(files, "Lint")).toMatch(/: 6 of 6\. `eslint\.config\.mjs`, `README\.md`, `src\/a\.ts` and 3 more \|$/);
+    expect(row(["src/a.ts"], "Database tests")).toMatch(/ \| Changed files they depend on: 1\. `src\/a\.ts` \|$/);
+    // A name can't end its cell or its code.
+    expect(row(["src/a|b`c\nd.ts"], "Built-app tests")).toMatch(/: 1\. `src\/a\?b\?c\?d\.ts` \|$/);
   });
 
   it("lists at most 500 files", () => {
@@ -677,72 +715,62 @@ describe("the workflow", () => {
 
   // A code job's `if:`, worked out for the plan's outputs. It knows only the
   // terms the workflow uses, and fails on any other.
-  function runs(job: string, outputs: { code: string; database: string }) {
+  type Outputs = { code: string; database: string; built: string };
+  function runs(job: string, outputs: Outputs) {
     const condition = setting(job, "if")?.match(/^\$\{\{ (.*) \}\}$/)?.[1];
     if (!condition) throw new Error(`${job} has no condition`);
     return holds(condition, outputs, job);
   }
-  function holds(condition: string, outputs: { code: string; database: string }, where: string) {
+  function holds(condition: string, outputs: Outputs, where: string) {
     return condition.split(" && ").every((term) => {
       if (term === "!cancelled()") return true;
-      const [, output, operator, value] = term.match(/^needs\.secrets\.outputs\.(code|database) (==|!=) '(\w+)'$/) ?? [];
+      const [, output, operator, value] = term.match(/^needs\.secrets\.outputs\.(code|database|built) (==|!=) '(\w+)'$/) ?? [];
       if (!output) throw new Error(`${where} has a condition this test does not know: ${term}`);
-      return (outputs[output as "code" | "database"] === value) === (operator === "==");
+      return (outputs[output as keyof Outputs] === value) === (operator === "==");
     });
   }
 
-  // USE-345: one job runs the code checks for every plan but the secret scan
-  // only's.
-  it.each([
-    ["every check", "true", "true", true],
-    ["no database tests", "true", "false", true],
-    ["the secret scan only", "false", "false", false],
-    // A check is skipped only when the plan said 'false': no answer runs it.
-    ["no answer, as when the plan step failed", "", "", true],
-    ["no answer about the database tests", "true", "", true],
-    ["no answer about the code checks", "", "false", true],
-  ])("runs the code checks' job when a plan of %s asks for them", (_, code, database, expected) => {
-    expect(runs("checks", { code, database })).toBe(expected);
-  });
+  // The plan's answers, and what the workflow makes of one that is missing: a
+  // check is skipped only when the plan said 'false'.
+  const PLANS: [string, Outputs][] = [
+    ["every check", { code: "true", database: "true", built: "true" }],
+    ["no built-app tests", { code: "true", database: "true", built: "false" }],
+    ["no database or built-app tests", { code: "true", database: "false", built: "false" }],
+    ["the secret scan only", { code: "false", database: "false", built: "false" }],
+    ["no answer, as when the plan step failed", { code: "", database: "", built: "" }],
+    ["no answer about the database tests", { code: "true", database: "", built: "false" }],
+    // As from a copy of the plan that is older than that answer.
+    ["no answer about the built-app tests", { code: "true", database: "true", built: "" }],
+    ["no answer about the built-app tests, and no database tests", { code: "true", database: "false", built: "" }],
+    ["no answer about the code checks", { code: "", database: "false", built: "false" }],
+  ];
 
-  // USE-294 and USE-345: the database tests and each part of the built-app
-  // tests have a job of their own, and all of them run exactly when the plan
-  // asks for the tests against a local Supabase.
-  const STACK_JOBS = [...BUILT_JOBS, "database-tests"];
-  it.each([
-    ["every check", "true", "true", true],
-    ["no database tests", "true", "false", false],
-    ["the secret scan only", "false", "false", false],
-    ["no answer, as when the plan step failed", "", "", true],
-    ["no answer about the database tests", "true", "", true],
-    ["no answer about the code checks", "", "false", false],
-  ])("runs the database and built-app tests' jobs when a plan of %s asks for them", (_, code, database, expected) => {
-    for (const job of STACK_JOBS) expect(runs(job, { code, database }), job).toBe(expected);
+  // USE-345: one job runs the code checks for every plan but the secret scan
+  // only's. USE-294 and USE-292: the database tests and each part of the
+  // built-app tests have a job of their own, which runs when the plan asks for
+  // them.
+  it.each(PLANS)("runs each job when a plan of %s asks for it", (_, plan) => {
+    expect(runs("checks", plan)).toBe(plan.code !== "false");
+    expect(runs("database-tests", plan)).toBe(plan.code !== "false" && plan.database !== "false");
+    for (const job of BUILT_JOBS) expect(runs(job, plan), job).toBe(plan.code !== "false" && plan.built !== "false");
     // For any plan, the same condition word for word.
-    for (const job of STACK_JOBS) expect(setting(job, "if"), job).toBe(setting("database-tests", "if"));
+    for (const job of BUILT_JOBS) expect(setting(job, "if"), job).toBe(setting("built-app-tests-1", "if"));
   });
 
   // USE-294 and USE-345: splitting the work between jobs checks nothing less.
   // For each plan, the checks that run, in whichever job and after each step's
-  // own `if:`, are those it ran when one job held them all, each once. The
-  // built-app tests run in parts, each part once and together every part, and
-  // each part's job builds the app before it, so the build runs once for each
-  // part, or once on its own when they don't run. The database and built-app
-  // tests each run after their job's local stack has started and been waited
-  // for.
+  // own `if:`, are those it asks for, each once. The built-app tests run in
+  // parts, each part once and together every part, and each part's job builds
+  // the app before it, so the build runs once for each part, or once on its own
+  // when they don't run. The database and built-app tests each run after their
+  // job's local stack has started and been waited for.
   const CHECKS = ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build", "pnpm test:db", "pnpm test:built"];
   const partOf = (job: string) => jobs.get(job)?.match(/^ {6}BUILT_PART: (.*)$/m)?.[1];
-  it.each([
-    ["every check", "true", "true", CHECKS],
-    ["no database tests", "true", "false", ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]],
-    ["the secret scan only", "false", "false", []],
-    ["no answer, as when the plan step failed", "", "", CHECKS],
-    ["no answer about the database tests", "true", "", CHECKS],
-    ["no answer about the code checks", "", "false", ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build"]],
-  ])("runs each check a plan of %s asks for once, in one job or another", (_, code, database, expected) => {
+  it.each(PLANS)("runs each check a plan of %s asks for once, in one job or another", (_, plan) => {
+    const tested = plan.code !== "false" && plan.built !== "false";
     const ran: string[] = [];
     const parts: string[] = [];
-    for (const job of [...jobs.keys()].filter((job) => job !== "secrets" && runs(job, { code, database }))) {
+    for (const job of [...jobs.keys()].filter((job) => job !== "secrets" && runs(job, plan))) {
       const list = steps(job);
       const wait = list.findIndex((step) => /^ {6}- name: Wait for local Supabase\n {8}wait-all:$/m.test(step));
       let built = -1;
@@ -750,7 +778,7 @@ describe("the workflow", () => {
         const [, command, args] = step.match(/^ {6}- run: (pnpm [\w:]+)(?: (.*))?$/m) ?? [];
         if (!command || !CHECKS.includes(command)) continue;
         const condition = stepCondition(step);
-        if (condition && !holds(condition, { code, database }, `${job}'s ${command}`)) continue;
+        if (condition && !holds(condition, plan, `${job}'s ${command}`)) continue;
         ran.push(command);
         if (command === "pnpm build") built = at;
         // Only the built-app tests take an argument: the job's part.
@@ -765,12 +793,11 @@ describe("the workflow", () => {
         }
       }
     }
-    const tested = expected.includes("pnpm test:built");
     // Every part of the built-app tests once, and the parts are 1 to n of n.
     expect(parts.toSorted()).toEqual(tested ? BUILT_PARTS : []);
-    const once = expected.filter((check) => check !== "pnpm test:built" && check !== "pnpm build");
-    const builds = expected.includes("pnpm build") ? Math.max(parts.length, 1) : 0;
-    expect(ran.toSorted()).toEqual([...once, ...Array(builds).fill("pnpm build"), ...parts.map(() => "pnpm test:built")].toSorted());
+    const expected = plan.code === "false" ? [] : ["pnpm lint", "pnpm typecheck", "pnpm test", ...(plan.database === "false" ? [] : ["pnpm test:db"])];
+    const builds = plan.code === "false" ? 0 : Math.max(parts.length, 1);
+    expect(ran.toSorted()).toEqual([...expected, ...Array(builds).fill("pnpm build"), ...parts.map(() => "pnpm test:built")].toSorted());
   });
 
   // USE-345: the parts the built-app tests' jobs name, each split as vitest
@@ -836,8 +863,9 @@ describe("the workflow", () => {
 
   // USE-294: the database tests' job starts its stack with copies of the
   // steps of the first built-app tests' job (the workflow says why they are
-  // not aliases). Each copy is its step without the comments, so the two
-  // cannot drift. USE-345: the other built-app tests' jobs run the first
+  // not aliases). Each copy is its step without the comments, and with the
+  // plan's answer for the database tests in place of the one for the built-app
+  // tests, so the two cannot drift. USE-345: the other built-app tests' jobs run the first
   // one's steps, an alias, so nothing there can drift either.
   it("starts the database tests' stack with the same steps as the built-app tests' jobs", () => {
     const bare = (step: string) =>
@@ -847,7 +875,7 @@ describe("the workflow", () => {
         .join("\n")
         .trimEnd();
     expect(BUILT_JOBS.map((job) => setting(job, "steps"))).toEqual(["&built-app-tests", ...BUILT_JOBS.slice(1).map(() => "*built-app-tests")]);
-    const code = steps("built-app-tests-1").map(bare);
+    const code = steps("built-app-tests-1").map((step) => bare(step).replaceAll("needs.secrets.outputs.built", "needs.secrets.outputs.database"));
     const database = steps("database-tests").map(bare);
     const last = database.at(-1);
     expect(last).toBe("      - run: pnpm test:db\n        if: needs.secrets.outputs.database != 'false'");
@@ -878,26 +906,29 @@ describe("the workflow", () => {
   // !cancelled() a failed secret scan job skips the code jobs; without needs,
   // the plan's outputs are empty and the job without database tests never runs.
   it("QA: runs the code jobs after the secret scan job even when it failed, and the scan even when the plan failed", () => {
-    for (const job of ["checks", ...STACK_JOBS]) {
+    for (const job of ["checks", ...BUILT_JOBS, "database-tests"]) {
       expect(setting(job, "needs"), job).toBe("secrets");
       expect(setting(job, "if"), job).toMatch(/^\$\{\{ !cancelled\(\) && /);
     }
     expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
-    // Every step that depends on the database tests skips only on an exact
-    // 'false'. Since USE-294, test:db's step is in the database tests' job,
-    // with the steps that start its own stack, and since USE-345 test:built's
-    // is in the built-app tests' jobs, whose steps are the first one's.
-    for (const [job, count] of [["built-app-tests-1", 8], ["database-tests", 6]] as const) {
+    // Every step that depends on the database or built-app tests skips only on
+    // an exact 'false' for them. Since USE-294, test:db's step is in the
+    // database tests' job, with the steps that start its own stack, and since
+    // USE-345 test:built's is in the built-app tests' jobs, whose steps are the
+    // first one's.
+    for (const [job, count, output] of [["built-app-tests-1", 8, "built"], ["database-tests", 6, "database"]] as const) {
       const conditions = [...(jobs.get(job) ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
       expect(conditions, job).toHaveLength(count);
-      for (const condition of conditions) expect(condition, job).toBe("needs.secrets.outputs.database != 'false'");
+      for (const condition of conditions) expect(condition, job).toBe(`needs.secrets.outputs.${output} != 'false'`);
     }
     // The code checks' job builds the app only on an exact 'false', the one
     // answer that skips the built-app tests' jobs, which build it otherwise.
     const own = [...(jobs.get("checks") ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
-    expect(own).toEqual(["needs.secrets.outputs.database == 'false'"]);
+    expect(own).toEqual(["needs.secrets.outputs.built == 'false'"]);
     expect(steps("checks").find((step) => stepCondition(step) !== undefined)?.split("\n")[0]).toBe("      - run: pnpm build");
-    for (const job of BUILT_JOBS) expect(setting(job, "if"), job).toContain("needs.secrets.outputs.database != 'false'");
+    for (const job of BUILT_JOBS) expect(setting(job, "if"), job).toContain("needs.secrets.outputs.built != 'false'");
+    // The secret scan's job hands on each answer under its own name.
+    for (const output of ["code", "database", "built"]) expect(jobs.get("secrets")).toContain(`\n      ${output}: \${{ steps.plan.outputs.${output} }}\n`);
   });
 
   // USE-202: with `latest`, a new gitleaks release could fail main with no
@@ -938,8 +969,8 @@ describe("the workflow", () => {
       const start = checks.indexOf(`\n      - name: ${step}\n`);
       return start === -1 ? undefined : checks.slice(start, checks.indexOf("\n      - ", start + 1)).match(/^ {8}if: (.*)$/m)?.[1];
     };
-    expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.database != 'false'");
-    expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.database != 'false'");
+    expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.built != 'false'");
+    expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.built != 'false'");
     // USE-294: the database tests' job starts a stack of its own, so it
     // reserves the ports first too.
     expect(steps("database-tests")[0]?.split("\n")[0]).toBe("      - name: Reserve the local stack's ports");

@@ -322,7 +322,7 @@ describe("in CI", () => {
     const check = steps.findIndex((step) => /^ {8}run: node scripts\/db-ports\.mjs$/m.test(step));
     expect(wait).toBeGreaterThan(-1);
     expect(check).toBeGreaterThan(wait);
-    expect(steps[check]).toMatch(/^ {8}if: needs\.secrets\.outputs\.database != 'false'$/m);
+    expect(steps[check]).toMatch(/^ {8}if: needs\.secrets\.outputs\.built != 'false'$/m);
   });
 
   // USE-294 and USE-345: the database tests' job and the built-app tests' jobs
