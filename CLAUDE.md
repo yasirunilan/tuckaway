@@ -8,7 +8,7 @@ A private, open-source "save it now, find it later" app. Read `README.md` for se
 
 - Work is tracked in Linear: team "Use Tuck Away", project "Tuckaway", one milestone per phase.
 - Every change has a Linear issue with a "Done when" list. Move it to In Progress when starting and Done when merged.
-- Work on a branch, open a pull request, and merge it when CI is green and the branch contains the current main. If GitHub Actions minutes have run out, CI pauses until they reset; until then a pull request may be merged when QA has run `pnpm check`, `pnpm build`, `pnpm test:built` and `pnpm test:db` (on a fresh local stack) at its head and recorded the results on the issue.
+- Work on a branch, open a pull request, and merge it when CI is green and the branch contains the current main. A pull request that changes only tests or documents (nothing in `.github/`, `scripts/` or `supabase/`) may merge without the current main when CI is green at its head; nothing else merges until the run on main after it is green too. If GitHub Actions minutes have run out, CI pauses until they reset; until then a pull request may be merged when QA has run `pnpm check`, `pnpm build`, `pnpm test:built` and `pnpm test:db` (on a fresh local stack) at its head and recorded the results on the issue.
 - The team roles are in `.claude/agents/`. The `/team` skill runs an issue through all of them.
 
 ## Rules every change must keep

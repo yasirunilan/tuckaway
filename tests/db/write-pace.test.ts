@@ -127,6 +127,36 @@ const standAtLimit = (user: { id: string }) => stand(user, AT_ONCE + 500);
 /** The room of every table a request can reach, with its indexes and long values. */
 const filesSize = async () =>
   Number((await sql`select sum(pg_total_relation_size(c.oid))::bigint as n from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public', 'private', 'storage')`)[0].n);
+/**
+ * The room that rows take in each of those tables, with its indexes and long
+ * values. Only the main part of each: the other parts are maps of the free
+ * room, which the database's own clean-up adds when it first visits a table,
+ * whatever anyone sends meanwhile.
+ */
+async function rowsSize(): Promise<Record<string, number>> {
+  const rows = await sql`
+    with tables as (select c.oid, n.nspname || '.' || c.relname as name, c.reltoastrelid as long_values from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public', 'private', 'storage')),
+         parts as (select name, oid from tables
+                   union all select name, long_values from tables where long_values <> 0
+                   union all select name, i.indexrelid from tables join pg_index i on i.indrelid in (tables.oid, tables.long_values))
+    select name, sum(pg_relation_size(oid, 'main'))::bigint as bytes from parts group by name`;
+  return Object.fromEntries(rows.map((row) => [row.name as string, Number(row.bytes)]));
+}
+/** The tables whose rows take more room than before, and how much more, in bytes. */
+async function grownSince(before: Record<string, number>): Promise<Record<string, number>> {
+  const grown = Object.entries(await rowsSize()).map(([name, bytes]) => [name, bytes - (before[name] ?? 0)] as const);
+  return Object.fromEntries(grown.filter(([, bytes]) => bytes > 0));
+}
+/**
+ * How many rows were ever added, changed or deleted in each of those tables,
+ * by Postgres's own count. A connection hands in its count within ten seconds,
+ * so this waits for that first.
+ */
+async function rowsWritten(): Promise<Record<string, number>> {
+  await new Promise((done) => setTimeout(done, 11_000));
+  const rows = await sql`select schemaname || '.' || relname as name, n_tup_ins + n_tup_upd + n_tup_del as n from pg_stat_all_tables where schemaname in ('public', 'private', 'storage')`;
+  return Object.fromEntries(rows.map((row) => [row.name as string, Number(row.n)]));
+}
 /** Gives back the room of deleted rows, so that what is written next can be measured. */
 const compact = async () => {
   for (const table of PACED_TABLES) await sql.unsafe(`vacuum full ${table}`);
@@ -262,6 +292,10 @@ const WAYS: Record<string, Way> = {
 /** Edits are sent one after another: each names the moment of the one before it. */
 const ONE_AT_A_TIME = /edits/;
 
+/** The answers to one request of an account at its limit, and to ten more at the same moment. */
+const atLimit = async (name: string, way: Way, token: string) => [await way.ask(token, 0), ...(ONE_AT_A_TIME.test(name) ? [await way.ask(token, 1)] : await Promise.all(many(10, (index) => way.ask(token, index + 1))))];
+const refusalOf = (name: string) => (name === "tiny files" ? "refused" : REFUSED);
+
 describe("every way a person can write", () => {
   it.each(Object.entries(WAYS))("%s: counted by size", async (name, way) => {
     await way.before?.();
@@ -289,13 +323,22 @@ describe("every way a person can write", () => {
     const token = await tokenOf(a);
     await compact();
     await stand(a, AT_ONCE + SPARE + 500);
-    const before = { size: await filesSize(), steps: await stepsOf(a) };
-    const refusal = name === "tiny files" ? "refused" : REFUSED;
-    const answers = [await way.ask(token, 0), ...(ONE_AT_A_TIME.test(name) ? [await way.ask(token, 1)] : await Promise.all(many(10, (index) => way.ask(token, index + 1))))];
-    expect(new Set(answers)).toEqual(new Set([refusal]));
-    expect((await filesSize()) - before.size).toBeLessThanOrEqual(16_384);
+    const before = { sizes: await rowsSize(), steps: await stepsOf(a) };
+    expect(new Set(await atLimit(name, way, token))).toEqual(new Set([refusalOf(name)]));
     // A write refused for the pace isn't counted, so waiting always helps.
     expect(await stepsOf(a)).toBeLessThanOrEqual(before.steps);
+    expect(await grownSince(before.sizes)).toEqual({});
+  }, 60_000);
+
+  // One small row can fit into room that a page still has, so the rows are counted too.
+  it("every way, one after another: refused at the limit, and no row is written", async () => {
+    for (const way of Object.values(WAYS)) await way.before?.();
+    const token = await tokenOf(a);
+    const before = await rowsWritten();
+    await stand(a, AT_ONCE + SPARE + 500);
+    for (const [name, way] of Object.entries(WAYS)) expect([name, new Set(await atLimit(name, way, token))]).toEqual([name, new Set([refusalOf(name)])]);
+    const now = await rowsWritten();
+    expect(Object.keys(now).filter((name) => now[name] !== before[name])).toEqual([]);
   }, 60_000);
 
   it("many large saves at the same moment: counted up to 6 MB, and refused from there", async () => {
