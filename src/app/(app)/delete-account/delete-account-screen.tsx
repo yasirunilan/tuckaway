@@ -45,6 +45,7 @@ import { signInAgainFromForm } from "@/lib/auth/sign-in-again";
 import { CODE_FORMAT_MESSAGE, codeSchema, removeCodeSpacing, resendLabel } from "@/lib/auth/sign-in-state";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
+import { emptyKept } from "@/lib/share/sign-out";
 
 import { BusyLine } from "../busy-line";
 import { ReviewAccountLine } from "../review-account-line";
@@ -264,6 +265,7 @@ function DeleteAccount({
       withAppCode: authenticator,
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
+      emptyKept: () => emptyKept(owner, true),
       markMaybeDeleted,
       leave: (path) => window.location.replace(path),
       now: Date.now,

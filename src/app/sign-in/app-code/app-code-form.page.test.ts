@@ -4,6 +4,9 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { APP_CODE_BUSY_MESSAGE, APP_CODE_VIEWS, APP_CODE_WRONG_MESSAGE } from "@/lib/auth/second-step-state";
+import { FakeCacheStorage } from "@/lib/share/fake-caches";
+import { allOf, FIRST, keepFor, remember, REMEMBERED, SECOND } from "@/lib/share/fake-kept";
+import { SHARE_CACHE } from "@/lib/share/store";
 
 import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies } from "../../../../tests/quick-second-press";
@@ -90,5 +93,32 @@ describe("the app-code step, when a view takes the form's place", () => {
     const focused = await focusWhenGone(button, () => reply({ answer }));
     expect(focused).toBe(screen.getByRole("heading", { level: 1, name: APP_CODE_VIEWS[answer].heading }));
     expect(document.activeElement).toBe(focused);
+  });
+});
+
+// USE-389: the same person signs straight back in, so what this phone keeps to
+// be saved later waits for them. Only which account was signed in is forgotten,
+// before the session ends.
+describe("the app-code step, leaving it for the email step", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ["Use a different account", false],
+    ["Start again", true],
+  ])("%s forgets which account was signed in here, and nothing else goes", async (label, timedOut) => {
+    const storage = new FakeCacheStorage();
+    const cache = await storage.open(SHARE_CACHE);
+    const kept = [...allOf(await keepFor(cache, FIRST, Date.now())), ...allOf(await keepFor(cache, SECOND, Date.now()))].sort();
+    await remember(cache, FIRST);
+    expect(cache.paths()).toContain(REMEMBERED);
+    vi.stubGlobal("caches", storage);
+    let asItEnds: string[] = [];
+    auth.signInAgain.mockReset().mockImplementation(async () => void (asItEnds = cache.paths()));
+
+    render(createElement(AppCodeForm, { next: "/", email: "someone@example.com", timedOut, contactEmail: null }));
+    await userEvent.setup().click(screen.getByRole("button", { name: label }));
+    await vi.waitFor(() => expect(auth.signInAgain).toHaveBeenCalledOnce());
+    expect(asItEnds).toEqual(kept);
+    expect(cache.paths()).toEqual(kept);
   });
 });

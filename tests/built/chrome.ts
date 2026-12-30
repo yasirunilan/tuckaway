@@ -483,6 +483,14 @@ export type ChromeTab = {
    */
   setWorkerOffline: (offline: boolean) => Promise<void>;
   /**
+   * Stops every service worker of this tab's browsing context, as Chrome does
+   * when one has been idle for a while, and returns once none runs. The next
+   * event for a worker starts it again.
+   */
+  stopWorkers: () => Promise<void>;
+  /** Whether a service worker of this tab's browsing context runs now. Asking starts none. */
+  workerRuns: () => Promise<boolean>;
+  /**
    * Sends one DevTools protocol command to this tab, for what the methods
    * above don't cover. The Play listing's screenshots use it for the phone's
    * screen size and the pictures themselves (scripts/play-listing/, USE-215).
@@ -736,6 +744,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
       return reply.result?.value;
     }
 
+    const workerRuns = async () => (await targets()).some((target) => target.type === "service_worker" && target.browserContextId === browserContextId);
+
     /** A violation as this tab's page reports it, through its listener. */
     const reportedByPage = (message: Message) => message.sessionId === sessionId && message.method === "Runtime.bindingCalled" && message.params?.name === BINDING;
     /** A violation as Chrome lists it for this tab, as an issue. */
@@ -948,6 +958,18 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         // target="_blank" opens it without one.
         const tab = await targetWhen("tab opened from this one", (target) => target.type === "page" && target.browserContextId === browserContextId && !attached.has(target.targetId));
         return attach(tab.targetId, browserContextId);
+      },
+
+      workerRuns,
+
+      async stopWorkers() {
+        await send("ServiceWorker.enable");
+        await send("ServiceWorker.stopAllWorkers");
+        const deadline = Date.now() + TARGET_MS;
+        while (await workerRuns()) {
+          if (Date.now() > deadline) throw new Error(`A service worker still ran ${TARGET_MS / 1000} seconds after Chrome was asked to stop them all.`);
+          await sleep(POLL_MS);
+        }
       },
 
       async setWorkerOffline(offline) {

@@ -196,6 +196,35 @@ describe.each([
     },
   );
 
+  // USE-389: while a marker is there, the sign-in page hasn't cleared this
+  // device yet, and leaving now would leave that to nobody.
+  describe("while a sign-out's marker is there", () => {
+    const names = secure ? ["__Host-tuckaway-session-ended", "__Host-tuckaway-account-deleted"] : ["tuckaway-session-ended", "tuckaway-account-deleted"];
+
+    it.each([0, 1])("goes back to sign-in once, keeping next, and asks Supabase and sets nothing (cookie %i)", async (which) => {
+      const marked = [{ name: names[which], value: "1" }];
+      const response = await startGoogleSignIn(get("/sign-in/google?next=%2Fsettings%23sign-in"), marked, settings(secure));
+      expect(response.status).toBe(303);
+      expect(location(response)).toBe("/sign-in?next=%2Fsettings%23sign-in&google=again");
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(calls).toEqual([]);
+      // The next press says so, and goes on, whether or not the marker is still there.
+      const next = await startGoogleSignIn(get("/sign-in/google?next=%2Fsettings%23sign-in&google=again"), marked, settings(secure));
+      expect(new URL(next.headers.get("location") ?? "").origin).toBe(SUPABASE);
+    });
+
+    it("sends an unsafe next back as home", async () => {
+      const response = await startGoogleSignIn(get("/sign-in/google?next=https%3A%2F%2Fevil.example"), [{ name: names[0], value: "out" }], settings(secure));
+      expect(location(response)).toBe("/sign-in?google=again");
+    });
+
+    it("is not stopped by another cookie, or by any other google value", async () => {
+      const response = await startGoogleSignIn(get("/sign-in/google"), [{ name: `x${names[0]}`, value: "1" }], settings(secure));
+      expect(new URL(response.headers.get("location") ?? "").origin).toBe(SUPABASE);
+      expect(location(await startGoogleSignIn(get("/sign-in/google?google=failed"), [{ name: names[0], value: "1" }], settings(secure)))).toBe("/sign-in?google=again");
+    });
+  });
+
   it("goes back to sign-in with the plain page, asking nothing, when the deployment has Google off", async () => {
     const response = await startGoogleSignIn(get("/sign-in/google?next=%2Fsettings"), [], settings(secure, { enabled: false }));
     expect(location(response)).toBe("/sign-in?next=%2Fsettings");
@@ -241,6 +270,19 @@ describe.each([
     const sessionLine = setCookies(response).get(base) ?? setCookies(response).get(`${base}.0`) ?? "";
     expect(sessionLine).toMatch(/; HttpOnly(;|$)/);
     expect(/; Secure(;|$)/.test(sessionLine)).toBe(secure);
+  });
+
+  // USE-389, as after an email code: one left from an earlier session would clear this device again in this one.
+  it("deletes both markers of an earlier session's end when a session starts, and neither when none does", async () => {
+    const jar = await started(secure);
+    const names = secure ? ["__Host-tuckaway-session-ended", "__Host-tuckaway-account-deleted"] : ["tuckaway-session-ended", "tuckaway-account-deleted"];
+    const lines = setCookies(await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure)));
+    for (const name of names) {
+      expect(lines.get(name), name).toMatch(/^[^=]+=; Path=\/;.*Max-Age=0/);
+      expect(/; Secure(;|$)/.test(lines.get(name) ?? ""), name).toBe(secure);
+    }
+    const failed = setCookies(await finishGoogleSignIn(get("/sign-in/google/callback?code=abc"), jar, settings(secure)));
+    for (const name of names) expect(failed.has(name), name).toBe(false);
   });
 
   // A session that had given only the email code arrives with its cookies

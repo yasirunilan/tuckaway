@@ -82,6 +82,14 @@ describe("handling a share", () => {
     expect((await readEntry(storage.asCacheStorage(), ID))?.meta).toEqual({ ...meta(ID), openedAt: NOW + 5 });
   });
 
+  it("doesn't bring back a share that went at a sign-out just before it is marked", async () => {
+    const { storage, cache } = await withEntries([ID, {}]);
+    const entry = (await readEntry(storage.asCacheStorage(), ID))!;
+    await clearInbox(storage.asCacheStorage(), NOW);
+    await markOpened(storage.asCacheStorage(), entry.meta, NOW + 5);
+    expect(cache.paths()).toEqual([]);
+  });
+
   it("deletes its description and its file, and nothing else", async () => {
     const { storage, cache } = await withEntries([ID, {}, new Blob(["a"])], [OTHER, {}]);
     expect(await isHeld(storage.asCacheStorage(), ID)).toBe(true);

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 
 import { checkSession, checkWhileVisible, SESSION_CHANGED, SESSION_CHANNEL, sessionVerifier } from "@/lib/auth/session-watch";
+import { emptyKept } from "@/lib/share/sign-out";
 
 // The checks of the watches on this page, for `checkSessionNow`.
 const checks = new Set<() => void>();
@@ -30,6 +31,10 @@ export function checkSessionNow(): void {
  * on another device sends no event here (USE-48, awaiting the owner's
  * decision).
  *
+ * A session ended from elsewhere, or an account stopped, first empties what
+ * this phone keeps for the account to be saved later (USE-389): the sign-in
+ * page would not know whose it is on a phone that remembers no account.
+ *
  * On loading, it also tells the other tabs, because a home page that has just
  * loaded is how signing in ends.
  */
@@ -38,7 +43,11 @@ export function SessionWatch({ owner }: { owner: string }) {
     // Reloading makes a new document, so it happens once.
     const verifier = sessionVerifier(
       () => checkSession((input, init) => fetch(input, init), owner),
-      () => window.location.reload(),
+      (answer) => {
+        // At most about 2 seconds, and it never fails.
+        if (answer === "ended") void emptyKept(owner, false).then(() => window.location.reload());
+        else window.location.reload();
+      },
     );
     const verify = () => verifier.verify();
     const checkNow = () => void verify();

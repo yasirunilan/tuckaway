@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { checkWhileVisible, sessionVerifier, VISIBLE_CHECK_MS } from "./session-watch";
-
-type Answer = "same" | "changed" | "unknown";
+import { checkSession, checkWhileVisible, sessionVerifier, VISIBLE_CHECK_MS, type SessionAnswer as Answer } from "./session-watch";
 
 /** A check whose answers the test hands out one at a time. */
 function heldCheck() {
@@ -16,11 +14,33 @@ function heldCheck() {
   return { check, answer };
 }
 
+describe("checkSession", () => {
+  const OWNER = "11111111-1111-4111-8111-111111111111";
+  const answered = (status: number, headers: Record<string, string> = {}) => checkSession(async () => new Response(null, { status, headers }), OWNER);
+
+  // USE-389: only the proxy's header tells a session that was ended from one that ran out.
+  it("tells a session ended from elsewhere, or an account stopped, from one that ran out", async () => {
+    expect(await answered(401, { "x-tuckaway-session-ended": "1" })).toBe("ended");
+    expect(await answered(401, { "x-tuckaway-session-ended": "stopped" })).toBe("ended");
+    expect(await answered(401)).toBe("changed");
+    expect(await answered(409)).toBe("changed");
+    expect(await answered(204)).toBe("same");
+  });
+
+  it("knows nothing from any other answer, whatever its headers, or from none", async () => {
+    for (const status of [200, 307, 403, 404, 429, 500, 503]) expect(await answered(status, { "x-tuckaway-session-ended": "1" }), String(status)).toBe("unknown");
+    expect(await checkSession(async () => Promise.reject(new TypeError("Failed to fetch")), OWNER)).toBe("unknown");
+  });
+});
+
 describe("sessionVerifier", () => {
   it("calls onChanged when the server says the session changed", async () => {
     const onChanged = vi.fn();
     await sessionVerifier(async () => "changed", onChanged).verify();
-    expect(onChanged).toHaveBeenCalledOnce();
+    expect(onChanged).toHaveBeenCalledExactlyOnceWith("changed");
+    const onEnded = vi.fn();
+    await sessionVerifier(async () => "ended", onEnded).verify();
+    expect(onEnded).toHaveBeenCalledExactlyOnceWith("ended");
   });
 
   it("does nothing on a session that is the same, or an answer that is not usable", async () => {

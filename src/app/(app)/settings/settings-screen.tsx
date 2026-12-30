@@ -16,6 +16,7 @@ import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
+import { emptyKept, workerHearsOfCookies } from "@/lib/share/sign-out";
 import { callServer } from "@/lib/tokens/call";
 import { createToken, listTokens, revokeToken } from "@/lib/tokens/manage";
 import {
@@ -112,11 +113,20 @@ function Intro() {
  * works while Tuckaway is busy (USE-162; src/lib/auth/sign-out.ts). It also
  * deletes this device's import records, whoever's (threat 106; the
  * coordinator's decision of 6 Dec 2026): file names can say something
- * private, and the next person to use the browser is not the owner. The
- * sign-in page clears them again on the route's marker, in case the page
- * unloads before this clear is done.
+ * private, and the next person to use the browser is not the owner.
+ *
+ * What this phone keeps for the account to be saved later goes only once the
+ * sign-out has happened (USE-389; the product owner's decision of 29 December
+ * 2026). Pressed with no connection, or answered with an error, the person is
+ * still signed in, and what is kept waits for that connection. The route's
+ * reply sets a marker, and on it the share worker empties the phone and clears
+ * the import records again, with no page open. The sign-in page does both too.
+ *
+ * In a browser that can't wake the worker for a cookie, nothing would do it if
+ * Tuckaway is closed straight after, so there it goes at the press, also with
+ * no connection. `owner` is null while the page is read.
  */
-function SignOutButton() {
+function SignOutButton({ owner }: { owner: string | null }) {
   return (
     <form
       method="post"
@@ -125,6 +135,7 @@ function SignOutButton() {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());
         void clearAllImportRecords();
+        if (!workerHearsOfCookies()) void emptyKept(owner, true);
       }}
     >
       <button type="submit" className={ROW_BUTTON}>
@@ -139,7 +150,7 @@ function SignOutButton() {
  * (USE-105) under it, on lines of their own. The shared review account
  * (USE-110) has a line in place of "Delete account".
  */
-function Account({ email, everywhere, reviewAccount = false }: { email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
+function Account({ owner, email, everywhere, reviewAccount = false }: { owner: string | null; email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
     <section aria-labelledby="account-heading" className={SECTION}>
       <h2 id="account-heading" className={SECTION_HEADING}>
@@ -148,7 +159,7 @@ function Account({ email, everywhere, reviewAccount = false }: { email: ReactNod
       {/* Narrower than about 320px, at a large text size, the button drops below the address. */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 md:px-0">
         <div className="min-w-0 flex-1 basis-48 text-body-sm text-muted">{email}</div>
-        <SignOutButton />
+        <SignOutButton owner={owner} />
       </div>
       {everywhere}
       <DeleteAccountBlock reviewAccount={reviewAccount} />
@@ -210,7 +221,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
         </div>
       </section>
       <SecondStepLoading headingClassName={SECTION_HEADING} />
-      <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
+      <Account owner={null} email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
       <PolicyFooter links={policyLinks} />
     </>
   );
@@ -479,6 +490,7 @@ function Settings({
       />
 
       <Account
+        owner={owner}
         email={
           email ? (
             <p>

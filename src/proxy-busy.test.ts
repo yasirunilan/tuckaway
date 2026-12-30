@@ -107,6 +107,7 @@ function expectBusyHeaders(response: Response) {
   expect(response.headers.get("x-tuckaway-busy")).toBe("1");
   // No session cookie written, none deleted, and no ended marker.
   expect(setCookies(response)).toEqual([]);
+  expect(response.headers.get("x-tuckaway-session-ended")).toBeNull();
   expect(passed(response)).toBe(false);
   // Busy is decided before the session probe.
   expect(calledFor("/rest/v1/rpc/session_state")).toEqual([]);

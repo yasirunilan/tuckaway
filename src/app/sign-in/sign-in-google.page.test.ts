@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CODE_SENT_MESSAGE } from "@/lib/auth/sign-in-state";
+import { clearThisDevice } from "@/lib/share/sign-in-settle";
 
 import { SignInForm } from "./sign-in-form";
 
@@ -80,6 +81,66 @@ describe("the Google button", () => {
     await user.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByRole("textbox", { name: "10-digit code" });
     expect(screen.queryByRole("link", { name: LABEL })).toBeNull();
+  });
+});
+
+// USE-389: the page clears this device after a sign-out, about 2 seconds at
+// most, and a press that left before that would leave it undone.
+describe("a press while the page clears this device", () => {
+  const assigned = () => vi.spyOn(window.location, "assign").mockImplementation(() => {});
+  /** Starts a clearing; the function it returns finishes it. */
+  function clearing() {
+    let finish = () => {};
+    clearThisDevice(() => new Promise((resolve) => (finish = resolve)));
+    return () => finish();
+  }
+
+  it("waits until it is done, however often it is pressed, and is then followed once", async () => {
+    const assign = assigned();
+    const finish = clearing();
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/settings", google: true }));
+    const link = screen.getByRole("link", { name: LABEL });
+    const presses: boolean[] = [];
+    // Bubbles up after the page's own handler.
+    document.addEventListener("click", (event) => presses.push(event.defaultPrevented), { once: true });
+    await user.click(link);
+    await user.click(link);
+    expect(presses).toEqual([true]);
+    expect(assign).not.toHaveBeenCalled();
+    finish();
+    await vi.waitFor(() => expect(assign).toHaveBeenCalled());
+    expect(assign.mock.calls).toEqual([[`${window.location.origin}/sign-in/google?next=%2Fsettings`]]);
+  });
+
+  it("is left alone once that is done, and when it opens a new tab: the browser follows the link", async () => {
+    const assign = assigned();
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", google: true }));
+    const link = screen.getByRole("link", { name: LABEL });
+    const presses: boolean[] = [];
+    const seen = (event: Event) => presses.push(event.defaultPrevented);
+    document.addEventListener("click", seen);
+    await user.click(link);
+    const finish = clearing();
+    await user.keyboard("{Meta>}");
+    await user.click(link);
+    await user.keyboard("{/Meta}{Control>}");
+    await user.click(link);
+    await user.keyboard("{/Control}");
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    document.removeEventListener("click", seen);
+    expect(presses).toEqual([false, false, false]);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it("that the start step sent back finds the button focused, with a link that goes through, and no line", () => {
+    render(createElement(SignInForm, { next: "/settings", google: true, googleAgain: true }));
+    const link = screen.getByRole("link", { name: LABEL });
+    expect(link.getAttribute("href")).toBe("/sign-in/google?next=%2Fsettings&google=again");
+    expect(document.activeElement).toBe(link);
+    expect(screen.getAllByRole("status")[0].textContent).toBe("");
   });
 });
 

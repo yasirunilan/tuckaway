@@ -7,7 +7,7 @@ import type { SignOutEverywhereResult } from "./actions";
 import { activeTokenCount, PROBLEM_TEXT, runSignOutEverywhere, SIGNED_OUT_TEXT, tokenLine, type RunDeps } from "./sign-out-everywhere";
 
 // What pressing "Sign out everywhere" leads to, for each answer. The steps
-// are recorded in order: on `ok` the marker comes before the clear, and both
+// are recorded in order: on `ok` the marker comes before the clears, and all
 // before the page leaves; on anything else nothing is cleared.
 
 function deps(answer: SignOutEverywhereResult | Error, check: CallFailure = "failed") {
@@ -26,6 +26,9 @@ function deps(answer: SignOutEverywhereResult | Error, check: CallFailure = "fai
     clearImportRecords: async () => {
       steps.push("clear");
     },
+    emptyKept: async () => {
+      steps.push("empty");
+    },
     leave: (path) => steps.push(`leave ${path}`),
     now: () => 1234,
   };
@@ -33,10 +36,10 @@ function deps(answer: SignOutEverywhereResult | Error, check: CallFailure = "fai
 }
 
 describe("runSignOutEverywhere", () => {
-  it("on ok: marks, clears this device's import records, then loads sign-in with the done line", async () => {
+  it("on ok: marks, clears this device's import records and what it keeps for the account, then loads sign-in with the done line", async () => {
     const { run, steps } = deps({ ok: true });
     expect(await runSignOutEverywhere(run)).toBe("left");
-    expect(steps).toEqual(["call", "mark 1234", "clear", "leave /sign-in?signed_out=everywhere"]);
+    expect(steps).toEqual(["call", "mark 1234", "clear", "empty", "leave /sign-in?signed_out=everywhere"]);
   });
 
   it.each([
