@@ -10,7 +10,7 @@ import { markSignedOut } from "@/lib/import/writer";
 import { clearPicturesIfMarked } from "@/lib/security/picture-cache";
 import { browserCaches, clearInbox } from "@/lib/share/inbox";
 import { leadsToShare } from "@/lib/share/sign-in";
-import { clearThisDevice } from "@/lib/share/sign-in-settle";
+import { clearThisDevice, nothingToClear } from "@/lib/share/sign-in-settle";
 import { emptyKept } from "@/lib/share/sign-out";
 
 /**
@@ -43,6 +43,10 @@ import { emptyKept } from "@/lib/share/sign-out";
  * can bring the same person back here for "Sign in again", with the marker long
  * gone.
  *
+ * What the page says of the shares this phone keeps is read only after that
+ * (src/lib/share/sign-in-news.ts, USE-403), so it is told when there is
+ * nothing to clear.
+ *
  * And when this browser may hold pictures of the site, it empties the
  * browser's cache of them in the background, so the next person on a shared
  * browser is not shown them (threat 208, USE-173). Not awaited: Chrome holds
@@ -61,6 +65,8 @@ export function SessionSignal() {
         await Promise.all([clearAllImportRecords(), emptyKept(null, overIsHere())]);
         removeMarkers();
       });
+    } else {
+      nothingToClear();
     }
     const storage = browserCaches();
     if (storage && !leadsToShare(new URLSearchParams(window.location.search).get("next"))) void clearInbox(storage, Date.now());

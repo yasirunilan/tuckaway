@@ -17,12 +17,13 @@ import type { Taken } from "@/lib/auth/security-check";
 import { emailSchema } from "@/lib/auth/sign-in-state";
 import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { PRIVACY_LINE } from "@/lib/auth/sign-up-state";
-import { leadsToShare } from "@/lib/share/sign-in";
+import { noticeOf, removedText } from "@/lib/share/sign-in-news";
 import { clearingNow } from "@/lib/share/sign-in-settle";
 
 import { AccountLine } from "./account-line";
 import { CodeStep, ResendCode } from "./code-step";
 import { GoogleButton } from "./google-button";
+import { ShareLine, useSignInNews } from "./share-line";
 import { SignInNoticeLine } from "./sign-in-notice";
 
 /**
@@ -113,7 +114,13 @@ export function SignInForm({
   // none; the browser fills it in once the page has loaded, so it is
   // announced once (SessionSignal removes the markers). Gone once "Send code"
   // is pressed.
-  const notice = useSyncExternalStore(noSubscription, signInNoticeOnce, () => null);
+  const found = useSyncExternalStore(noSubscription, signInNoticeOnce, () => null);
+  // The text about kept shares that a sign-out removed shows in the same
+  // frame as the line (USE-403). A sign-out this phone found out by itself has
+  // its line from the note, with no marker left. One the page found comes first.
+  const news = useSignInNews(next);
+  const notice = news === null ? null : (found ?? noticeOf(news.note));
+  const removed = news === null ? null : removedText(notice, news.note);
   const [noticeGone, setNoticeGone] = useState(false);
   const shownNotice = noticeGone ? null : notice;
   // The line's space, and the smaller gap under it, stay until the answer (USE-241).
@@ -134,8 +141,9 @@ export function SignInForm({
   }, [requesting, request]);
 
   const onCodeStep = request.step === "code" && changing !== request;
-  // Reached on the way to a share: one more line says why.
-  const fromShare = leadsToShare(next);
+  // Said once: after the code step, "Change" brings the email step back without it.
+  const [removedGone, setRemovedGone] = useState(false);
+  if (onCodeStep && !removedGone) setRemovedGone(true);
   // Shown only while sign-ups are open. It keeps `next` and never the address.
   const accountLine = signUps ? <AccountLine words="New to Tuckaway?" link="Create an account" href={signUpPathFor(safeNextPath(next))} /> : null;
 
@@ -231,7 +239,16 @@ export function SignInForm({
           className={shownNotice || keptNotice ? "mt-6" : "mt-10"}
         >
           <h1 className="font-serif text-heading font-medium">Sign in</h1>
-          {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
+          {/* Reached on the way to a share: one more line says why. If the sign-out removed that very share, there is nothing to see. */}
+          {removed !== null && news?.share === "gone" ? null : <ShareLine next={next} share={news?.share ?? null} />}
+          {/* A region of its own, after the notice's, so it is announced once and second. */}
+          <div role="status">
+            {removed !== null && !removedGone ? (
+              <p data-fade-in className="mt-2 text-body-sm text-muted">
+                {removed}
+              </p>
+            ) : null}
+          </div>
           <div className="mt-6">
             <TextField
               ref={emailField}

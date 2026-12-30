@@ -3,8 +3,8 @@ import type { ShareRecord } from "./kept";
 
 // Made-up shares and items from home that wait to be saved, as a later
 // version is planned to write them (decision 201, USE-374), for the tests of
-// emptying them (USE-389) and of showing them (USE-402). Written out, not made
-// with the app's code: this is what will be on a phone.
+// emptying them (USE-389) and of showing them (USE-402, USE-403). Written out,
+// not made with the app's code: this is what will be on a phone.
 
 export const FIRST = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 export const SECOND = "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e";
@@ -63,3 +63,19 @@ export async function saveKept(cache: FakeCache, n: number, account: string, sha
 }
 
 export const allOf = (kept: Kept) => [...kept.share, kept.record, kept.home];
+
+/** Puts one share that waits for the share page, as the worker holds it today, and gives back its description's key. */
+export async function holdFor(cache: FakeCache, id: string, now: number): Promise<string> {
+  const key = `/share/inbox/${id}/meta`;
+  await cache.put(key, Response.json({ id, receivedAt: now, title: "", text: "a made-up note", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 }));
+  return key;
+}
+
+/** What a sign-out leaves for the sign-in page to say (USE-403). */
+export const NOTE = "/share/state/signed-out";
+export async function leaveNote(cache: FakeCache, note: unknown): Promise<void> {
+  await cache.put(NOTE, Response.json(note));
+}
+
+/** The id of the share that `keepFor` keeps for an account. */
+export const shareOf = (account: string) => IDS[account];

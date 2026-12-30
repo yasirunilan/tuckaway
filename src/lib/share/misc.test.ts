@@ -8,7 +8,7 @@ import { config } from "@/proxy";
 
 import { missedShare, MISSED_SHARE_PATH } from "./fallback";
 import { savedRow } from "./saved";
-import { leadsToShare } from "./sign-in";
+import { leadsToShare, shareIn } from "./sign-in";
 
 const ROOT = process.cwd();
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
@@ -99,6 +99,22 @@ describe("the sign-in page on the way to a share", () => {
     [undefined, false],
   ])("next=%s keeps the inbox: %s", (next, keeps) => {
     expect(leadsToShare(next)).toBe(keeps);
+  });
+
+  // USE-403: which share the page asks this phone about.
+  it.each([
+    [`/share?id=${ID}`, ID],
+    [`/share?missed=1&id=${ID}#top`, ID],
+    ["/share", null],
+    ["/share?missed=1", null],
+    ["/share?id=x", null],
+    [`/share?id=${ID.toUpperCase()}`, null],
+    [`/share?id=../record/${ID}`, null],
+    [`/settings?id=${ID}`, null],
+    [`https://evil.example/share?id=${ID}`, null],
+    [null, null],
+  ])("next=%s leads to the share %s", (next, id) => {
+    expect(shareIn(next)).toBe(id);
   });
 });
 

@@ -21,9 +21,9 @@ import {
 } from "@/lib/auth/second-step-state";
 import { failedOnTheNetwork, signInAgainFromForm } from "@/lib/auth/sign-in-again";
 import { removeCodeSpacing } from "@/lib/auth/sign-in-state";
-import { leadsToShare } from "@/lib/share/sign-in";
 
 import { ErrorLine } from "../../(app)/settings/messages";
+import { ShareLine, useShareAhead } from "../share-line";
 import { LostAuthenticatorApp } from "./lost-app";
 
 // The app-code step of sign-in (USE-49, docs/DESIGN.md "4. Sign-in, the
@@ -88,7 +88,7 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
 
   const answer = state.answer;
   const view = timedOut && state.presses === 0 ? "too_late" : answer === "too_late" || answer === "ended" ? answer : null;
-  const fromShare = leadsToShare(next);
+  const share = useShareAhead(next);
 
   // In the task that draws the answer: the view that says it is too late, or
   // that this sign-in ended, takes the form's button with it (USE-399).
@@ -129,7 +129,7 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
     <div className="mt-10">
       {/* At 320px with 200% text "authenticator" is wider than the screen: it breaks at a syllable, as in the app's sheets (USE-314). */}
       <h1 className="font-serif text-heading font-medium wrap-break-word hyphens-auto [hyphenate-limit-chars:8_4_4]">Check your authenticator app</h1>
-      {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
+      <ShareLine next={next} share={share} />
       <p className="mt-4 text-body-sm">
         Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email.
       </p>
