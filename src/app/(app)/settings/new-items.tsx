@@ -28,7 +28,7 @@ const SWITCH_ID = "setting-skip-ai";
 const HEADING_ID = "new-items-heading";
 const LABEL = "Don't analyze new items";
 const UNREADABLE = "Couldn't load this setting. Check your connection and try again.";
-const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
+const HELPER = "New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent.";
 // Shown on and off alike, so it is read before the switch is pressed (USE-54).
 // Turning the setting on also stops items still waiting; the database does
 // that in the same step as the change. Turning it off analyzes nothing by

@@ -2322,6 +2322,30 @@ describe("a link titled by its sharing app", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Link: www.example.com");
     expect(seenFor(OWNER).get(ID)).toMatchObject({ title: "www.example.com/a", titleFrom: "link", heading: "www.example.com" });
   });
+
+  // USE-261: on a link marked "don't analyze" too, the edit sheet starts from the title on the page.
+  it("starts Edit from that title on a link marked don't analyze: unchanged, nothing is sent, and changed, it becomes the owner's", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = heldFetch();
+    const link = detail({ ...LINK, status: "ready", skipAi: true, readFailure: null, sharedTitle: "Storm lantern repair" });
+    draw(link);
+    const heading = () => screen.getByRole("heading", { level: 1, name: /^Link: / }).textContent;
+    expect(heading()).toBe("Link: Storm lantern repair");
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    expect((screen.getByLabelText("Title") as HTMLTextAreaElement).value).toBe("Storm lantern repair");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(network.stub).not.toHaveBeenCalled();
+    expect(heading()).toBe("Link: Storm lantern repair");
+
+    await user.click(screen.getByRole("button", { name: "Edit title and tags" }));
+    await user.type(screen.getByLabelText("Title"), " notes");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(network.stub).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(network.stub.mock.calls[0][1]?.body))).toEqual({ title: "Storm lantern repair notes" });
+    await network.answer(reply({ result: "saved", owner: OWNER, item: { ...link, title: "Storm lantern repair notes", titleChanged: true, sharedTitle: null } }));
+    expect(heading()).toBe("Link: Storm lantern repair notes");
+    expect(document.querySelector("article")!.textContent).toContain("search finds this only by its link, your note and your title.");
+  });
 });
 
 // USE-115: a picture saved without a small copy gets one from its page, drawn

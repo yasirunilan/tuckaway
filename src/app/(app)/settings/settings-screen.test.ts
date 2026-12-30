@@ -486,7 +486,7 @@ describe("the What's sent to an AI provider section", () => {
   it("is off by default: the label, both helper lines, and helper 1 as the description", () => {
     const html = section(render(initialTokenScreen([])));
     expect(html).toContain("Don&#x27;t analyze new items");
-    expect(html).toContain('<span id="setting-skip-ai-helper" class="text-meta text-muted">New items are never sent to an AI provider, and search finds them only by their link and your note.</span>');
+    expect(html).toContain('<span id="setting-skip-ai-helper" class="text-meta text-muted">New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent.</span>');
     expect(html).toContain(NOTE_LINE);
     expect(toggle(html)).toContain('aria-describedby="setting-skip-ai-helper"');
     expect(toggle(html)).toContain('role="switch"');

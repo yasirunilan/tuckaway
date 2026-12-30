@@ -2907,7 +2907,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Under the summary | Written automatically. It may be wrong. |
 | Long text | Show all / Show less / Loading… |
 | Long text, rest did not load | Couldn't load the rest. Try again. |
-| Not analyzed, link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. (USE-54; was "Not analyzed, as you chose when saving. …") |
+| Not analyzed, link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. (USE-54; was "Not analyzed, as you chose when saving. …") While the page shows the title its sharing app sent: "… only by its title, its link and your note." (USE-261) |
 | Not analyzed, image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. (USE-54) |
 | Not analyzed, note | Not analyzed. There is no summary or tags. (USE-54) |
 | Could not load, heading | Couldn't load this item |
@@ -3231,7 +3231,7 @@ These screens do not depend on how the share reaches the app; that is the archit
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read, and only when the page saves the share without asking (the owner, 20 December 2026; see "For USE-209" under USE-207). A share saved through "Check before saving" keeps no title, so another website's form can't name a link (threat 271).
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read, or which is marked "don't analyze" (USE-261), and only when the page saves the share without asking (the owner, 20 December 2026; see "For USE-209" under USE-207). A share saved through "Check before saving" keeps no title, so another website's form can't name a link (threat 271).
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -3404,14 +3404,14 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 ### Open points
 
 - The icon: candidate 1, decided by the owner on 6 December 2026; replaced by the logo in USE-73.
-- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The `title` field of a link saved without asking is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026).
+- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The `title` field of a link saved without asking is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026) or, since USE-261, isn't to be read (the owner, 22 December 2026). The share page's "Saved" row shows it then too, as home does.
 - Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
 ### Built in USE-22
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
-- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above. Since USE-209 the `title` field of a link saved without asking is kept, sealed, as the link's title for when its page can't be read; it is never the note.
+- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above. Since USE-209 the `title` field of a link saved without asking is kept, sealed, as the link's title for when its page can't be read or, since USE-261, isn't to be read; it is never the note.
 - **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. USE-73 replaced it with the logo and removed the script. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
@@ -3449,7 +3449,7 @@ The Switch component (Components) as a settings row, in the "Don't analyze" bloc
 |---|---|
 | Section heading (`h2`) | What's sent to an AI provider |
 | Switch label | Don't analyze new items |
-| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent. (Changed in USE-261; was "… only by their link and your note.") |
 | Helper, line 2 (4px below) | Replaced in USE-54: see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54). Was "This changes only items you save from now on." |
 | While saving the change | Line 2 reads "Saving…" |
 | Announced after it is saved | Setting saved. |
@@ -5448,7 +5448,7 @@ Stitch: Settings - New items, covers waiting items. Layout, sizes and behaviour 
 |---|---|
 | Section heading (`h2`) | What's sent to an AI provider ("New items" before USE-322) |
 | Switch label | Don't analyze new items (unchanged) |
-| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. (unchanged) |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent. (unchanged here; changed later, in USE-261) |
 | Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused. (USE-61) |
 
 - The same line 2 shows whether the switch is on or off, so the owner reads what turning it on does before pressing it.
@@ -5509,7 +5509,7 @@ Stitch: Item - Image, not analyzed. Same place and style as today (`body-sm`, `m
 
 | Kind | Text |
 |---|---|
-| Link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. While the page shows the title its sharing app sent (USE-261): Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note. |
 | Image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
 | Note | Not analyzed. There is no summary or tags. |
 
@@ -6439,8 +6439,10 @@ The not-analyzed paragraph. The first row of each kind is [USE-54's words](#6-it
 | Kind | The owner gave it | Text |
 |---|---|---|
 | Link | Nothing | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Link | Nothing, and the page shows the title its sharing app sent (USE-261) | Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note. |
 | Link | A title | Not analyzed. There is no summary, tags or page text, and search finds this only by its link, your note and your title. |
 | Link | Tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note and your tags. |
+| Link | Tags, and the page shows the title its sharing app sent (USE-261) | Not analyzed. There is no summary or page text, and search finds this only by its title, its link, your note and your tags. |
 | Link | A title and tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note, your title and your tags. |
 | Image | Nothing | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
 | Image | A title | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note and your title. |
@@ -6506,7 +6508,7 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 
 | Behaviour | Spec |
 |---|---|
-| Starts with | The title the page shows, when it is a title: the owner's or the AI's, or a link's shared title while the page shows it (USE-209). Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", the owner's title or nothing. A shared title left as it is is not sent, so it stays a stand-in that a reading deletes; changed, it becomes the owner's title |
+| Starts with | The title the page shows, when it is a title: the owner's or the AI's, or a link's shared title while the page shows it (USE-209). Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", never the AI's title: the owner's, or a link's shared title (USE-261), or nothing. A shared title left as it is is not sent, so it stays a stand-in that a reading deletes; changed, it becomes the owner's title |
 | Shape | One line of text that wraps so all of it shows: a one-row `textarea` that grows with its text up to five lines, then scrolls inside. At 320px a 200-character title can be read whole while it is edited. Not resizable by hand |
 | Line breaks | It never holds one. Line breaks and tabs that are pasted become single spaces as they arrive |
 | Enter | Moves focus to the add field (`enterkeyhint="next"`). It never saves: on Android the keyboard's action key is often pressed only to close the keyboard |
@@ -8338,7 +8340,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes" (USE-172's PR (b) changed it); "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
-* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1 or, since USE-261 (the owner's choice of 22 December 2026), which is marked "don't analyze" and ready, so it isn't to be read. The page's not-analyzed paragraph then names the title among what search finds the link by, and the share page's "Saved" row shows it too, as home will. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
 ## Saving feels instant (USE-172)

@@ -151,10 +151,10 @@ export type ItemDetail = {
   title: string | null;
   /**
    * Link items only: the title the sharing app sent (USE-209), while the page
-   * shows it in place of the address: the page couldn't be read, and there
-   * is no title of the owner's or the description's. Otherwise null. Plain
-   * text, and never the description's: a correction's words are made from
-   * `title` alone.
+   * shows it in place of the address: the page couldn't be read, or isn't to
+   * be (USE-261), and there is no title of the owner's or the description's.
+   * Otherwise null. Plain text, and never the description's: a correction's
+   * words are made from `title` alone.
    */
   sharedTitle: string | null;
   /** The owner has set the title (USE-50). */
@@ -309,6 +309,8 @@ export async function openItem(row: StoredItem, key: ReadKey, writeLine: (line: 
   // From what is stored, whatever "don't analyze" hides, as search decides.
   const sharedTitleShown = showsSharedTitle({
     kind: row.kind,
+    status: row.status,
+    skipAi: row.skip_ai,
     readFailure: row.read_failure,
     titleSealed: content?.title_sealed,
     ownerTitleSealed: content?.owner_title_sealed,

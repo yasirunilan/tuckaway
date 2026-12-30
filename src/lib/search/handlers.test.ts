@@ -413,8 +413,22 @@ describe("POST /api/search: a link's shared title (USE-209)", () => {
     ]);
   });
 
+  it("is the row's title on a link marked don't analyze, and a match only in the address still says so (USE-261)", async () => {
+    const link = { status: "ready", skip_ai: true, read_failure: null };
+    use({ search: [{ data: [failedLink(link), failedLink({ ...link, matched: ["link"] })], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    const row = { status: "ready", title: "Storm lantern repair", site: "example.com", notAnalyzed: true, unreadable: false, heading: "Storm lantern repair", titleFrom: "title" };
+    // The row's title isn't the address, so the screen says "Found in the link" of the second (src/lib/search/reason.ts).
+    expect(body.items).toMatchObject([
+      { ...row, match: { in: ["title"], meaning: false } },
+      { ...row, match: { in: ["link"], meaning: false } },
+    ]);
+  });
+
   it.each([
     ["while the link waits to be read", { status: "pending", read_failure: null }],
+    ["when it failed with no stored reason, marked don't analyze", { read_failure: null, skip_ai: true }],
+    ["when it is marked don't analyze and the owner gave a title", { status: "ready", skip_ai: true, read_failure: null, owner_title: "Mine" }],
     ["once the reading gave a title", { ai_title: "Reading's title" }],
     ["once the owner gave a title", { owner_title: "Mine" }],
   ])("is never opened %s", async (_when, change) => {

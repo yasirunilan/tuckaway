@@ -85,12 +85,17 @@ export function failedParagraph(kind: ItemKind, hasTags: boolean, failure: ReadF
   return offersTryAgain(failure) ? `${saved} ${missing}` : `${saved} ${missing} ${NO_HELP}`;
 }
 
-/** The not-analyzed paragraph, by whether the owner gave the item a title and whether the page shows tags. */
-export function notAnalyzedParagraph(kind: ItemKind, titleChanged: boolean, hasTags: boolean): string {
+/**
+ * The not-analyzed paragraph, by whether the owner gave the item a title,
+ * whether the page shows tags, and whether it shows the title a sharing app
+ * sent with a link (USE-261), which search then finds it by too. That title
+ * shows only on a link with none of the owner's.
+ */
+export function notAnalyzedParagraph(kind: ItemKind, titleChanged: boolean, hasTags: boolean, hasSharedTitle: boolean): string {
   if (kind === "note") return hasTags ? "Not analyzed. There is no summary." : NOT_ANALYZED_PARAGRAPH.note;
   const missing = hasTags ? (kind === "link" ? "summary or page text" : "summary or text from the image") : kind === "link" ? "summary, tags or page text" : "summary, tags or text from the image";
   const yours = ["your note", ...(titleChanged ? ["your title"] : []), ...(hasTags ? ["your tags"] : [])];
-  const by = kind === "link" ? ["its link", ...yours] : yours;
+  const by = kind === "link" ? [...(hasSharedTitle ? ["its title"] : []), "its link", ...yours] : yours;
   const list = by.length === 1 ? by[0] : `${by.slice(0, -1).join(", ")} and ${by.at(-1)}`;
   return `Not analyzed. There is no ${missing}, and search finds this only by ${list}.`;
 }

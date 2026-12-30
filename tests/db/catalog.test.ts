@@ -1550,7 +1550,7 @@ describe("the functions that receive the search words (USE-211)", () => {
   // be here or in CALLED, so a new one fails until it is checked and added.
   // None is the name of a function in Postgres's own schema (checked below),
   // so a word here calls nothing.
-  const SYNTAX = ["and", "any", "as", "coalesce", "exists", "filter", "from", "greatest", "lateral", "least", "operator", "select"];
+  const SYNTAX = ["and", "any", "as", "coalesce", "exists", "filter", "from", "greatest", "lateral", "least", "operator", "or", "select"];
 
   type Token = { kind: "word" | "quoted" | "literal" | "other"; text: string };
 

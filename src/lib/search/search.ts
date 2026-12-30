@@ -257,7 +257,14 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
     in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
     meaning: row.matched.includes("meaning"),
   };
-  const shown = showsSharedTitle({ kind: row.kind, readFailure: row.read_failure, titleSealed: row.title_sealed, ownerTitleSealed: row.owner_title_sealed });
+  const shown = showsSharedTitle({
+    kind: row.kind,
+    status: row.status,
+    skipAi: row.skip_ai,
+    readFailure: row.read_failure,
+    titleSealed: row.title_sealed,
+    ownerTitleSealed: row.owner_title_sealed,
+  });
   const opened = await openFields(
     row.id,
     {

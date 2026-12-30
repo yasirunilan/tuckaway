@@ -137,15 +137,18 @@ describe("the home list, rendered", () => {
   });
 
   // USE-209, threat 273: the title another app sent with a link whose page
-  // couldn't be read is drawn where a title is, as text, beside the site.
+  // couldn't be read, or which is marked "don't analyze" (USE-261), is drawn
+  // where a title is, as text, beside the site.
   it.each(HOSTILE)("shows a hostile shared title as text, beside the site: %s", (text) => {
-    const item = toListItem(source({ status: "failed", sourceUrl: "https://www.example.org/x", sharedTitle: text }));
-    expect(item).toMatchObject({ title: text, site: "example.org" });
-    const html = render([item]);
-    expectOnlyOwnMarkup(html);
-    expectOnlyItemLinks(html, [item.id]);
-    expect(html).toContain(escaped(text));
-    expect(html).toContain("example.org");
+    for (const change of [{ status: "failed" }, { status: "ready", skipAi: true }] as const) {
+      const item = toListItem(source({ ...change, sourceUrl: "https://www.example.org/x", sharedTitle: text }));
+      expect(item).toMatchObject({ title: text, site: "example.org" });
+      const html = render([item]);
+      expectOnlyOwnMarkup(html);
+      expectOnlyItemLinks(html, [item.id]);
+      expect(html).toContain(escaped(text));
+      expect(html).toContain("example.org");
+    }
   });
 
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {

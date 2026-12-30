@@ -492,6 +492,31 @@ describe("the item page's waiting item changes by itself (USE-172's PR (b))", ()
     expect(seenFor(OWNER).get(ID)).toMatchObject({ status: "failed", title: "A made-up shared title", titleFrom: "title", heading: "A made-up shared title" });
   });
 
+  // USE-261: a link marked "don't analyze" shows the title its sharing app sent, and its host from the press on.
+  it.each([
+    ["read, with the page's own title", { status: "ready", title: "The page's own title", sharedTitle: null }, "The page's own title", "The page's own title"],
+    ["not read, for a stored reason, with the shared title", { status: "failed", readFailure: "gone", title: null, sharedTitle: "A made-up shared title" }, "A made-up shared title", "A made-up shared title"],
+    ["failed on Tuckaway's side, with its host", { status: "failed", readFailure: null, title: null, sharedTitle: null }, "www.example.com", "www.example.com/a"],
+  ] as const)("heads a link marked don't analyze with its shared title, with its host while \"Analyze this\" has it read, and once it is %s", async (_end, end, heading, rowTitle) => {
+    const network = server();
+    const link = detail({ kind: "link", status: "ready", skipAi: true, title: null, sharedTitle: "A made-up shared title", url: "https://www.example.com/a", note: null, tags: [] });
+    draw(link);
+    expect(title().textContent).toBe("Link: A made-up shared title");
+    expect(document.querySelector("article")!.textContent).toContain("Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note.");
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ status: "ready", notAnalyzed: true, title: "A made-up shared title", titleFrom: "title", heading: "A made-up shared title" });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: /^Analyze this/ })));
+    await wait(600);
+    expect(checkNow()).not.toBeNull();
+    expect(title().textContent).toBe("Link: www.example.com");
+    expect(document.querySelector("article")!.textContent).not.toContain("A made-up shared title");
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ status: "pending", title: "www.example.com/a", titleFrom: "link", heading: "www.example.com" });
+    network.world.finished = end.status;
+    network.world.item = { ...link, skipAi: false, ...end };
+    await wait(10_000);
+    expect(title().textContent).toBe(`Link: ${heading}`);
+    expect(seenFor(OWNER).get(ID)).toMatchObject({ status: end.status, title: rowTitle, heading });
+  });
+
   it("after \"Analyze this\" sends an item saved long ago to be read, asks 10 s after its answer, not 14 minutes", async () => {
     const network = server();
     draw(detail({ status: "ready", skipAi: true, createdAt: stamp(LOADED_AT - 86_400_000) }));

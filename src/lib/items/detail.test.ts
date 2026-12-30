@@ -540,9 +540,21 @@ describe("an item with sealed content (USE-136)", () => {
       expect(toItemDetail((await openItem(failedLink(), keyGives(), () => {})) as ReadableItem)).toMatchObject({ title: null, sharedTitle: "A shared page" });
     });
 
+    it("is shown for a link marked don't analyze, with no reason stored and no content row (USE-261)", async () => {
+      const link = { status: "ready", skip_ai: true, read_failure: null };
+      const { supabase } = fakeSupabase({ rows: [storedRow({ ...link, item_content: null, shared_title: "A shared page" })] });
+      const opened = (await openItem((await loadItem(supabase, USER, ID))!, keyGives(), () => {})) as ReadableItem;
+      expect(toItemDetail(opened, USER)).toMatchObject({ status: "ready", skipAi: true, title: null, sharedTitle: "A shared page", url: "https://example.com/page", titleChanged: false });
+      // A corrected tag makes a content row with neither title, which changes nothing here.
+      expect(toItemDetail((await openItem(failedLink(link), keyGives(), () => {})) as ReadableItem).sharedTitle).toBe("A shared page");
+    });
+
     it.each([
       ["while the link waits to be read", { status: "pending", read_failure: null }, {}],
       ["when it failed with no stored reason", { read_failure: null }, {}],
+      ["when it failed with no stored reason and is marked don't analyze", { read_failure: null, skip_ai: true }, {}],
+      ["when it was read and has no title", { status: "ready", read_failure: null }, {}],
+      ["when it is marked don't analyze and the owner gave a title", { status: "ready", skip_ai: true, read_failure: null }, { owner_title_sealed: sealText(key, "item_content.owner_title", ID, "Mine") }],
       ["once the reading gave a title", {}, { title_sealed: sealText(key, "item_content.title", ID, "A title") }],
       ["once the owner gave a title", {}, { owner_title_sealed: sealText(key, "item_content.owner_title", ID, "Mine") }],
       // From what is stored, as search decides: "don't analyze" hides the reading's title, which still counts.

@@ -1,13 +1,14 @@
 import { BLANK, JOINERS, REFUSED, within } from "@/lib/plain-text";
 
 import { isPlainTitle, normalizeTitle, TITLE_MAX } from "./corrections";
-import type { ItemKind } from "./summary";
+import type { ItemKind, ItemStatus } from "./summary";
 import { safeHttpUrl } from "./url";
 
 // The title another app sends with a shared link (USE-209, decision 190,
 // threat 273). Chrome sends the page's title, which a link keeps for one
-// use: its title while its page can't be read and it has no title of its
-// own. Any app on the phone can send any title, so it is untrusted (rule 4).
+// use: its title while its page can't be read, or isn't to be read (USE-261),
+// and it has no title of its own. Any app on the phone can send any title, so
+// it is untrusted (rule 4).
 //
 // One cleaning, used by the share page before it sends the title and by the
 // capture endpoint before it seals it, so nothing here may import server
@@ -89,6 +90,9 @@ export function cleanSharedTitle(sent: string, link: string): string | null {
 /** What decides whether a row shows the shared title: the stored values, whether opened or not. */
 export type SharedTitleState = {
   kind: ItemKind;
+  status: ItemStatus;
+  /** Marked "don't analyze" (`items.skip_ai`). */
+  skipAi: boolean;
   /** `items.read_failure` (USE-207), any value. */
   readFailure: string | null | undefined;
   /** The reading's title and the owner's, as stored: set or not. */
@@ -100,15 +104,17 @@ const isSet = (value: unknown) => value !== null && value !== undefined;
 
 /**
  * Whether the row and the item page show the title the sharing app sent: a
- * link whose page couldn't be read, with a stored reason (USE-207), and no
- * title of its own, neither the reading's nor the owner's. Then the title
- * is the row's, and its words count in search. A link waiting to be read,
- * the first time or again, shows its address, so a page that can be read
- * never shows the shared title, not even for a minute (Done when 3).
- * `search_sealed_items` holds the same rule on the stored values
- * (supabase/migrations/20261223180000_shared_title.sql). The title is
- * opened only when this is true.
+ * link with no title of its own, neither the reading's nor the owner's,
+ * whose page couldn't be read, with a stored reason (USE-207), or which is
+ * marked "don't analyze" and ready, so its page isn't to be read (USE-261).
+ * Then the title is the row's, and its words count in search. A link waiting
+ * to be read, the first time or again, shows its address, so a page that can
+ * be read never shows the shared title, not even for a minute (USE-209's Done
+ * when 3). `search_sealed_items` holds the same rule on the stored values
+ * (supabase/migrations/20261223230000_shared_title_not_analyzed.sql), and
+ * tests/db/shared-title.test.ts holds the two together. The title is opened
+ * only when this is true.
  */
-export function showsSharedTitle({ kind, readFailure, titleSealed, ownerTitleSealed }: SharedTitleState): boolean {
-  return kind === "link" && isSet(readFailure) && !isSet(titleSealed) && !isSet(ownerTitleSealed);
+export function showsSharedTitle({ kind, status, skipAi, readFailure, titleSealed, ownerTitleSealed }: SharedTitleState): boolean {
+  return kind === "link" && (isSet(readFailure) || (skipAi && status === "ready")) && !isSet(titleSealed) && !isSet(ownerTitleSealed);
 }

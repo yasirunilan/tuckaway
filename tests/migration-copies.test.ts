@@ -350,3 +350,37 @@ describe("20261223220000_write_pace.sql", () => {
     expect(copy.replace(added, "")).toBe(code(definition(migration("20261223210000_account_record_bounds.sql"), "private.file_limit_check")));
   });
 });
+
+// USE-261: search finds a link marked "don't analyze" by the title its
+// sharing app sent, too. One condition, and the rest of the function word
+// for word, comments included, with its grants.
+describe("20261223230000_shared_title_not_analyzed.sql", () => {
+  const shown = migration("20261223230000_shared_title_not_analyzed.sql");
+  const source = migration("20261223180000_shared_title.sql");
+  const name = "public.search_sealed_items";
+
+  it("copies search_sealed_items, changing only which links show their shared title", () => {
+    const made = "and (i.read_failure is not null or (i.skip_ai and i.status = 'ready'))";
+    const was = "and i.read_failure is not null";
+    const copy = definition(shown, name);
+    expect(copy.split(made).length - 1).toBe(1);
+    expect(copy.replace(made, was)).toBe(definition(source, name).replace(/^create function/, "create or replace function"));
+  });
+
+  it("is the newest definition of it, so the copy is of its latest body", () => {
+    const files = readdirSync(path.join(process.cwd(), "supabase", "migrations"))
+      .filter((file) => file.endsWith(".sql"))
+      .sort();
+    const made = files.filter((file) => /^create (or replace )?function public\.search_sealed_items\(/m.test(migration(file)));
+    expect(made.slice(-2)).toEqual(["20261223180000_shared_title.sql", "20261223230000_shared_title_not_analyzed.sql"]);
+  });
+
+  it("keeps its grants, and changes nothing else but the column's comment", () => {
+    const signature = "public.search_sealed_items(int4[], int4[], int4[], int4[], int4[], double precision[], text, double precision, double precision, integer)";
+    const grants = `revoke execute on function ${signature}\n  from public, anon, authenticated, service_role;\ngrant execute on function ${signature}\n  to authenticated;`;
+    expect(shown).toContain(grants);
+    expect(source).toContain(grants);
+    const outside = shown.replace(definition(shown, name), "").replace(grants, "");
+    expect(code(outside).trim()).toMatch(/^comment on column public\.items\.shared_title_sealed is '(?:[^']|'')*';$/);
+  });
+});
