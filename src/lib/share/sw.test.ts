@@ -516,7 +516,7 @@ describe("a sign-out", () => {
 
   it("that a page tells of empties the account and this device's import records, and is answered once that is done", async () => {
     const { cache, left } = await keepSome();
-    expect(await send({ type: "empty", account: FIRST })).toEqual([true]);
+    expect(await send({ type: "empty", account: FIRST, over: true })).toEqual([true]);
     expect(cache.paths()).toEqual(left);
     expect(worker.device.imports.size).toBe(0);
   });
@@ -542,19 +542,44 @@ describe("a sign-out", () => {
     expect(started.device.imports.size).toBe(0);
   });
 
-  it("clears the import records too when it is not known who was signed in, and nothing kept that names an account", async () => {
-    const { cache, all } = await keepSome();
+  // Two accounts' things are kept, and nothing says whose session it was.
+  it.each([
+    [ENDED, "out"],
+    [ENDED, "stopped"],
+    [DELETED, "1"],
+    [DELETED, "unconfirmed"],
+  ])("with no account remembered, empties everyone's when %s=%s says it is over for certain, and leaves the records that name an account", async (name, value) => {
+    const { cache, first, second } = await keepSome();
+    await keepFor(cache, null, NOW);
     await cache.delete(REMEMBERED);
-    await setCookie(ENDED, "out");
+    await setCookie(name, value);
+    expect(cache.paths()).toEqual([first.record, second.record].sort());
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("with no account remembered, empties no one's when the session ended from elsewhere, only what names no account and the import records", async () => {
+    const { cache, all } = await keepSome();
+    await keepFor(cache, null, NOW);
+    await cache.delete(REMEMBERED);
+    await setCookie(ENDED, "1");
     expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
     expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("that a page tells of goes by the page's word on whether it is certain", async () => {
+    const { cache, first, second, all } = await keepSome();
+    await cache.delete(REMEMBERED);
+    expect(await send({ type: "empty", account: null, over: false })).toEqual([true]);
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+    expect(await send({ type: "empty", account: null, over: true })).toEqual([true]);
+    expect(cache.paths()).toEqual([first.record, second.record].sort());
   });
 
   it("still clears the import records when the shares can't be read, and leaves the page unanswered", async () => {
     await keepSome();
     vi.spyOn(worker.storage, "open").mockRejectedValue(new Error("made up"));
     const answers: unknown[] = [];
-    await expect(run(worker, "message", { data: { type: "empty", account: null }, source: PAGE, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] })).rejects.toThrow("made up");
+    await expect(run(worker, "message", { data: { type: "empty", account: null, over: true }, source: PAGE, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] })).rejects.toThrow("made up");
     expect(answers).toEqual([]);
     expect(worker.device.imports.size).toBe(0);
   });
@@ -588,7 +613,7 @@ describe("a sign-out", () => {
     ["no page", null],
   ])("isn't a message from %s", async (_what, source) => {
     const { cache, all } = await keepSome();
-    for (const data of [{ type: "empty", account: FIRST }, { type: "account", account: SECOND }, { type: "forget" }]) expect(await send(data, { source })).toEqual([]);
+    for (const data of [{ type: "empty", account: FIRST, over: true }, { type: "empty", account: null, over: true }, { type: "account", account: SECOND }, { type: "forget" }]) expect(await send(data, { source })).toEqual([]);
     expect(cache.paths()).toEqual(all);
     expect(worker.device.imports.size).toBe(1);
   });
@@ -596,6 +621,7 @@ describe("a sign-out", () => {
   it("isn't a message in any other form (messages.test.ts lists them)", async () => {
     const { cache, all } = await keepSome();
     expect(await send({ type: "empty" })).toEqual([]);
+    expect(await send({ type: "empty", account: FIRST })).toEqual([]);
     expect(await send("empty")).toEqual([]);
     expect(cache.paths()).toEqual(all);
   });
@@ -616,14 +642,38 @@ describe("a sign-out", () => {
 
   it("does one thing at a time, in the order asked", async () => {
     const { cache } = await keepSome();
-    const [, answered] = await Promise.all([send({ type: "forget" }), send({ type: "empty", account: null })]);
+    const [, answered] = await Promise.all([send({ type: "forget" }), send({ type: "empty", account: null, over: false })]);
     // The first was done before the second looked: nobody was remembered by then.
     expect(answered).toEqual([true]);
     expect(cache.paths()).toHaveLength(8);
   });
 
+  // "Sign in again", and a sign-out that is heard of while the phone still forgets who was signed in.
+  it.each<[string, () => Promise<unknown>]>([
+    ["a page's message", () => send({ type: "empty", account: null, over: false })],
+    ["a cookie", () => setCookie(ENDED, "1")],
+  ])("starts nothing for %s before it is done with what was asked first", async (_what, ask) => {
+    const { cache, all } = await keepSome();
+    let done = () => {};
+    const held = new Promise<void>((resolve) => (done = resolve));
+    const remove = cache.delete.bind(cache);
+    const deletes = vi.spyOn(cache, "delete").mockImplementationOnce(async (key) => held.then(() => remove(key)));
+    const reads = [vi.spyOn(cache, "match"), vi.spyOn(cache, "keys"), worker.readCookie];
+    const first = send({ type: "forget" });
+    const second = ask();
+    await vi.waitFor(() => expect(deletes).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(deletes).toHaveBeenCalledTimes(1);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    done();
+    await Promise.all([first, second]);
+    // What is kept waited for the same person, because by then no account was remembered.
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+    expect(worker.device.imports.size).toBe(0);
+  });
+
   it("makes no store where there is none", async () => {
-    await send({ type: "empty", account: FIRST });
+    await send({ type: "empty", account: FIRST, over: true });
     await send({ type: "account", account: FIRST });
     await send({ type: "forget" });
     await setCookie(ENDED, "out");
@@ -640,7 +690,7 @@ describe("a sign-out", () => {
 
   it("sends nothing anywhere", async () => {
     await keepSome();
-    await send({ type: "empty", account: FIRST });
+    await send({ type: "empty", account: FIRST, over: true });
     await setCookie(ENDED, "out");
     expect(worker.fetch).not.toHaveBeenCalled();
   });

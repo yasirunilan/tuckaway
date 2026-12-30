@@ -49,6 +49,16 @@ export function isMarker(name: string | undefined, value: string | undefined): b
   return name === ACCOUNT_DELETED_COOKIE && Object.values<string | undefined>(ACCOUNT_DELETED_VALUES).includes(value);
 }
 
+/**
+ * Whether a marker says for certain that a session is over here: a sign-out
+ * on this device, an account stopped, or one deleted, also when only the reply
+ * was lost. Not the ended marker's first value: a late reply can set it just
+ * after "Sign in again", when the same person is coming back (USE-389).
+ */
+export function isOver(name: string | undefined, value: string | undefined): boolean {
+  return isMarker(name, value) && !(name === SESSION_ENDED_COOKIE && value === ENDED_MARKER_VALUES.ended);
+}
+
 /** Both markers' names. `secure`: the Google routes take the cookie mode from their settings. */
 export function markerNames(secure: boolean = SECURE_COOKIES): string[] {
   return [hostCookieName(ENDED_BASE, secure), hostCookieName(DELETED_BASE, secure)];
@@ -66,15 +76,23 @@ export function markerDeletions(secure: boolean = SECURE_COOKIES) {
 /** What deletes one marker from page script. `Secure` comes from the same flag as the name, not from the page's scheme: a `__Host-` deletion without it is refused. */
 const deletionOf = (name: string) => `${name}=; Path=/; Max-Age=0; SameSite=Lax${SECURE_COOKIES ? "; Secure" : ""}`;
 
-/** The names of the markers this browser has. A cookie of either name with any other value is none. */
-function markersHere(): string[] {
-  const cookies = document.cookie.split(";").map((part) => part.trim().split("="));
-  return cookies.filter(([name, ...value]) => isMarker(name, value.join("="))).map(([name]) => name);
+/** The markers this browser has, each as its name and its value. A cookie of either name with any other value is none. */
+function markersHere(): [name: string, value: string][] {
+  const cookies = document.cookie.split(";").map((part): [string, string] => {
+    const [name, ...value] = part.trim().split("=");
+    return [name, value.join("=")];
+  });
+  return cookies.filter(([name, value]) => isMarker(name, value));
 }
 
 /** Whether a session is over on this device and it hasn't been cleared for it yet. In the browser only. */
 export function markerIsHere(): boolean {
   return markersHere().length > 0;
+}
+
+/** Whether one of the markers here says so for certain (`isOver`). In the browser only. */
+export function overIsHere(): boolean {
+  return markersHere().some(([name, value]) => isOver(name, value));
 }
 
 /**
@@ -83,5 +101,5 @@ export function markerIsHere(): boolean {
  * session (src/app/(app)/kept-guard.tsx). In the browser only.
  */
 export function removeMarkers(): void {
-  for (const name of markersHere()) document.cookie = deletionOf(name);
+  for (const [name] of markersHere()) document.cookie = deletionOf(name);
 }

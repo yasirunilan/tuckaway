@@ -37,7 +37,7 @@ afterEach(() => {
   document.cookie = `${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0`;
 });
 
-const mark = () => (document.cookie = `${SESSION_ENDED_COOKIE}=1; Path=/`);
+const mark = (value = "1") => (document.cookie = `${SESSION_ENDED_COOKIE}=${value}; Path=/`);
 
 async function drawnFor(account: string) {
   render(createElement(KeptGuard, { account: Promise.resolve(account) }));
@@ -58,6 +58,14 @@ it("with a marker there after \"Sign in again\", which forgets the account, noth
   await drawnFor(FIRST);
   await vi.waitFor(() => expect(document.cookie).toBe(""));
   expect(cache.paths()).toEqual([...allOf(first), second.record].sort());
+});
+
+it("with the sign-out marker there instead, as when another tab was signed out meanwhile, everything goes but the records", async () => {
+  await forgetSignedIn();
+  mark("out");
+  await drawnFor(FIRST);
+  await vi.waitFor(() => expect(document.cookie).toBe(""));
+  expect(cache.paths()).toEqual([first.record, second.record].sort());
 });
 
 it("with no marker there, only the other account's things go", async () => {

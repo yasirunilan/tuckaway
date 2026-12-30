@@ -45,7 +45,7 @@ export function SessionWatch({ owner }: { owner: string }) {
       () => checkSession((input, init) => fetch(input, init), owner),
       (answer) => {
         // At most about 2 seconds, and it never fails.
-        if (answer === "ended") void emptyKept(owner).then(() => window.location.reload());
+        if (answer === "ended") void emptyKept(owner, false).then(() => window.location.reload());
         else window.location.reload();
       },
     );

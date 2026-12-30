@@ -179,17 +179,17 @@ export async function dropHeld(cache: Cache, now: number): Promise<void> {
 /**
  * Deletes what is kept to be saved later, shares and what was added on home,
  * where `goes` says so of the account an entry names, or of null for one that
- * names none that can be read. Also the shares' records when `withRecords`.
+ * names none that can be read. `recordGoes` says it of the shares' records.
  * Shares that wait for "Save or Discard" name no account and are left alone.
  */
-async function dropKept(cache: Cache, goes: (account: string | null) => boolean, withRecords: boolean): Promise<void> {
+async function dropKept(cache: Cache, goes: (account: string | null) => boolean, recordGoes: (account: string | null) => boolean): Promise<void> {
   for (const request of await cache.keys()) {
     const owner = ownerOf(request.url);
     if (owner === "home") {
       const account = (await cache.match(request))?.headers.get(ACCOUNT_HEADER);
       if (goes(isAccountId(account) ? account : null)) await cache.delete(request);
     } else if (owner === "record") {
-      if (withRecords && goes(accountIn(await readJson(cache, request)))) await cache.delete(request);
+      if (recordGoes(accountIn(await readJson(cache, request)))) await cache.delete(request);
     } else if (typeof owner === "object" && owner !== null) {
       const description = await readJson(cache, metaKey(owner.share));
       if (isKept(description) && goes(accountIn(description))) await drop(cache, [owner.share]);
@@ -205,13 +205,21 @@ async function dropKept(cache: Cache, goes: (account: string | null) => boolean,
  *
  * That account is the one this phone remembers, or else `pageAccount`, the
  * one the page that asks was drawn for. Another account's stay: it may still
- * be told why its shares were never saved. With neither, nothing says whose
- * session it was, and every account's stay. An entry that names no account
+ * be told why its shares were never saved. An entry that names no account
  * always goes: it could never be saved, or shown to anyone.
+ *
+ * With neither, nothing says whose session it was. `over` then decides:
+ * whether the session is over for certain (`isOver`,
+ * src/lib/auth/marker-cookies.ts). If it is, every share and everything added
+ * on home goes, whichever account it names, because it can only be this
+ * account's or an earlier one's; the records that name an account stay, which
+ * hold nothing that was shared. If it isn't, only what names none goes: the
+ * same person may be signing in again (`forgetAccount`).
  */
-export async function emptyAccount(cache: Cache, pageAccount: string | null): Promise<void> {
+export async function emptyAccount(cache: Cache, pageAccount: string | null, over: boolean): Promise<void> {
   const account = accountIn(await readJson(cache, ACCOUNT_KEY)) ?? pageAccount;
-  await dropKept(cache, (named) => named === null || named === account, true);
+  const goes = (named: string | null) => named === null || named === account;
+  await dropKept(cache, over && account === null ? () => true : goes, goes);
   await cache.delete(ACCOUNT_KEY);
 }
 
@@ -221,7 +229,7 @@ export async function emptyAccount(cache: Cache, pageAccount: string | null): Pr
  * records of its shares stay, which hold nothing that was shared.
  */
 export async function dropOthers(cache: Cache, account: string): Promise<void> {
-  await dropKept(cache, (named) => named !== account, false);
+  await dropKept(cache, (named) => named !== account, () => false);
   if (accountIn(await readJson(cache, ACCOUNT_KEY)) !== account) await cache.delete(ACCOUNT_KEY);
 }
 

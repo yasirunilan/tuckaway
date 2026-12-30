@@ -8,9 +8,11 @@ import { isAccountId } from "./store";
 // - `account`: a page was drawn for this account, so it is signed in here.
 // - `empty`: a session is over on this phone. `account` is the one the page
 //   was drawn for, or null for the sign-in page, which was drawn for no one.
+//   `over`: for certain, and not only as a page's request found it (`isOver`,
+//   src/lib/auth/marker-cookies.ts).
 // - `forget`: the same person is about to sign in again.
 
-export type WorkerRequest = { type: "account"; account: string } | { type: "empty"; account: string | null } | { type: "forget" };
+export type WorkerRequest = { type: "account"; account: string } | { type: "empty"; account: string | null; over: boolean } | { type: "forget" };
 
 /**
  * A message read as a request, or null for anything else. What arrives is
@@ -21,9 +23,10 @@ export function readRequest(data: unknown): WorkerRequest | null {
   if (typeof data !== "object" || data === null || !("type" in data)) return null;
   const fields = Object.keys(data).length;
   if (data.type === "forget") return fields === 1 ? { type: "forget" } : null;
-  if (fields !== 2 || !("account" in data)) return null;
+  if (!("account" in data)) return null;
   const { type, account } = data;
-  if (type === "account" && isAccountId(account)) return { type, account };
-  if (type === "empty" && (account === null || isAccountId(account))) return { type, account };
-  return null;
+  if (type === "account" && fields === 2 && isAccountId(account)) return { type, account };
+  if (type !== "empty" || fields !== 3 || !("over" in data)) return null;
+  const { over } = data;
+  return typeof over === "boolean" && (account === null || isAccountId(account)) ? { type, account, over } : null;
 }

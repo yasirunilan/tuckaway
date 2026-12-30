@@ -27,11 +27,21 @@ async function byWorkerOrPage(request: WorkerRequest, here: (cache: Cache) => Pr
  * A session is over on this phone: what is kept for its account goes, and the
  * worker clears this device's import records too, in case the page unloads
  * before its own clear is done. Called wherever `markSignedOut` and
- * `clearAllImportRecords` are for a sign-out. `account` is the one the page
- * was drawn for, and null on the sign-in page.
+ * `clearAllImportRecords` are for a sign-out that has happened. `account` is
+ * the one the page was drawn for, and null on the sign-in page. `over`: the
+ * session is over for certain, which counts where neither the page nor the
+ * phone knows the account (`emptyAccount`, ./store.ts).
  */
-export function emptyKept(account: string | null): Promise<void> {
-  return byWorkerOrPage({ type: "empty", account }, (cache) => emptyAccount(cache, account));
+export function emptyKept(account: string | null, over: boolean): Promise<void> {
+  return byWorkerOrPage({ type: "empty", account, over }, (cache) => emptyAccount(cache, account, over));
+}
+
+/**
+ * Whether this browser can wake the share worker for a cookie, so that a
+ * sign-out empties the phone with no page open. Not in Safari.
+ */
+export function workerHearsOfCookies(): boolean {
+  return typeof ServiceWorkerRegistration !== "undefined" && "cookies" in ServiceWorkerRegistration.prototype;
 }
 
 /** A page was drawn for `account`: what is kept for any other account goes. */

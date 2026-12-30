@@ -396,6 +396,10 @@ describe("everything kept for an account is gone after", () => {
     const phone = await newPhone(account, "/settings");
     await keepFor(phone, account);
     await unsubscribe(phone);
+    // The page sees such a browser too, where a service worker has no cookies to ask for.
+    await phone.app.send("Page.addScriptToEvaluateOnNewDocument", { source: "delete ServiceWorkerRegistration.prototype.cookies;" });
+    await phone.app.open(`${base}/settings`);
+    expect(await phone.app.run(`"cookies" in ServiceWorkerRegistration.prototype`)).toBe(false);
     await phone.rest.stopWorkers();
     await closedStraightAfter(phone, [ENDED, "out"], () => press(phone.app, "Sign out"));
     await keepsOnly(phone, { asking: 1 });
@@ -424,14 +428,6 @@ async function unsubscribe({ rest }: Phone) {
 
 // Here no page of the app runs at all, so only the browser waking the worker for the cookie can empty the phone.
 describe("with no page of the app to ask for it", () => {
-  /** A load of home that finds the session ended from elsewhere. */
-  async function loadHomeAfterItEnded(phone: Phone, account: Account) {
-    await endEverywhere(account);
-    await phone.app.load(`${base}${RESTING}`, `document.readyState === "complete"`);
-    await phone.rest.stopWorkers();
-    await closedStraightAfter(phone, [ENDED, "1"], async () => void (await phone.app.run(`location.assign("/")`)));
-  }
-
   it("a page load that finds the session ended from elsewhere wakes the worker, which empties the phone", async () => {
     const account = await newAccount("empties");
     const phone = await newPhone(account);
@@ -459,6 +455,50 @@ describe("with no page of the app to ask for it", () => {
     await keepsOnly(phone, { asking: 1 });
   }, LONG);
 });
+
+// As just after "Sign in again" pressed with no connection, or before the script of the first page after it has run.
+describe("while the phone remembers no account", () => {
+  /** What is kept for two accounts, and nothing that says whose session it is. */
+  async function keepUnremembered(phone: Phone, account: Account, another: Account) {
+    await keepFor(phone, another);
+    await keepFor(phone, account);
+    await forget(phone);
+  }
+
+  it.each(["in Settings", "on the busy page"])("Sign out %s empties everything kept but the shares' records, with the worker not running and Tuckaway closed straight after", async (where) => {
+    const [account, another] = [await newAccount("empties"), await newAccount("empties-another")];
+    const phone = await newPhone(account, "/settings");
+    if (where === "on the busy page") await busyOn(phone, account);
+    await keepUnremembered(phone, account, another);
+    await phone.rest.stopWorkers();
+    await closedStraightAfter(phone, [ENDED, "out"], () => press(phone.app, where === "in Settings" ? "Sign out" : BUSY_SIGN_OUT));
+    await keepsOnly(phone, { records: [account.id, another.id].sort(), asking: 2 });
+  }, LONG);
+
+  it("the control: a session ended from elsewhere, which can also be heard of late, leaves it for the same person", async () => {
+    const account = await newAccount("stays");
+    const phone = await newPhone(account);
+    const { kept } = await keepFor(phone, account);
+    await forget(phone);
+    await loadHomeAfterItEnded(phone, account);
+    // The import records go whenever a session is over.
+    await keepsOnly(phone, { ...kept, signedIn: null, imports: [] });
+    await stillKeeps(phone, account, { ...kept, signedIn: null, imports: [] });
+  }, LONG);
+});
+
+/** The phone remembers no account, as "Sign in again" leaves it. */
+async function forget({ rest }: Phone) {
+  expect(await rest.run(`caches.open(${JSON.stringify(SHARE_CACHE)}).then((cache) => cache.delete("/share/state/account"))`)).toBe(true);
+}
+
+/** A load of home that finds the session ended from elsewhere, with the worker not running and Tuckaway closed straight after. */
+async function loadHomeAfterItEnded(phone: Phone, account: Account) {
+  await endEverywhere(account);
+  await phone.app.load(`${base}${RESTING}`, `document.readyState === "complete"`);
+  await phone.rest.stopWorkers();
+  await closedStraightAfter(phone, [ENDED, "1"], async () => void (await phone.app.run(`location.assign("/")`)));
+}
 
 /** The phone's session has run out and can't be renewed: every page is the busy page. */
 async function busyOn(phone: Phone, account: TestUser) {
@@ -537,12 +577,35 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     const phone = await newPhone(account);
     const { kept } = await keepFor(phone, account);
     // The page left open asks, and gets no answer it can use.
-    await phone.app.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await offline(phone.app, true);
     await comeBack(phone.app);
     await stillKeeps(phone, account, kept);
-    await phone.app.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await offline(phone.app, false);
     await busyOn(phone, account);
     await stillKeeps(phone, account, kept);
+  }, LONG);
+
+  it.each<[string, (tab: ChromeTab, on: boolean) => Promise<unknown>, string]>([
+    ["with no connection", offline, `location.protocol === "chrome-error:"`],
+    // Node refuses so long a header with an error of its own, before the app has the request.
+    ["and answered with an error", (tab, on) => tab.send("Network.setExtraHTTPHeaders", { headers: on ? { "x-made-up": "a".repeat(40_000) } : {} }), `performance.getEntriesByType("navigation")[0]?.responseStatus === 431`],
+  ])("Sign out pressed %s: the person is still signed in, and the same press goes through later", async (_what, fails, failed) => {
+    const account = await newAccount("stays");
+    const phone = await newPhone(account, "/settings");
+    const { kept } = await keepFor(phone, account);
+    /** Import records go at the press, as they did before, if the page gets to it before it leaves. */
+    const still = async () => stillKeeps(phone, account, { ...kept, imports: (await keptOn(phone)).imports });
+    await fails(phone.app, true);
+    await press(phone.app, "Sign out");
+    await phone.app.waitFor(failed, "The press did not fail");
+    await still();
+    expect(await phone.rest.run(NO_MARKER)).toBe(true);
+    await fails(phone.app, false);
+    expect((await phone.app.open(`${base}/settings`)).pathname).toBe("/settings");
+    await still();
+    await press(phone.app, "Sign out");
+    await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "The sign-in page did not load");
+    await keepsOnly(phone, {});
   }, LONG);
 
   it("Sign in again in Settings, which clears the import records as before", async () => {
@@ -625,6 +688,11 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     }
   }, LONG);
 });
+
+/** Takes the tab's pages off the network, or puts them back. */
+function offline(tab: ChromeTab, on: boolean) {
+  return tab.send("Network.emulateNetworkConditions", { offline: on, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+}
 
 /** Signs in on the sign-in page `tab` shows, with the email code, and waits until the app has loaded. */
 async function signInThroughPages(tab: ChromeTab, account: Account) {

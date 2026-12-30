@@ -1,4 +1,4 @@
-import { isMarker, markerNames } from "@/lib/auth/marker-cookies";
+import { isMarker, isOver, markerNames } from "@/lib/auth/marker-cookies";
 import { clearAllImportRecords } from "@/lib/import/device-store";
 
 import { readRequest, type WorkerRequest } from "../messages";
@@ -30,9 +30,9 @@ export function createEmptying(scope: WorkerScope): Emptying {
   }
 
   /** `pageAccount`: the account of the page that asks, or null when none says. This device's import records go too, whoever's (threat 106). */
-  async function empty(pageAccount: string | null): Promise<void> {
+  async function empty(pageAccount: string | null, over: boolean): Promise<void> {
     try {
-      await withCache((cache) => emptyAccount(cache, pageAccount));
+      await withCache((cache) => emptyAccount(cache, pageAccount, over));
     } finally {
       await clearAllImportRecords();
     }
@@ -43,7 +43,7 @@ export function createEmptying(scope: WorkerScope): Emptying {
       case "account":
         return withCache((cache) => dropOthers(cache, request.account));
       case "empty":
-        return empty(request.account);
+        return empty(request.account, request.over);
       case "forget":
         return withCache(forgetAccount);
     }
@@ -72,7 +72,7 @@ export function createEmptying(scope: WorkerScope): Emptying {
         await inTurn(async () => {
           // Read again: the sign-in page or a new session may have deleted it since.
           const now = await scope.cookieStore?.get(name);
-          if (now?.value === value) await empty(null);
+          if (now?.value === value) await empty(null, isOver(name, value));
         });
       }
     },

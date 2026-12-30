@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { takeSignInNotice } from "@/lib/auth/ended-marker";
-import { removeMarkers } from "@/lib/auth/marker-cookies";
+import { overIsHere, removeMarkers } from "@/lib/auth/marker-cookies";
 import { announceSessionChange } from "@/lib/auth/session-watch";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
@@ -38,7 +38,10 @@ import { emptyKept } from "@/lib/share/sign-out";
  * On any of these markers it also empties what this phone keeps for the
  * account to be saved later (USE-389). The page was drawn for no one, so the
  * account is the one this phone remembers. The markers are deleted only once
- * both are done.
+ * both are done. Whether the session is over for certain is read from the
+ * cookies now, not from the notice, which this document keeps: a page change
+ * can bring the same person back here for "Sign in again", with the marker long
+ * gone.
  *
  * And when this browser may hold pictures of the site, it empties the
  * browser's cache of them in the background, so the next person on a shared
@@ -55,7 +58,7 @@ export function SessionSignal() {
       // The marker first, so a tab that is importing writes no record back after the clear.
       markSignedOut(Date.now());
       clearThisDevice(async () => {
-        await Promise.all([clearAllImportRecords(), emptyKept(null)]);
+        await Promise.all([clearAllImportRecords(), emptyKept(null, overIsHere())]);
         removeMarkers();
       });
     }
