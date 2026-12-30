@@ -615,6 +615,31 @@ describe("what a screen reader hears (USE-336, test 16)", () => {
     expect(texts).toEqual(["A page you saved is ready."]);
   });
 
+  // USE-369: the same on "Couldn't load your items", which has a region of its own.
+  it.each([
+    ["the add sheet", () => save({ type: "open" }), () => save({ type: "close" })],
+    ["a row's Delete sheet", () => rowOf(8).querySelector<HTMLButtonElement>("[data-row-delete]")!.click(), () => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find((button) => button.textContent === "Cancel")!.click()],
+  ])("holds the line on the screen for a list that couldn't be loaded while %s is open, and says it 1.5 s after that has closed", async (_which, open, close) => {
+    const network = server();
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT })), createElement(Saver)));
+    await act(async () => saved(item(8)));
+    await act(async () => saved(item(9)));
+    await act(async () => open());
+    // The screen's own words, in its alert since before the sheet opened, are none of the region's.
+    const alert = document.querySelector('[role="alert"]')!.textContent;
+    const texts = heard();
+    const lines = () => texts.filter((text) => text !== alert);
+    network.world.finished[idOf(9)] = READY(9);
+    await wait(10_000 + 5_000);
+    expect(rowOf(9).textContent).toContain("Made-up page 9");
+    expect(lines()).toEqual([]);
+    await act(async () => close());
+    await wait(REGION_HOLD_MS - 1);
+    expect(lines()).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(lines()).toEqual(["A page you saved is ready."]);
+  });
+
   // USE-359: TalkBack may still be landing on the Save button, and drops a long line that comes then.
   it("holds a line that first comes 0.5 s after the add sheet closed until 1.5 s after it", async () => {
     const network = server();

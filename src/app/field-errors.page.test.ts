@@ -236,6 +236,15 @@ const FIELDS: Record<string, Refused> = {
     press: "Delete account",
     words: WRONG_CODE_TEXT,
   },
+  "delete account, the email's code, too few digits": {
+    draw() {
+      deleteAccount(false);
+      type(box("10-digit code"), "123");
+    },
+    field: () => box("10-digit code"),
+    press: "Delete account",
+    words: CODE_FORMAT_MESSAGE,
+  },
   "delete account, the app code, too few digits": {
     draw() {
       deleteAccount(true);
