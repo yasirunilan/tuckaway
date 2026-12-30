@@ -9,7 +9,7 @@ export type Mail = { subject: string; text: string; html: string };
 // How the code emails print the code: one digit at a time, with a zero-width
 // non-joiner between each two (USE-170, decision 147). The mail catcher's text
 // view decodes the template's `&zwnj;` into the character itself.
-const SEPARATOR = "‌";
+const SEPARATOR = "\u200C";
 // Not part of a longer run, so a code printed with an extra digit is not found.
 const PRINTED_CODE = new RegExp(`(?<![\\d${SEPARATOR}])\\d(?:${SEPARATOR}\\d){${CODE_LENGTH - 1}}(?![\\d${SEPARATOR}])`, "g");
 
