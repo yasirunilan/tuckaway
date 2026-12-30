@@ -275,6 +275,7 @@ describe("a restore that asks for each value", () => {
         "  Accounts   2 of 2, 0 left out",
         "  Items      3 of 4, 1 left out as deleted",
         "  Images     1 of 1, 0 left out",
+        "  Images are checked only after yes, so some may still be missing or damaged.",
       ].join("\n"),
     );
     expect(result.screen.indexOf("Main-key check passed.")).toBeLessThan(result.screen.indexOf("Nothing is loaded yet."));

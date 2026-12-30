@@ -620,6 +620,8 @@ export function summary({ stamp, newest, deletionsFrom, into, counts, timeZone }
     countLine("Accounts", counts.accounts),
     countLine("Items", counts.items),
     countLine("Images", counts.images),
+    // An image is fetched only while it loads, so its count is what the backup names.
+    ...(counts.images.load > 0 ? ["  Images are checked only after yes, so some may still be missing or damaged."] : []),
     ...(missing ? ['  Something is missing or damaged, so the result would be "incomplete".'] : []),
     ...(deletionsFrom === stamp && stamp !== newest ? ["  Everything deleted after this backup comes back."] : []),
     "Type yes and press Return (it won't show). Anything else stops, and nothing is",

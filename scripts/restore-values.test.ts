@@ -362,14 +362,22 @@ describe("what would be loaded", () => {
       "  Accounts   3 of 3, 0 left out",
       "  Items      40 of 41, 1 left out as deleted",
       "  Images     12 of 12, 0 left out",
+      "  Images are checked only after yes, so some may still be missing or damaged.",
       "Type yes and press Return (it won't show). Anything else stops, and nothing is",
       "loaded: ",
     ]);
   });
 
+  it("says that images are checked only after yes, whenever one would be loaded", () => {
+    const said = "\n  Images are checked only after yes, so some may still be missing or damaged.\n";
+    const withImages = (load: number, of: number) => summary({ ...base, counts: { ...counts, images: { load, of, deleted: of - load, missing: 0 } } });
+    for (const load of [1, 11, 12]) expect(withImages(load, 12)).toContain(said);
+    for (const of of [0, 12]) expect(withImages(0, of)).not.toContain("Images are checked");
+  });
+
   it("says when something is missing, and when deleted items would come back", () => {
     const missing = summary({ ...base, counts: { ...counts, images: { load: 11, of: 12, deleted: 0, missing: 1 } } });
-    expect(missing).toContain("  Images     11 of 12, 0 left out, 1 missing or damaged\n");
+    expect(missing).toContain("  Images     11 of 12, 0 left out, 1 missing or damaged\n  Images are checked only after yes, so some may still be missing or damaged.\n");
     expect(missing).toContain('so the result would be "incomplete".');
     const undo = summary({ ...base, stamp: "20270328T192818Z", deletionsFrom: "20270328T192818Z" });
     expect(undo).toContain("Everything deleted after this backup comes back.");
