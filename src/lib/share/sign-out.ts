@@ -1,7 +1,5 @@
-import { askWorker } from "./ask-worker";
-import { browserCaches } from "./inbox";
-import type { WorkerRequest } from "./messages";
-import { dropOthers, emptyAccount, forgetAccount, SHARE_CACHE } from "./store";
+import { byWorkerOrPage } from "./ask-worker";
+import { dropOthers, emptyAccount, forgetAccount } from "./store";
 
 // What signing out and signing in do to what this phone keeps to be saved
 // later: shares, and what was added on home (USE-389). Nothing is kept yet;
@@ -12,16 +10,6 @@ import { dropOthers, emptyAccount, forgetAccount, SHARE_CACHE } from "./store";
 // when the page is closed straight after. Without its answer within 2 seconds
 // the page does the same by itself, with the same rules (./store.ts). In the
 // browser only, and none of these ever throws.
-
-async function byWorkerOrPage(request: WorkerRequest, here: (cache: Cache) => Promise<void>): Promise<void> {
-  if (await askWorker(request)) return;
-  try {
-    const storage = browserCaches();
-    if (storage && (await storage.has(SHARE_CACHE))) await here(await storage.open(SHARE_CACHE));
-  } catch {
-    // Every page load tries again to let go of another account's, and nothing kept outlasts its time.
-  }
-}
 
 /**
  * A session is over on this phone: what is kept for its account goes, and the

@@ -38,6 +38,7 @@ import type { TokenSummary } from "@/lib/tokens/types";
 import { InstallSection } from "../install-guidance";
 import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
+import { KeptLine } from "./kept-line";
 import { LimitsLoading, LimitsSection } from "./limits-section";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
@@ -146,9 +147,10 @@ function SignOutButton({ owner }: { owner: string | null }) {
 }
 
 /**
- * The account row, then "Sign out everywhere" (USE-48) and "Delete account"
- * (USE-105) under it, on lines of their own. The shared review account
- * (USE-110) has a line in place of "Delete account".
+ * The account row, with how many shares wait on this phone below it, if any
+ * do (USE-402). Then "Sign out everywhere" (USE-48) and "Delete account"
+ * (USE-105), on lines of their own. The shared review account (USE-110) has a
+ * line in place of "Delete account".
  */
 function Account({ owner, email, everywhere, reviewAccount = false }: { owner: string | null; email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
@@ -161,6 +163,7 @@ function Account({ owner, email, everywhere, reviewAccount = false }: { owner: s
         <div className="min-w-0 flex-1 basis-48 text-body-sm text-muted">{email}</div>
         <SignOutButton owner={owner} />
       </div>
+      {owner === null ? null : <KeptLine owner={owner} />}
       {everywhere}
       <DeleteAccountBlock reviewAccount={reviewAccount} />
     </section>

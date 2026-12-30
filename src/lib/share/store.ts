@@ -8,17 +8,21 @@
 //   most one file. It is held for the share page to save, a few shares at
 //   most and for a few minutes at most (threat 100).
 // - Shares kept to be saved later (decision 201, planned): a share whose
-//   description has `waitingSince` and its `account`, its record at
-//   `/share/record/<id>`, with the `account` too and nothing that was shared,
-//   and the account signed in on this phone at `/share/state/account`.
+//   description has `waitingSince` and its `account`, and the account signed
+//   in on this phone at `/share/state/account`.
+// - `/share/record/<id>`: what became of such a share, with the `account` too
+//   and nothing that was shared (./kept.ts has its shape). It goes once the
+//   time in its `until`, in milliseconds, has come.
 // - `/share/home/<id>/…`: what was added on home and waits to be saved
 //   (USE-374, planned). Each entry's `x-tuckaway-until` header says until when
 //   it is kept, in milliseconds, and `x-tuckaway-account` whose it is.
 //
-// Nothing writes the last two yet. Cleaning already leaves them alone, so a
-// worker or a page of this version never deletes what a newer one keeps. And
-// a sign-out, or another account signing in, already empties them
+// Nothing writes the last three yet. Cleaning already leaves them alone until
+// their time, so a worker or a page of this version never deletes what a newer
+// one keeps. A sign-out, or another account signing in, already empties them
 // (`emptyAccount` and `dropOthers`, USE-389), so nothing kept can outlive one.
+// And home and Settings already say what is there (`keptOf`, USE-402), so no
+// share kept later can go without a word.
 
 export const SHARE_CACHE = "tuckaway-share-v1";
 export const INBOX_PREFIX = "/share/inbox/";
@@ -53,6 +57,7 @@ export function isAccountId(value: unknown): value is string {
 
 export const metaKey = (id: string) => `${INBOX_PREFIX}${id}/meta`;
 export const fileKey = (id: string) => `${INBOX_PREFIX}${id}/file`;
+export const recordKey = (id: string) => `${RECORD_PREFIX}${id}`;
 
 /**
  * True for the description of a share kept to be saved later. Read from this
@@ -91,21 +96,32 @@ async function readJson(cache: Cache, key: RequestInfo): Promise<unknown> {
   return response ? await response.json().catch(() => null) : null;
 }
 
+const asJson = (value: object) => new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+
+/**
+ * Whether a record's time is up: the time it is kept until, in milliseconds,
+ * has come. Read from this one field and no schema, so a record written in a
+ * way this version doesn't know is left alone.
+ */
+export function isRecordOver(record: unknown, now: number): boolean {
+  return typeof record === "object" && record !== null && "until" in record && typeof record.until === "number" && record.until <= now;
+}
+
 /** The account a stored description names, or null for one that names none that can be read. */
 function accountIn(description: unknown): string | null {
   return typeof description === "object" && description !== null && "account" in description && isAccountId(description.account) ? description.account : null;
 }
 
 /**
- * Drops every key that belongs to nothing and every entry from home whose
- * time is up, and returns the shares that aren't kept for later: each id with
- * its description, or null for one that is missing or no JSON.
+ * Drops every key that belongs to nothing, and every record and entry from
+ * home whose time is up, and returns the shares that aren't kept for later:
+ * each id with its description, or null for one that is missing or no JSON.
  */
 async function heldShares(cache: Cache, now: number): Promise<Map<string, unknown>> {
   const ids = new Set<string>();
   for (const request of await cache.keys()) {
     const owner = ownerOf(request.url);
-    if (owner === null || (owner === "home" && !(await hasTime(cache, request, now)))) await cache.delete(request);
+    if (owner === null || (owner === "home" && !(await hasTime(cache, request, now))) || (owner === "record" && isRecordOver(await readJson(cache, request), now))) await cache.delete(request);
     else if (typeof owner === "object") ids.add(owner.share);
   }
   const held = new Map<string, unknown>();
@@ -134,7 +150,7 @@ async function drop(cache: Cache, ids: Iterable<string>): Promise<void> {
  */
 export async function storeShare(cache: Cache, id: string, description: object, file: File | null): Promise<void> {
   try {
-    await cache.put(metaKey(id), new Response(JSON.stringify(description), { headers: { "content-type": "application/json" } }));
+    await cache.put(metaKey(id), asJson(description));
     if (!file) return;
     await cache.put(fileKey(id), new Response(file, { headers: { "content-type": file.type } }));
     if (!(await cache.match(metaKey(id)))) await cache.delete(fileKey(id));
@@ -148,9 +164,9 @@ export async function storeShare(cache: Cache, id: string, description: object, 
  * Drops held shares older than MAX_AGE_MS, dated more than MAX_AHEAD_MS ahead
  * or unreadable, and keeps the newest `keep` of the rest. A file without its
  * description goes too: it was left behind (`storeShare`). What is kept to be
- * saved later stays, as does what was added on home until its time, and
- * neither counts towards `keep`. `receivedAt` reads when a share arrived from
- * its description, and gives NaN for one that can't be read.
+ * saved later stays, as do its records and what was added on home until their
+ * time, and none counts towards `keep`. `receivedAt` reads when a share
+ * arrived from its description, and gives NaN for one that can't be read.
  *
  * The time is read from `clock` once every description has been. A share can
  * arrive while they are read, and by an earlier time it would be dated ahead
@@ -168,12 +184,44 @@ export async function pruneShares(cache: Cache, clock: () => number, keep: numbe
 }
 
 /**
- * Drops every held share, and leaves what is kept to be saved later, and what
- * was added on home until its time. Never the whole cache, even with nothing
- * kept: something could be kept in between.
+ * Drops every held share, and leaves what is kept to be saved later, and its
+ * records and what was added on home until their time. Never the whole cache,
+ * even with nothing kept: something could be kept in between.
  */
 export async function dropHeld(cache: Cache, now: number): Promise<void> {
   await drop(cache, (await heldShares(cache, now)).keys());
+}
+
+/**
+ * What is kept for `account`: how many of its shares wait to be saved, and
+ * the records of its shares, by their ids and as they are stored (./kept.ts
+ * reads them). Never another account's, nor one that names none.
+ */
+export async function keptOf(cache: Cache, account: string): Promise<{ waiting: number; records: Map<string, unknown> }> {
+  let waiting = 0;
+  const records = new Map<string, unknown>();
+  for (const { url } of await cache.keys()) {
+    const key = new URL(url).pathname;
+    const owner = ownerOf(url);
+    if (owner === "record") {
+      const record = await readJson(cache, key);
+      if (accountIn(record) === account) records.set(key.slice(RECORD_PREFIX.length), record);
+    } else if (typeof owner === "object" && owner !== null && key === metaKey(owner.share)) {
+      const description = await readJson(cache, key);
+      if (isKept(description) && accountIn(description) === account) waiting += 1;
+    }
+  }
+  return { waiting, records };
+}
+
+/**
+ * The person has dismissed home's line about this share: its record says so,
+ * and stays until its time. Nothing is written for a record that is gone, as
+ * after a sign-out.
+ */
+export async function dismissRecord(cache: Cache, id: string): Promise<void> {
+  const record = await readJson(cache, recordKey(id));
+  if (typeof record === "object" && record !== null) await cache.put(recordKey(id), asJson({ ...record, dismissed: true }));
 }
 
 /**

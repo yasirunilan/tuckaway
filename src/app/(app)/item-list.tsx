@@ -23,6 +23,7 @@ import type { ItemsPage, ListItem } from "@/lib/items/summary";
 import { itemDataText, type SlowDown } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type KeptSearch, type SearchState } from "@/lib/search/state";
+import { isNothingKept } from "@/lib/share/kept";
 
 import { floatingSaveRoomKept } from "./add-control";
 import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
@@ -30,9 +31,11 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { KeepFocusClearOfSave } from "./keep-focus-clear";
+import { useHomeShares } from "./kept-shares";
 import { focusStillOn } from "./line-focus";
 import { ListSkeleton } from "./list-skeleton";
 import { useRegion } from "./live-region";
+import { NotSavedYet } from "./not-saved-yet";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
 import { RowDeletes, useCloseRows } from "./row-delete";
@@ -105,6 +108,8 @@ type EmptyStateProps = {
   owner: string;
   guide: AiNoteFacts;
   reviewAccount?: boolean;
+  /** Shares this phone keeps, or null for none (USE-402). */
+  shares: Pick<ComponentProps<typeof NotSavedYet>, "shares" | "now" | "timeZone" | "onDismiss"> | null;
   /** Home's read was turned away: something may be saved after all (USE-303). */
   turnedAway: SlowDown | null;
   onTurnedAwaySeen: ComponentProps<typeof TurnedAwayLine>["onSeen"];
@@ -115,7 +120,7 @@ type EmptyStateProps = {
  * empty, for a new account and after the last item is deleted alike. Nothing
  * is stored to know whether it was seen.
  */
-function EmptyState({ owner, guide, reviewAccount = false, turnedAway, onTurnedAwaySeen }: EmptyStateProps) {
+function EmptyState({ owner, guide, reviewAccount = false, shares, turnedAway, onTurnedAwaySeen }: EmptyStateProps) {
   // The same test DeletedLine draws its line by, on the server and in the browser.
   const deleted = useSyncExternalStore(
     watchSeen,
@@ -128,10 +133,11 @@ function EmptyState({ owner, guide, reviewAccount = false, turnedAway, onTurnedA
       <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
       {/* The shared review account's notice (USE-110), as on a list: 24px below the top bar, or 16px below "Item deleted.". */}
       {reviewAccount ? <ReviewNotice className={`px-6 md:px-0 ${deleted ? "pt-4" : "pt-6"}`} /> : null}
-      {/* 24px below the top bar, or 16px below what is above it. */}
-      {turnedAway ? <TurnedAwayLine key={turnedAway.at} slowDown={turnedAway} onSeen={onTurnedAwaySeen} className={`px-6 md:px-0 ${deleted || reviewAccount ? "pt-4" : "pt-6"}`} /> : null}
+      {/* 24px below the top bar, or 16px below what is above it, as is the next line. */}
+      {shares ? <NotSavedYet {...shares} overGuide className={`px-6 md:px-0 ${deleted || reviewAccount ? "pt-4" : "pt-6"}`} /> : null}
+      {turnedAway ? <TurnedAwayLine key={turnedAway.at} slowDown={turnedAway} onSeen={onTurnedAwaySeen} className={`px-6 md:px-0 ${deleted || reviewAccount || shares ? "pt-4" : "pt-6"}`} /> : null}
       {/* 40px below the top bar, or 24px below any of the lines above. The bottom space keeps the floating Save button off the last button. */}
-      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount || turnedAway ? "pt-6" : "pt-10"}`}>
+      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount || shares || turnedAway ? "pt-6" : "pt-10"}`}>
         {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
         <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
           Save your first item
@@ -190,6 +196,14 @@ export function ItemList(props: ItemListProps) {
 }
 
 /**
+ * Reads home's list again and resolves once that is over. What `withAnswer`
+ * gives back is called as the answer is taken, or as there is none, so that
+ * both are drawn at once; not once home is left. `broughtBack`: the browser
+ * itself has just brought home back, with its whole document.
+ */
+type ReadList = (withAnswer: () => Promise<() => void>, broughtBack?: boolean) => Promise<void>;
+
+/**
  * Asks the server for what is saved now when home is shown again with
  * `held`, and hands it to `onPage`. True while it waits for the answer.
  *
@@ -200,7 +214,8 @@ export function ItemList(props: ItemListProps) {
  * before (`newToHome`): it starts from the list it held (USE-193), and asks
  * too. A link to home brings a newer page with it (`serverNow`), and then
  * nothing is asked. A home that the browser
- * itself kept, with its whole document, asks too. With no answer, when
+ * itself kept, with its whole document, asks too, once `readList` tells
+ * that it is back (`useHomeShares`). With no answer, when
  * Tuckaway is busy or when signed out, home stays as it is; `onTurnedAway`
  * hears a refusal for the account's request limits (USE-303). `onPage` is handed the rows saved in this
  * visit as they were when home asked: the server had those that it had
@@ -209,6 +224,11 @@ export function ItemList(props: ItemListProps) {
  * it (USE-161). `onRead` hears when it asks, and the page when the answer
  * comes, or null when none was taken: home's asks about its waiting rows wait
  * for it (USE-336).
+ *
+ * `readList` also asks once more while home is shown, for shares that the
+ * share worker has saved (USE-402), after an ask that is still out: the answer
+ * to that one can be from before the save, and must not come last. It is no
+ * answer that home waits for: `asking` stays as it is.
  */
 function useFirstPageAgain(
   owner: string,
@@ -218,7 +238,7 @@ function useFirstPageAgain(
   onPage: (page: LoadedPage, saved: readonly ListItem[], seen: ReadonlyMap<string, SeenRow>, opened: string | null) => void,
   onTurnedAway: (slowDown: SlowDown) => void,
   onRead: { started(): void; settled(page: LoadedPage | null): void },
-): boolean {
+): { asking: boolean; readList: ReadList } {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
   const latest = useRef({ held, added, onPage, onTurnedAway, onRead });
@@ -226,10 +246,11 @@ function useFirstPageAgain(
     latest.current = { held, added, onPage, onTurnedAway, onRead };
   });
 
+  const again = useRef<ReadList | null>(null);
   useLayoutEffect(() => {
     let current = true;
-    async function ask() {
-      setAsking(true);
+    async function ask(asShown: boolean, withAnswer?: Parameters<ReadList>[0]) {
+      if (asShown) setAsking(true);
       latest.current.onRead.started();
       const saved = latest.current.added;
       // The answer is newer than what the item page has seen so far, but not
@@ -245,9 +266,11 @@ function useFirstPageAgain(
       // Taken or not, this was the answer to the Back from the item: a later
       // Back, as from another page, keeps its row no longer.
       if (opened) noteHomeRead(opened.shown);
+      const drawWith = withAnswer ? await withAnswer() : null;
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
-      setAsking(false);
+      if (asShown) setAsking(false);
+      drawWith?.();
       const taken = page !== null && typeof page === "object" && "items" in page ? page : null;
       // The page is taken down for another account: nothing more is asked.
       if (page === "account_changed") return dispatch({ type: "account_changed" });
@@ -255,24 +278,34 @@ function useFirstPageAgain(
       if (page !== null && typeof page === "object" && "slowDown" in page) latest.current.onTurnedAway(page.slowDown);
       latest.current.onRead.settled(taken);
     }
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) void ask();
+    // The asks that are out.
+    let out: Promise<unknown> = Promise.resolve();
+    const askAsShown = (withAnswer?: Parameters<ReadList>[0]) => {
+      const next = ask(true, withAnswer);
+      out = Promise.allSettled([out, next]);
+      return next;
+    };
+    again.current = async (withAnswer, broughtBack = false) => {
+      if (broughtBack) return askAsShown(withAnswer);
+      const next = out.then(() => (current ? ask(false, withAnswer) : undefined));
+      out = next.catch(() => {});
+      await next;
     };
 
     if (newToHome(owner, serverNow)) {
       noteDrawn(owner, serverNow);
       // Home was read for a link: a later Back keeps the opened row no longer (USE-161).
       noteHomeRead();
-    } else void ask();
-    window.addEventListener("pageshow", onPageShow);
+    } else void askAsShown();
     return () => {
       current = false;
+      again.current = null;
       setAsking(false);
-      window.removeEventListener("pageshow", onPageShow);
     };
   }, [owner, serverNow, dispatch]);
 
-  return asking;
+  const readList = useCallback<ReadList>(async (withAnswer, broughtBack) => again.current?.(withAnswer, broughtBack), []);
+  return { asking, readList };
 }
 
 /** What came with a page for `owner`. What could not be read stays as `known` has it. */
@@ -387,10 +420,13 @@ function LoadedList({
     say,
   });
   // Or in answer to this, when home is shown again. The asks about waiting rows wait for it.
-  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened), turnedAwayAgain, {
+  const { asking, readList } = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened), turnedAwayAgain, {
     started: () => watch.readStarted(),
     settled: (page) => watch.pageRead(page ? new Set(page.items.map((item) => item.id)) : null),
   });
+  // Shares this phone keeps to be saved later (USE-402), from the phone and not from the server.
+  const { shares, dismiss } = useHomeShares({ owner, readList, say });
+  const sharesDrawn = isNothingKept(shares) ? null : { shares, now, timeZone, onDismiss: dismiss };
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
   const empty = items.length === 0 && !importBacklog;
@@ -523,7 +559,7 @@ function LoadedList({
   if (empty) {
     return (
       <>
-        {skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} turnedAway={list.turnedAway} onTurnedAwaySeen={sayTurnedAway} />}
+        {skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} shares={sharesDrawn} turnedAway={list.turnedAway} onTurnedAwaySeen={sayTurnedAway} />}
         <KeepFocusClearOfSave loadingMore={false} />
         {region}
       </>
@@ -541,14 +577,18 @@ function LoadedList({
     dataBudget && imagesPaused ? (
       <AllowanceNotice dataBudget={dataBudget} now={now} inBrowser={timeZone === undefined} className={aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} />
     ) : null;
-  // The shared review account's notice (USE-110) comes before both: it
+  // Shares that wait on this phone, and those that weren't saved, come before
+  // both (USE-402): they may ask something of the person.
+  const sharesNotice = sharesDrawn ? <NotSavedYet {...sharesDrawn} className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
+  // The shared review account's notice (USE-110) comes before them all: it
   // never changes during a visit, so the notices that come and go sit below
   // it, and it stays while a search is typed.
-  const reviewNotice = reviewAccount ? <ReviewNotice className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
+  const reviewNotice = reviewAccount ? <ReviewNotice className={sharesNotice || allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
   const notice =
-    reviewNotice || allowanceNotice || aiNotice ? (
+    reviewNotice || sharesNotice || allowanceNotice || aiNotice ? (
       <>
         {reviewNotice}
+        {sharesNotice}
         {allowanceNotice}
         {aiNotice}
       </>
