@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { BUTTON_LINK } from "@/components/button";
 import { ImagesIcon } from "@/components/icons";
 import { browserRecordStore, entriesOf, readUnfinished } from "@/lib/import/manifest";
+import { sendingOf } from "@/lib/import/sending";
 import { countsOf } from "@/lib/import/state";
 
 import { SECTION } from "./section-styles";
@@ -17,7 +18,8 @@ import { SECTION } from "./section-styles";
 
 const n = (value: number) => value.toLocaleString("en-GB");
 
-export type UnfinishedImport = { saved: number; total: number };
+/** `elsewhere`: another tab sends it now, so the section doesn't call it unfinished (USE-155). */
+export type UnfinishedImport = { saved: number; total: number; elsewhere?: boolean };
 
 /**
  * This device's unfinished import of `owner`, read in the browser; null
@@ -26,6 +28,8 @@ export type UnfinishedImport = { saved: number; total: number };
  * out everywhere", which says the import stops. It is read again each time
  * the page is shown: the router keeps a page that is left, hidden, and the
  * import may have been carried on, finished or discarded meanwhile (USE-149).
+ * And each time the browser's tab comes to the front, because another tab may
+ * have done so while this page stayed on screen (USE-155).
  */
 export function useUnfinishedImport(owner: string | null): UnfinishedImport | null {
   const [unfinished, setUnfinished] = useState<UnfinishedImport | null>(null);
@@ -33,32 +37,42 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
   useEffect(() => {
     if (!owner) return;
     let live = true;
+    let looks = 0;
     const store = browserRecordStore();
     if (!store) return;
     // A record that can't be read is left for the import page, which deletes it and says why it can't be carried on (USE-149).
-    readUnfinished(store, owner, Date.now(), { keepUnreadable: true })
-      .then(
-        ({ record }) => {
-          if (!record) return null;
-          const counts = countsOf(entriesOf(record));
-          return { saved: counts.saved, total: counts.total };
-        },
-        () => null,
-      )
-      .then((found) => {
-        if (!live) return;
-        // The same counts keep the object on screen, so nothing is drawn again for them.
-        setUnfinished((before) => (found && before && found.saved === before.saved && found.total === before.total ? before : found));
-      });
+    const read = async (): Promise<UnfinishedImport | null> => {
+      // Before the record: a tab lets the lock go only after its last write.
+      const elsewhere = await sendingOf(owner).elsewhere();
+      const { record } = await readUnfinished(store, owner, Date.now(), { keepUnreadable: true });
+      if (!record) return null;
+      const counts = countsOf(entriesOf(record));
+      return { saved: counts.saved, total: counts.total, elsewhere };
+    };
+    const look = async () => {
+      const mine = ++looks;
+      const found = await read().catch(() => null);
+      // One that began later knows better.
+      if (!live || mine !== looks) return;
+      // The same answer keeps the object on screen, so nothing is drawn again for it.
+      setUnfinished((before) => (found && before && found.saved === before.saved && found.total === before.total && found.elsewhere === before.elsewhere ? before : found));
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void look();
+    };
+    void look();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [owner]);
 
   return unfinished;
 }
 
-export function ImportSection({ unfinished, headingClassName }: { unfinished: UnfinishedImport | null; headingClassName: string }) {
+export function ImportSection({ unfinished: found, headingClassName }: { unfinished: UnfinishedImport | null; headingClassName: string }) {
+  const unfinished = found?.elsewhere ? null : found;
   return (
     <section aria-labelledby="import-heading" className={SECTION}>
       <h2 id="import-heading" className={headingClassName}>

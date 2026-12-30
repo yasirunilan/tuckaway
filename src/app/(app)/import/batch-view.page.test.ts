@@ -4,7 +4,9 @@ import { Activity, createElement, StrictMode, useLayoutEffect, type ActivityProp
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSY_IMPORT_STATUS, BUSY_IMPORT_TEXT } from "@/lib/auth/busy-words";
+import { FakeLocks, type FakeTab } from "@/lib/import/fake-locks";
 import { createUploadGate, type UploadGate } from "@/lib/import/gate";
+import { sendingOf } from "@/lib/import/sending";
 import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import { entryFor, newBatch, type Batch } from "@/lib/import/state";
 import type { SaveResult } from "@/lib/save/client";
@@ -87,7 +89,7 @@ function pressed(): UploadGate {
   return made;
 }
 
-type Kept = { started?: ReturnType<typeof begun>; onGone?: (why: GoneWhy) => void; header?: boolean };
+type Kept = { started?: ReturnType<typeof begun>; onGone?: (why: GoneWhy | null) => void; header?: boolean };
 // With a mark that shows while the tab is current, as the top bar's actions do.
 const view = ({ started = three, onGone = () => {} }: Kept) =>
   createElement(
@@ -1356,6 +1358,24 @@ describe("an import the server turns away", () => {
     await settle(30_000);
     expect(gone).toHaveBeenCalledExactlyOnceWith("signed_out");
   });
+
+  // From USE-149's review: the page used to say that this import "stopped when you signed out".
+  it("once it has finished, after a sign-out on this device and another account's sign-in, gives way with nothing to say", async () => {
+    const gone = vi.fn();
+    const started = { ...two, batch: { ...two.batch, skipAi: false } };
+    const check = vi.fn(async () => new Response(null, { status: 500 }));
+    vi.stubGlobal("fetch", check);
+    work.prepare = async () => ready;
+    render(kept("visible", { started, onGone: gone }));
+    await settle();
+    await saveAll();
+    expect(heading()).toBe("2 screenshots imported");
+    markSignedOut(Date.now());
+    records.clear();
+    check.mockImplementation(async () => Response.json({ error: "account_changed" }, { status: 409 }));
+    await settle(30_000);
+    expect(gone).toHaveBeenCalledExactlyOnceWith(null);
+  });
 });
 
 // The upload gate (USE-149): every path that starts an upload passes it. Each
@@ -1939,5 +1959,315 @@ describe("the device's record after each save (USE-155)", () => {
     await settle(20_000);
     expect(device.puts).toBe(puts);
     expect(saved(records.get(IMPORT_ID))).toBe(0);
+  });
+});
+
+// One tab of a browser sends an account's import at a time (USE-155): it has
+// the browser's lock while it sends, waits a minute, or waits for the
+// connection, and no longer. The locks are made up here.
+describe("the browser's lock, while an import is sent and after (USE-155)", () => {
+  const six = begun(shots(6));
+  let browser: FakeLocks;
+  let here: FakeTab;
+  let other: FakeTab;
+  beforeEach(async () => {
+    browser = new FakeLocks();
+    here = browser.tab();
+    other = browser.tab();
+    Object.defineProperty(navigator, "locks", { configurable: true, value: here });
+    // As the import screen leaves it for an import that starts sending.
+    await sendingOf(OWNER, here).take();
+    work.prepare = async () => ready;
+  });
+  afterEach(() => void Reflect.deleteProperty(navigator, "locks"));
+
+  const locked = () => browser.names().length === 1;
+  const otherSends = () => sendingOf(OWNER, other).take();
+  const record = () => JSON.stringify([...records.values()]);
+  const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const says = (target: Document | Window, type: string, fields = {}) => act(async () => void target.dispatchEvent(Object.assign(new Event(type), fields)));
+
+  /** Six images, the first saved, then "Pause", with the two uploads under way ended. */
+  async function pausedAfterOne(options: Kept = {}) {
+    const shown = render(kept("visible", { started: six, ...options }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    await user().click(first());
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    return shown;
+  }
+
+  it("is held while it sends or waits for the connection, and let go when it has finished", async () => {
+    render(kept("visible"));
+    await settle();
+    expect(locked()).toBe(true);
+    connection(false);
+    await settle();
+    expect(heading()).toBe("Connection lost");
+    expect(locked()).toBe(true);
+    connection(true);
+    await checked();
+    expect(locked()).toBe(true);
+    await saveAll();
+    expect(heading()).toBe("3 screenshots imported");
+    expect(locked()).toBe(false);
+  });
+
+  it("goes with 'Pause' only once the last write has landed", async () => {
+    render(kept("visible", { started: six }));
+    await settle();
+    device.holdPuts = true;
+    await user().click(first());
+    await settle(5000);
+    expect(locked()).toBe(true);
+    for (const put of device.waitingPuts.splice(0)) await act(async () => put());
+    await settle();
+    expect(locked()).toBe(false);
+  });
+
+  it("goes 10 seconds after 'Pause' when the device never takes the last write", async () => {
+    render(kept("visible", { started: six }));
+    await settle();
+    device.holdPuts = true;
+    await user().click(first());
+    await settle(9_900);
+    expect(locked()).toBe(true);
+    await settle(200);
+    expect(locked()).toBe(false);
+  });
+
+  it.each(["hidden", "removed"])("goes when the page is %s, after its last write", async (how) => {
+    const shown = render(kept("visible", { started: six }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    device.holdPuts = true;
+    if (how === "hidden") shown.rerender(kept("hidden", { started: six }));
+    else shown.unmount();
+    await settle(1000);
+    expect(locked()).toBe(true);
+    for (const put of device.waitingPuts.splice(0)) await act(async () => put());
+    await settle();
+    expect(locked()).toBe(false);
+    expect(saved(records.get(IMPORT_ID))).toBe(1);
+  });
+
+  it("stays through Strict Mode's extra clean-up, so no other tab can take it in between", async () => {
+    const release = vi.spyOn(sendingOf(OWNER, here), "release");
+    render(createElement(StrictMode, null, view({ started: six })));
+    await settle();
+    expect(release).not.toHaveBeenCalled();
+    expect(work.saves).toHaveLength(2);
+  });
+
+  it("is taken by 'Resume', which then keeps other tabs from sending", async () => {
+    await pausedAfterOne();
+    expect(locked()).toBe(false);
+    await user().click(first());
+    await checked();
+    expect(heading()).toBe("Importing 6 screenshots");
+    expect(await otherSends()).toBe(false);
+    expect(await sendingOf(OWNER, other).elsewhere()).toBe(true);
+  });
+
+  it("is taken by 'Resume' before the record is read, so what another tab saved until then stays in the next write", async () => {
+    await pausedAfterOne();
+    await otherSends();
+    const written: number[] = [];
+    const set = records.set.bind(records);
+    const spy = vi.spyOn(records, "set").mockImplementation((id, record) => {
+      written.push(saved(record));
+      return set(id, record);
+    });
+    // The other tab saves its last image and lets go just as this one asks for the lock.
+    const ask = here.request as (...all: unknown[]) => Promise<unknown>;
+    here.request = (async (...all: unknown[]) => {
+      const row = structuredClone(records.get(IMPORT_ID)) as { entries: { state: string }[] };
+      for (const entry of row.entries.slice(0, 5)) entry.state = "saved";
+      set(IMPORT_ID, row);
+      sendingOf(OWNER, other).release();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      return ask(...all);
+    }) as FakeTab["request"];
+    await user().click(first());
+    await checked();
+    expect(heading()).toBe("Importing 6 screenshots");
+    spy.mockRestore();
+    expect(written.length).toBeGreaterThan(0);
+    expect(Math.min(...written)).toBe(5);
+  });
+
+  it("isn't given to 'Resume' while another tab sends: the page gives way, and nothing is sent or written", async () => {
+    const gone = vi.fn();
+    await pausedAfterOne({ onGone: gone });
+    await otherSends();
+    const before = record();
+    await user().click(first());
+    await checked();
+    expect(gone).toHaveBeenCalledExactlyOnceWith(null);
+    expect(work.saves).toHaveLength(0);
+    expect(record()).toBe(before);
+    expect(await otherSends()).toBe(true);
+  });
+
+  it("isn't given to 'Try 1 again' while another tab sends: the page gives way", async () => {
+    const gone = vi.fn();
+    render(kept("visible", { started: two, onGone: gone }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    for (const wait of [2000, 10_000, 0]) {
+      await act(async () => work.saves.shift()!({ outcome: "server" }));
+      await settle(wait);
+    }
+    await otherSends();
+    await user().click(screen.getByRole("button", { name: "Try 1 again" }));
+    await checked();
+    expect(gone).toHaveBeenCalledExactlyOnceWith(null);
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("is let go again when the checks say no, and when a hide overtakes them", async () => {
+    const gone = vi.fn();
+    const shown = await pausedAfterOne({ onGone: gone });
+    await user().click(first());
+    shown.rerender(kept("hidden", { started: six, onGone: gone }));
+    await settle(1000);
+    expect(locked()).toBe(false);
+    shown.rerender(kept("visible", { started: six, onGone: gone }));
+    await settle();
+    records.clear();
+    await user().click(first());
+    await checked();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
+    expect(locked()).toBe(false);
+  });
+
+  it("'Stop import' takes it, drops the record and lets it go", async () => {
+    await pausedAfterOne();
+    await user().click(screen.getByRole("button", { name: "Cancel import" }));
+    await user().click(screen.getByRole("button", { name: "Stop import" }));
+    await settle();
+    expect(heading()).toBe("3 of 6 imported");
+    expect(records.size).toBe(0);
+    expect(locked()).toBe(false);
+  });
+
+  it("'Stop import' on a paused import that another tab sends stops nothing, says nothing, and gives way", async () => {
+    const gone = vi.fn();
+    await pausedAfterOne({ onGone: gone });
+    await listen(3000);
+    await otherSends();
+    const before = record();
+    const texts = heard();
+    await user().click(screen.getByRole("button", { name: "Cancel import" }));
+    await user().click(screen.getByRole("button", { name: "Stop import" }));
+    await listen(5000);
+    expect(gone).toHaveBeenCalledExactlyOnceWith(null);
+    expect(record()).toBe(before);
+    expect(heading()).toBe("Import paused");
+    expect(texts.filter((text) => text.startsWith("Import stopped"))).toEqual([]);
+  });
+
+  it("'Done' keeps the record while another tab sends that import", async () => {
+    render(kept("visible", { started: two }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    for (const wait of [2000, 10_000, 0]) {
+      await act(async () => work.saves.shift()!({ outcome: "server" }));
+      await settle(wait);
+    }
+    await otherSends();
+    await user().click(screen.getByRole("button", { name: "Done" }));
+    await settle();
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("goes at once when the browser freezes the tab, which carries on by itself when it wakes, and sends each image once", async () => {
+    render(kept("visible", { started: six }));
+    await settle();
+    await act(async () => work.saves.shift()!(SAVED));
+    await settle();
+    // The last write hasn't landed: the frozen tab couldn't let go later.
+    device.holdPuts = true;
+    await says(document, "freeze");
+    expect(locked()).toBe(false);
+    device.holdPuts = false;
+    for (const put of device.waitingPuts.splice(0)) await act(async () => put());
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await settle();
+    // Nothing more goes while it is frozen.
+    expect(work.saves).toHaveLength(0);
+    await says(document, "resume");
+    await checked();
+    expect(heading()).toBe("Importing 6 screenshots");
+    expect(locked()).toBe(true);
+    let sent = 3;
+    while (work.saves.length > 0) {
+      sent += work.saves.length;
+      for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+      await settle();
+    }
+    expect(sent).toBe(6);
+    expect(heading()).toBe("6 screenshots imported");
+  });
+
+  it("awake again after another tab took over, gives way", async () => {
+    const gone = vi.fn();
+    render(kept("visible", { started: six, onGone: gone }));
+    await settle();
+    await says(document, "freeze");
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await otherSends();
+    await says(document, "resume");
+    await checked();
+    expect(gone).toHaveBeenCalledExactlyOnceWith(null);
+    expect(work.saves).toHaveLength(0);
+  });
+
+  it("kept for 'Back' by the browser and shown again, carries on the same way; an import someone paused doesn't", async () => {
+    render(kept("visible", { started: six }));
+    await settle();
+    await says(window, "pagehide", { persisted: true });
+    expect(locked()).toBe(false);
+    for (const save of work.saves.splice(0)) await act(async () => save(SAVED));
+    await says(window, "pageshow", { persisted: true });
+    await checked();
+    expect(heading()).toBe("Importing 6 screenshots");
+    await user().click(first());
+    await says(document, "freeze");
+    await says(document, "resume");
+    await checked();
+    expect(heading()).toBe("Import paused");
+  });
+
+  it("is the last word: without it no upload starts, and the import pauses", async () => {
+    let finish = () => {};
+    work.prepare = () => new Promise<PreparedImage>((resolve) => (finish = () => resolve(ready)));
+    render(kept("visible", { started: six }));
+    await settle();
+    sendingOf(OWNER, here).release();
+    await act(async () => finish());
+    await settle();
+    expect(work.saves).toHaveLength(0);
+    expect(heading()).toBe("Import paused");
+  });
+
+  it("back at the front, a paused import takes in what another tab saved, and gives way once that tab ended it", async () => {
+    const gone = vi.fn();
+    await pausedAfterOne({ onGone: gone });
+    const carried = structuredClone(records.get(IMPORT_ID)) as { entries: { state: string }[] };
+    for (const entry of carried.entries.slice(0, 5)) entry.state = "saved";
+    records.set(IMPORT_ID, carried);
+    await says(document, "visibilitychange");
+    // The counts are drawn at most every 250 ms.
+    await settle(300);
+    expect(screen.getByText("5 of 6 saved. Nothing more is uploaded until you resume.")).toBeTruthy();
+    expect(heading()).toBe("Import paused");
+    expect(gone).not.toHaveBeenCalled();
+    records.clear();
+    await says(document, "visibilitychange");
+    await settle();
+    expect(gone).toHaveBeenCalledExactlyOnceWith("ended");
   });
 });
