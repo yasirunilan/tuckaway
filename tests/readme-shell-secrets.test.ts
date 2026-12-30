@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { QUESTIONS } from "../scripts/restore-values.mjs";
+
 // USE-302 and USE-305 (decision 233, threat 293): the shell saves each command
 // line as it was typed, and macOS lists every running program's arguments to
 // every user of the computer. So a README step that gives the hosted secret
@@ -21,7 +23,7 @@ import { describe, expect, it } from "vitest";
 // one that reads from the terminal, which a block pasted at once would answer.
 //
 // USE-337: one line, held word for word, puts the age key's paper copy in a
-// file for a restore: printf inside `(set -C; umask 077; …)`, so the file is
+// file for a restore by hand: printf inside `(set -C; umask 077; …)`, so the file is
 // new and its owner's alone, and neither setting outlives the line.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
@@ -45,7 +47,7 @@ const CLEANUP_WINDOWS = "close every other terminal window, open one new window"
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
 // The check of the age key's paper copy (USE-335), word for word.
 const AGE_KEY_CHECK = `read -rs L; printf '%s\\n' "$L" | age-keygen -y; unset L`;
-// The line that puts the paper copy in a file before a restore (USE-337), word for word.
+// The line that puts the paper copy in a file before a restore by hand (USE-337), word for word.
 const AGE_KEY_FILE = `read -rs L; (set -C; umask 077; printf '%s\\n' "$L" > tuckaway-backup-age-key.txt); unset L`;
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
@@ -617,20 +619,14 @@ describe("the README's steps that give a secret to a command", () => {
       "apikey: to storage/v1/object/sign/items",
       "authorization: Bearer to api/backup/run",
     ]);
-    expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "L", "S", "TOKEN"]);
+    expect([...README_NAMES].sort()).toEqual(["C", "K", "L", "S", "TOKEN"]);
     // USE-335: the age key's paper copy is checked by one line in a block of its own.
     expect(scan(README).blocks.filter((block) => block.some((command) => command.text.includes("age-keygen -y;")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_CHECK, inline: false }]]);
-    // USE-337: and one line, in a block of its own, puts it in a file for a restore.
+    // USE-337: and one line, in a block of its own, puts it in a file for a restore by hand.
     expect(scan(README).blocks.filter((block) => block.some((command) => /tuckaway-backup-age-key\.txt/.test(command.text) && !command.text.startsWith("age-keygen ")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_FILE, inline: false }]]);
     // The worker check, found by its route: one line, and it sends only the first 16 characters.
     expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
-    // USE-306: the restore tool's two steps read their values with read -rs, its --list first, and restoring by
-    // hand gives psql the new project's address with no password and the certificate check.
-    const restores = ALL.filter((command) => command.text.includes("pnpm backup:restore") && command.text.startsWith("read -rs "));
-    expect(restores.map((command) => [command.inline, command.text.includes("--list"), command.text.includes("--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'")])).toEqual([
-      [false, true, false],
-      [false, false, true],
-    ]);
+    // USE-306: restoring by hand gives psql the new project's address with no password and the certificate check.
     const byHand = ALL.filter((command) => command.text.startsWith("psql ") && command.text.includes("--single-transaction"));
     expect(byHand.map((command) => command.text.split(" --single-transaction")[0])).toEqual([
       'psql "postgresql://postgres.<new project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<new project certificate file>"',
@@ -670,6 +666,61 @@ describe("the README's steps that give a secret to a command", () => {
     const added = '; curl -s https://<project ref>.supabase.co/rest/v1/ -H "apikey: <publishable key>"';
     expect(exemption({ line: 0, text: DRILL_KEY + added, inline: false })).toBeNull();
     expect(exemption({ line: 0, text: DRILL_ROUTE + added, inline: true })).toBeNull();
+  });
+});
+
+// USE-410: a restore and the restore drill ask for each value, so their steps
+// hold no key, address or file name, and no line long enough to break in two
+// when it is pasted. "Restoring by hand" is for when the tool can't run, and
+// keeps its longer lines.
+describe("the README's steps for a restore and for the restore drill (USE-410)", () => {
+  const LONGEST = 80;
+  /** A part of the README, from the line that starts it to the line that starts the next. */
+  const part = (readme: string, from: string, to: string) => {
+    const start = readme.indexOf(from);
+    const end = readme.indexOf(to, start);
+    return start === -1 || end === -1 ? "" : readme.slice(start, end);
+  };
+  const restoring = (readme: string) => part(readme, "#### Restoring from a backup\n", "\n#### Restoring by hand\n");
+  const drilling = (readme: string) => part(readme, "\n42. **The restore drill, with the real backup**", "\n43. **");
+  /** Everything to paste there: each line of a code block, and each inline span with a blank in it that isn't an answer of the tool's. */
+  const toPaste = (text: string) => scan(text).found.filter((command) => !command.inline || /^(?:[A-Z_]+=\S* )*(?:pnpm|docker|read|psql|b2|age|age-keygen|curl|openssl|node|supabase)\b/.test(command.text));
+  const tooLong = (readme: string) => [restoring(readme), drilling(readme)].flatMap((text) => toPaste(text).filter((command) => command.text.length > LONGEST).map((command) => command.text));
+
+  it("start each with one short command, and give none a flag that names a key, an address or a file", () => {
+    const restores = (text: string) => toPaste(text).filter((command) => command.text.includes("backup:restore")).map((command) => [command.inline, command.text]);
+
+    expect(restores(restoring(README))).toEqual([
+      [false, "pnpm backup:restore"],
+      [true, "pnpm backup:restore --help"],
+    ]);
+    expect(restores(drilling(README))).toEqual([[true, "pnpm backup:restore --drill"]]);
+    for (const text of [restoring(README), drilling(README)]) expect(text).not.toMatch(/--(?:age-key|main-key|db|db-ca|api|at|deletions-from)\b|read -rs|SUPABASE_SECRET_KEY=|BACKUP_B2_KEY=/);
+  });
+
+  it(`hold nothing to paste longer than ${LONGEST} characters`, () => {
+    // Positive cases, so the test can't pass on parts it didn't find.
+    expect(toPaste(restoring(README)).length).toBeGreaterThanOrEqual(2);
+    expect(toPaste(drilling(README)).length).toBeGreaterThanOrEqual(8);
+    expect(tooLong(README)).toEqual([]);
+  });
+
+  it("would fail with a longer one, in a block or in a sentence", () => {
+    const long = `pnpm backup:restore --from-dir ${"x".repeat(60)}`;
+    expect(tooLong(README.replace("   pnpm backup:restore\n", () => `   ${long}\n`))).toEqual([long]);
+    expect(tooLong(README.replace("`pnpm backup:restore --drill`", () => `\`${long}\``))).toEqual([long]);
+  });
+
+  it("names each value as the tool's questions do, with how it starts", () => {
+    const rows = restoring(README).split("\n").filter((line) => line.startsWith("| ")).slice(1).map((line) => line.split(" | "));
+    const asks = (question: { asks: string[] | ((id: string) => string[]) }) => (question.asks as string[]).join(" ");
+    const { address, certificate, password, secretKey, ageKey, mainKey, restoreKeyId, restoreKey } = QUESTIONS;
+
+    expect(rows.map(([name]) => name.replace(/^\| /, "").split(",")[0])).toEqual([address, certificate, password, secretKey, ageKey, mainKey, restoreKeyId, restoreKey].map((question) => (question.asks as string[])[0]));
+    const starts: [{ asks: string[] | ((id: string) => string[]) }, string][] = [[address, "postgresql://"], [certificate, "-----BEGIN CERTIFICATE-----"], [password, "anything"], [secretKey, "sb_secret_"], [ageKey, "AGE-SECRET-KEY-"], [mainKey, "CONTENT_KEY=k"], [restoreKeyId, "00"], [restoreKey, "K00"]];
+    starts.forEach(([question, start], at) => {
+      expect([start, asks(question).includes(start), rows[at][2].includes(start)]).toEqual([start, true, true]);
+    });
   });
 });
 
@@ -930,24 +981,27 @@ describe("the check on a database address and on a block (USE-306)", () => {
     ]);
   });
 
+  // A restore's own step, whose one line holds no value (USE-410): several changes below put back what stood there.
+  const RESTORE = "   pnpm backup:restore\n   ```";
   // Each change to the README the check must catch, applied to the README itself.
   const mutations: [string, string, string, RegExp][] = [
     [
       "the restore step's block before USE-306",
-      STEP_3.replace("  --db", " \\\n     --db").replace(/^/, "   "),
+      RESTORE,
       [
         "   read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
         "   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>",
         "   pnpm backup:restore --age-key <age key file> --main-key <main key file> \\",
         '     --db "$TARGET_DB" --db-ca <new project certificate file> --api https://<new project ref>.supabase.co',
+        "   ```",
       ].join("\n"),
       /--db is given "\$TARGET_DB"/,
     ],
-    ["the restore's --db as a variable", "--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'", '--db "$TARGET_DB"', /--db is given "\$TARGET_DB", not a database address written out/],
+    ["the restore's --db as a variable", RESTORE, `   ${STEP_3.replace("'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'", '"$TARGET_DB"')}\n   \`\`\``, /--db is given "\$TARGET_DB", not a database address written out/],
     ["restoring by hand's psql given a placeholder", BY_HAND.split(" --single-transaction")[0], "psql '<new project address>'", /psql is given '<new project address>'/],
-    ["a password put back into the restore step's address", "--db 'postgresql://postgres.<new project ref>@", "--db 'postgresql://postgres.<new project ref>:<database password>@", /holds a password: <database password>/],
+    ["a password put back into the restore step's address", RESTORE, `   ${STEP_3.replace("<new project ref>@", "<new project ref>:<database password>@")}\n   \`\`\``, /holds a password: <database password>/],
     ["a password put into restoring by hand's address", 'psql "postgresql://postgres.<new project ref>@', 'psql "postgresql://postgres.<new project ref>:<database password>@', /holds a password: <database password>/],
-    ["a second line under the restore step's line", "supabase.co; unset I B K\n   ```", "supabase.co; unset I B K\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
+    ["a second line under the restore step's line", RESTORE, "   pnpm backup:restore\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
     ["the age key's check given the key in its arguments", AGE_KEY_CHECK, 'read -rs L; age-keygen -y "$L"; unset L', /\$L reaches age-keygen other than in its environment or from a piped printf/],
     ["the age key's check without unset", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("; unset L", ""), /L is read with read -rs but not unset later on the line/],
     ["the age key's check reading the key where it shows", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("read -rs L", "read -r L"), /age-keygen -y is sent something other than a variable read with read -rs/],
@@ -960,8 +1014,8 @@ describe("the check on a database address and on a block (USE-306)", () => {
     ["the age key file's line without umask", AGE_KEY_FILE, AGE_KEY_FILE.replace("umask 077; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
     ["the age key file's line writing over a file that is there", AGE_KEY_FILE, AGE_KEY_FILE.replace("set -C; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
     ["the age key file's line with the key typed into it", AGE_KEY_FILE, "(set -C; umask 077; printf '%s\\n' 'AGE-SECRET-KEY-PQ-1MADEUP' > tuckaway-backup-age-key.txt)", /the age key's private line is typed into the line/],
-    ["a second line under the age key file's line", `${AGE_KEY_FILE}\n   \`\`\``, `${AGE_KEY_FILE}\n   echo done\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
-    ["the --list step split over two lines", "read -rs I; read -rs B; BACKUP_B2_KEY_ID", "read -rs I; read -rs B\n   BACKUP_B2_KEY_ID", /follows, in its block, line \d+, which reads from the terminal/],
+    ["a second line under the age key file's line", `${AGE_KEY_FILE}\n\`\`\``, `${AGE_KEY_FILE}\necho done\n\`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
+    ["a --list step, split over two lines", RESTORE, `   ${LIST.replace("read -rs B; ", "read -rs B\n   ")}\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
   ];
 
   it("passes on the README as it is", () => {

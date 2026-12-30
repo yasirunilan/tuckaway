@@ -142,6 +142,7 @@ describe("README.md and docs/", () => {
     expect(files.length).toBeGreaterThan(3);
     const scan = scanBucketNames(readFileSync(path.join(root, "README.md"), "utf8"));
     expect(scan.commands).toBeGreaterThanOrEqual(10);
-    expect(scan.placeholders).toBeGreaterThanOrEqual(6);
+    // Five since USE-410: a restore with the tool finds the bucket by its key, so its steps name none.
+    expect(scan.placeholders).toBeGreaterThanOrEqual(5);
   });
 });

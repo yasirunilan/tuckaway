@@ -254,7 +254,7 @@ describe("the real source tree", () => {
       .filter((result) => /^(?!tests\/).*(?<!\.test\.ts)$/.test(relative(result.filePath)) && new RegExp(`\\b${KEY}`).test(sourceOf(result)))
       .map((result) => relative(result.filePath))
       .sort();
-    expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/backup-restore.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
+    expect(naming).toEqual(["eslint-rules/content-key-read.mjs", "scripts/backup-restore.mjs", "scripts/check-live.mjs", "scripts/content-key.mjs", "scripts/restore-values.mjs", "src/lib/crypto/errors.ts", "src/lib/crypto/main-key.ts"]);
     // errors.ts names them only inside its fixed log lines, which the rule
     // allows: the main key's two settings, and the next key's (USE-142).
     expect(sourceOf(results.find((result) => relative(result.filePath) === "src/lib/crypto/errors.ts")!).match(new RegExp(`${KEY}\\w*`, "g"))).toEqual([

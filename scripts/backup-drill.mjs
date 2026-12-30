@@ -52,7 +52,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { sanitizeProjectId } from "./db-ports.mjs";
+import { checkPorts, sanitizeProjectId } from "./db-ports.mjs";
 import { lineShown, listBunConfigs, listEnvFiles, plainName, shown } from "./stack-guard.mjs";
 
 // Shared with `pnpm db:start` and `pnpm db:reset`'s check (USE-247).
@@ -505,6 +505,80 @@ function runClean(what, args, run) {
 }
 
 /**
+ * @typedef {{ config?: () => string | null, envFiles?: () => string[], bunConfigs?: () => string[], env?: Env, run?: Run }} CheckOptions
+ */
+
+/**
+ * What every step of the drill checks before it does anything: this checkout,
+ * this shell and Docker's current context. Answers the drill's stack, and a
+ * `run` that gives each later process the listed environment and the socket
+ * just checked, or why the drill stops, ending with the sentence `stops`.
+ * @param {CheckOptions & { stops?: string }} [options]
+ * @returns {{ stack: { id: string | null, api: number | null, db: number | null }, run: Run, refusal?: undefined } | { refusal: string, stack?: undefined, run?: undefined }}
+ */
+export function checkDrill({ config = readStackConfig, envFiles = listEnvFiles, bunConfigs = listBunConfigs, env = process.env, run = runCommand, stops = STOPS } = {}) {
+  const text = config();
+  if (text === null) return { refusal: `This checkout has no supabase/config.toml. ${stops}` };
+  const stack = stackCheck(text);
+  const problems = [
+    ...stack.problems,
+    ...envFileProblems(envFiles()),
+    ...bunConfigs().map(
+      (file) => `${shown(file)} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
+    ),
+  ];
+  const refusals = problems.length > 0 ? ["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`)] : [];
+  // Named, never shown: a value can hold a path or a password.
+  const selectors = DOCKER_SELECTORS.filter((name) => typeof env[name] === "string" && env[name] !== "");
+  if (selectors.length > 0) {
+    refusals.push(
+      `This shell sets ${andList(selectors)}. Unset ${selectors.length > 1 ? "them" : "it"}, then run this again. The drill uses Docker's current context, and checks that it's a socket on this computer.`,
+    );
+  }
+  if (refusals.length > 0) return { refusal: [...refusals, stops].join("\n") };
+
+  // The first process the drill starts, and the only one without the socket.
+  const bare = childEnvironment(env);
+  const address = dockerAddress((command, args, options = {}) => run(command, args, { ...options, env: bare }));
+  if (address.socket === undefined) return { refusal: `${address.problem} ${stops}` };
+  const listed = childEnvironment(env, address.socket);
+  // Every later process, the drill's own Docker commands included: spawnSync
+  // without `env` would pass the whole shell.
+  return { stack, run: (command, args, options = {}) => run(command, args, { ...options, env: listed }) };
+}
+
+/**
+ * The drill's stack as `pnpm backup:restore --drill` loads into it (USE-410):
+ * after the checks above, every port of it must answer only on this computer,
+ * since it is about to hold every account. Its addresses come from the checked
+ * supabase/config.toml and its secret key from the repository's CLI, whose
+ * answer is never printed.
+ * @param {CheckOptions & { platform?: string, kernel?: string }} [options]
+ * @returns {{ id: string, db: string, api: string, secretKey: string, refusal?: undefined } | { refusal: string }}
+ */
+export function drillTarget({ platform, kernel, ...options } = {}) {
+  const stops = "Nothing was loaded.";
+  const checked = checkDrill({ ...options, stops });
+  if (checked.stack === undefined) return { refusal: checked.refusal };
+  const { stack, run } = checked;
+  const id = String(stack.id);
+  const ports = checkPorts({ projectId: id, run, ...(platform ? { platform } : {}), ...(kernel ? { kernel } : {}) });
+  if (ports.code !== 0) return { refusal: [...ports.lines, `The drill's stack must be running, with every port answering only on this computer: \`pnpm backup:drill start\`, then \`pnpm backup:drill reset\`. ${stops}`].join("\n") };
+  const ran = run(CLI, ["status", "-o", "json"], { cwd: ROOT, stdio: "pipe" });
+  let secretKey;
+  try {
+    secretKey = JSON.parse(ran.stdout).SERVICE_ROLE_KEY;
+  } catch {
+    // Said below: the answer holds the stack's keys, so nothing of it is shown.
+  }
+  if (ran.error || ran.status !== 0 || typeof secretKey !== "string" || secretKey === "") {
+    const why = ran.error?.code === "ENOENT" ? NOT_INSTALLED : "The Supabase CLI didn't give the drill's stack's own secret key. Run `pnpm backup:drill stop`, then `pnpm backup:drill start` and `pnpm backup:drill reset`.";
+    return { refusal: `${why} ${stops}` };
+  }
+  return { id, db: `postgresql://postgres:postgres@127.0.0.1:${stack.db}/postgres`, api: `http://127.0.0.1:${stack.api}`, secretKey };
+}
+
+/**
  * @param {string[]} [argv]
  * @param {{ config?: () => string | null, envFiles?: () => string[], bunConfigs?: () => string[], env?: Env, run?: Run, exists?: (file: string) => boolean, log?: (line: string) => void, error?: (line: string) => void }} [options]
  * @returns {number}
@@ -528,44 +602,12 @@ export function main(
     return 1;
   }
   const stops = step === "stop" ? `${STOPS} ${LEFT_IN_PLACE}` : STOPS;
-  const text = config();
-  if (text === null) {
-    error(`This checkout has no supabase/config.toml. ${stops}`);
+  const checked = checkDrill({ config, envFiles, bunConfigs, env, run, stops });
+  if (checked.stack === undefined) {
+    error(checked.refusal);
     return 1;
   }
-  const stack = stackCheck(text);
-  const problems = [
-    ...stack.problems,
-    ...envFileProblems(envFiles()),
-    ...bunConfigs().map(
-      (file) => `${shown(file)} is in this checkout's folder: the Bun the CLI is built with reads it, and its preload could set SUPABASE_* variables inside the CLI. Move it out of this checkout.`,
-    ),
-  ];
-  const refusals = problems.length > 0 ? ["This checkout's local stack isn't one of its own (README, health check 42):", ...problems.map((problem) => `  ${problem}`)] : [];
-  // Named, never shown: a value can hold a path or a password.
-  const selectors = DOCKER_SELECTORS.filter((name) => typeof env[name] === "string" && env[name] !== "");
-  if (selectors.length > 0) {
-    refusals.push(
-      `This shell sets ${andList(selectors)}. Unset ${selectors.length > 1 ? "them" : "it"}, then run this again. The drill uses Docker's current context, and checks that it's a socket on this computer.`,
-    );
-  }
-  if (refusals.length > 0) {
-    error([...refusals, stops].join("\n"));
-    return 1;
-  }
-
-  // The first process the drill starts, and the only one without the socket.
-  const bare = childEnvironment(env);
-  const address = dockerAddress((command, args, options = {}) => run(command, args, { ...options, env: bare }));
-  if (address.socket === undefined) {
-    error(`${address.problem} ${stops}`);
-    return 1;
-  }
-  const listed = childEnvironment(env, address.socket);
-  // Every later process, the drill's own Docker commands included: spawnSync
-  // without `env` would pass the whole shell.
-  /** @type {Run} */
-  const runListed = (command, args, options = {}) => run(command, args, { ...options, env: listed });
+  const { stack, run: runListed } = checked;
   const { id } = stack;
   if (step === "check") {
     log(`The drill's stack: project_id ${id}, the API on ${stack.api} and the database on ${stack.db}.`);

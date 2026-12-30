@@ -160,14 +160,15 @@ describe("the README's steps that make the backup's age key", () => {
   });
 });
 
-// USE-337: before a restore, the paper copy's line goes into a file by the
-// README's own line, run here as it stands. That the line shows the key
+// USE-337: before a restore by hand, the paper copy's line goes into a file by
+// the README's own line, run here as it stands (a restore with the tool asks
+// for it instead, USE-410). That the line shows the key
 // nowhere is tests/readme-shell-secrets.test.ts's part.
 describe("the README's line that makes the age key file from the paper copy", () => {
   const FILE = "tuckaway-backup-age-key.txt";
-  const start = README.indexOf("1. **The backup's own key: the age key file,**");
-  const item = README.slice(start, README.indexOf("\n2. **", start));
-  const line = /\n {3}```sh\n {3}(.+)\n {3}```\n/.exec(item)?.[1] ?? "";
+  const start = README.indexOf("**The age key file.** `age -d -i` reads the key from a file.");
+  const item = README.slice(start, README.indexOf("\n1. ", start));
+  const line = /\n```sh\n(.+)\n```\n/.exec(item)?.[1] ?? "";
   // zsh is macOS's own shell; CI's Linux has bash alone.
   const shells = [
     ["bash", ["--noprofile", "--norc", "-c"]],
