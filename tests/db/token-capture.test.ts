@@ -1212,7 +1212,8 @@ describe("a valid token is refused everywhere else", () => {
     ["item_embeddings", { model: "changed" }],
     ["capture_tokens", { label: "changed" }],
     ["jobs", { status: "done" }],
-    ["usage", { captures: 0 }],
+    // Not 0, which every test starts from: a write that got through would change nothing.
+    ["usage", { captures: 12345 }],
   ];
 
   it.each(TABLES)("cannot read, change or delete %s through the database API", async (table, change) => {

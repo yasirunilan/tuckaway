@@ -80,6 +80,26 @@ describe("waiting for Tuckaway's own sign-in email", () => {
     expect(fake.slept).toHaveLength(17);
   });
 
+  // A made-up limit, with emails of half a second and the real pause: the
+  // second email ends at 4 seconds, and the next would start at 7.
+  const askedBefore = async (limitMs: number) => {
+    const fake = service([DEFAULT, DEFAULT, DEFAULT, OWN]);
+    await expect(waitForOwnEmail(fake.ask, SUBJECT, { limitMs, now: fake.now, sleep: fake.sleep })).rejects.toThrow("asked it for 2 code emails");
+    return fake;
+  };
+
+  it("never pauses into the limit: it stops once the next email would start after it, not once the limit has passed", async () => {
+    const fake = await askedBefore(5_000);
+    expect(fake.askedAt).toEqual([0, 500 + GAP_MS]);
+    expect(fake.now()).toBe(2 * 500 + GAP_MS);
+  });
+
+  it("starts no email at the limit itself", async () => {
+    const fake = await askedBefore(2 * 500 + 2 * GAP_MS);
+    expect(fake.askedAt).toEqual([0, 500 + GAP_MS]);
+    expect(fake.slept).toEqual([GAP_MS]);
+  });
+
   it("stops after one email when the next would start after the limit", async () => {
     const fake = service([DEFAULT, OWN], LIMIT_MS);
     await expect(waitForOwnEmail(fake.ask, SUBJECT, { now: fake.now, sleep: fake.sleep })).rejects.toThrow("asked it for 1 code email: 1 came with");
@@ -112,7 +132,7 @@ describe("what the message says was seen", () => {
 describe("telling Tuckaway's own sign-in email from another", () => {
   // The text the mail catcher shows for Tuckaway's own: the code one digit at
   // a time, joined by zero-width non-joiners (tests/db/auth.test.ts).
-  const code = "0123456789".split("").join("‌");
+  const code = "0123456789".split("").join("\u200C");
   const own = { subject: SUBJECT, text: `Your Tuckaway sign-in code is\n\n${code}\n\nIt works once and expires 10 minutes after it was sent.` };
   const fallback = { subject: "Your sign-in link", text: "Your sign-in link\n\nFollow the link below to sign in. This link expires shortly and can only be used once.\n\nSign in" };
 
@@ -128,6 +148,12 @@ describe("telling Tuckaway's own sign-in email from another", () => {
     expect(seenIn({ subject: SUBJECT, text: fallback.text }, SUBJECT)).toEqual({ kind: "other", subject: SUBJECT, code: false });
     expect(seenIn({ ...own, subject: "Your sign-in link" }, SUBJECT)).toEqual({ kind: "other", subject: "Your sign-in link", code: true });
   });
+
+  it("takes the subject exactly as supabase/config.toml writes it, case and all", () => {
+    for (const subject of [SUBJECT.toUpperCase(), SUBJECT.toLowerCase()]) {
+      expect(seenIn({ ...own, subject }, SUBJECT)).toEqual({ kind: "other", subject, code: true });
+    }
+  });
 });
 
 describe("the subject the check waits for", () => {
@@ -135,14 +161,33 @@ describe("the subject the check waits for", () => {
     expect(ownSubject()).toBe(SUBJECT);
   });
 
-  it("stops the run when supabase/config.toml gives it none", () => {
+  /** `ownSubject` read from a supabase/config.toml that holds `toml`. */
+  function subjectIn(toml: string): string {
     const root = mkdtempSync(path.join(tmpdir(), "own-sign-in-email-"));
     try {
       mkdirSync(path.join(root, "supabase"));
-      writeFileSync(path.join(root, "supabase", "config.toml"), '[auth.email.template.magic_link]\ncontent_path = "./supabase/templates/magic_link.html"\n');
-      expect(() => ownSubject(root)).toThrow("supabase/config.toml gives the sign-in email, [auth.email.template.magic_link], no subject.");
+      writeFileSync(path.join(root, "supabase", "config.toml"), toml);
+      return ownSubject(root);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  }
+
+  it("stops the run when supabase/config.toml gives it none", () => {
+    expect(() => subjectIn('[auth.email.template.magic_link]\ncontent_path = "./supabase/templates/magic_link.html"\n')).toThrow(
+      "supabase/config.toml gives the sign-in email, [auth.email.template.magic_link], no subject.",
+    );
+  });
+
+  it("stops the run when the subject is empty", () => {
+    expect(() => subjectIn('[auth.email.template.magic_link]\nsubject = ""\ncontent_path = "./supabase/templates/magic_link.html"\n')).toThrow(
+      "supabase/config.toml gives the sign-in email, [auth.email.template.magic_link], no subject.",
+    );
+  });
+
+  it("is the sign-in code email's, not another email's: each template here has a subject of its own", () => {
+    const templates = ["invite", "confirmation", "recovery", "magic_link", "email_change", "reauthentication"];
+    const toml = templates.map((name) => `[auth.email.template.${name}]\nsubject = "The ${name} email"\n`).join("\n");
+    expect(subjectIn(toml)).toBe("The magic_link email");
   });
 });

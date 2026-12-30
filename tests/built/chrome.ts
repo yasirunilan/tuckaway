@@ -438,11 +438,12 @@ export type ChromeTab = {
    * second more. With `watchLate`, which only the page check passes, it
    * watches the page for a violation instead, until the first one or a
    * deadline (`afterLoad`). `then` (an expression) is run in the page once
-   * it is ready, before that: the check's own test causes a late violation
-   * with it. Also where the tab is then (`pathname`, `origin`), and what
-   * answered the load itself (`answer`).
+   * it is ready, before its requests have settled; `onceSettled` (another)
+   * once they have, just before that last wait: the check's own test causes
+   * a late violation with it (USE-259). Also where the tab is then
+   * (`pathname`, `origin`), and what answered the load itself (`answer`).
    */
-  open: (url: string, options?: { until?: string; then?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string; origin: string; answer: DocumentAnswer | null }>;
+  open: (url: string, options?: { until?: string; then?: string; onceSettled?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string; origin: string; answer: DocumentAnswer | null }>;
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
   /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
@@ -858,6 +859,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         if (options.then) await evaluate(options.then);
         // Network idle is a bound on the wait, not a condition of the page.
         await pipe.waitFor(`network idle for ${url}`, ofThisLoad("networkIdle"), since, IDLE_MS).catch(() => {});
+        if (options.onceSettled) await evaluate(options.onceSettled);
         // The page check watches until the first violation or the deadline:
         // a fixed half second could miss a later one, a false pass (USE-200).
         const wait = afterLoad(options);
