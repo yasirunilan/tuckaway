@@ -171,10 +171,15 @@ export const ITEM_OBJECT_TABLES = {
 };
 
 export class Refused extends Error {
-  /** @param {string} code @param {string} message */
-  constructor(code, message) {
+  /**
+   * `facts` says the same as the message, for a caller that acts on it: which
+   * key a snapshot needs, which snapshot passes.
+   * @param {string} code @param {string} message @param {Record<string, unknown>} [facts]
+   */
+  constructor(code, message, facts = {}) {
     super(message);
     this.code = code;
+    this.facts = facts;
   }
 }
 
@@ -1370,6 +1375,60 @@ async function askHidden(question, notTerminal, input, output) {
   });
 }
 
+/**
+ * A restore in three steps (USE-410), which a restore with flags and one that
+ * asks for each value both go through. This is the first, steps 1 and 2's
+ * snapshots: the one restored, and the one deletions are taken from. Every
+ * line it logs is a stamp, a count or a fixed word.
+ */
+export async function openBackup({ reader, identities, mainKeys, at, deletionsFrom: from, limits = SNAPSHOT_LIMITS, log }) {
+  const { stamp, snapshot, failed, snapshots } = await openSnapshot({ reader, identities, mainKeys, at, limits });
+  log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
+  if (failed.length > 0) log(warning(stamp, failed));
+  const deletionsFrom = await openDeletions({ reader, identities, mainKeys, snapshots, restored: { stamp, snapshot }, from, limits });
+  // Said whenever it can change what is loaded: from a later snapshot, or the one the owner named.
+  const named = deletionsFrom.stamp !== stamp || from !== undefined;
+  if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
+  if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
+  return { stamp, snapshot, snapshots, deletionsFrom, named };
+}
+
+/** The second step: the target's checks, and steps 3 to 5, all before anything is loaded. */
+export async function makeReady({ reader, identities, mainKeys, backup, target, log }) {
+  const columns = await target.check(backup.snapshot);
+  const prepared = await prepare({ reader, identities, snapshot: backup.snapshot, mainKeys, deletionsFrom: backup.deletionsFrom });
+  log("Main-key check passed. Row checks passed.");
+  await target.fits(prepared, columns);
+  return { columns, prepared };
+}
+
+/** What --check prints instead of the third step. Answers the exit code. */
+export function reportCheck({ backup, prepared, log }) {
+  log(countsLine("Would load", prepared, backup.snapshot, backup.named));
+  if (prepared.bad.length > 0) log(`Missing or bad objects (${prepared.bad.length}):\n${prepared.bad.join("\n")}`);
+  log("Check only: nothing was loaded, and the images were not checked.");
+  return prepared.bad.length > 0 ? 2 : 0;
+}
+
+/** The third step, the only one that writes: steps 6 to 9. Answers the exit code. */
+export async function loadBackup({ reader, identities, backup, columns, prepared, target, openUpload, log }) {
+  const after = await target.load(prepared, columns);
+  log(countsLine("Loaded", prepared, backup.snapshot, backup.named));
+  log(`Capture tokens revoked: ${after.tokens}. Jobs put back in the queue: ${after.jobs}. Clean-ups put back: ${after.cleanups}.`);
+
+  const images = await uploadImages({ reader, identities, prepared, upload: openUpload() });
+  log(`Images: ${images.restored} of ${images.wanted} restored.`);
+
+  const bad = [...prepared.bad, ...images.bad];
+  if (bad.length > 0) {
+    log(`Missing or bad objects (${bad.length}):\n${bad.join("\n")}`);
+    log("Result: incomplete.");
+    return 2;
+  }
+  log("Result: complete.");
+  return 0;
+}
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const {
     env = process.env,
@@ -1422,42 +1481,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
-    const { stamp, snapshot, failed, snapshots } = await openSnapshot({ reader, identities, mainKeys, at: options.at, limits });
-    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
-    if (failed.length > 0) log(warning(stamp, failed));
-    const deletionsFrom = await openDeletions({ reader, identities, mainKeys, snapshots, restored: { stamp, snapshot }, from: options.deletionsFrom, limits });
-    // Said whenever it can change what is loaded: from a later snapshot, or the one the owner named.
-    const named = deletionsFrom.stamp !== stamp || options.deletionsFrom !== undefined;
-    if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
-    if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
+    const backup = await openBackup({ reader, identities, mainKeys, at: options.at, deletionsFrom: options.deletionsFrom, limits, log });
     opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null, password);
-    const columns = await opened.check(snapshot);
-
-    const prepared = await prepare({ reader, identities, snapshot, mainKeys, deletionsFrom });
-    log("Main-key check passed. Row checks passed.");
-    await opened.fits(prepared, columns);
-    if (options.check) {
-      log(countsLine("Would load", prepared, snapshot, named));
-      if (prepared.bad.length > 0) log(`Missing or bad objects (${prepared.bad.length}):\n${prepared.bad.join("\n")}`);
-      log("Check only: nothing was loaded, and the images were not checked.");
-      return prepared.bad.length > 0 ? 2 : 0;
-    }
+    const { columns, prepared } = await makeReady({ reader, identities, mainKeys, backup, target: opened, log });
+    if (options.check) return reportCheck({ backup, prepared, log });
     loading = true;
-    const after = await opened.load(prepared, columns);
-    log(countsLine("Loaded", prepared, snapshot, named));
-    log(`Capture tokens revoked: ${after.tokens}. Jobs put back in the queue: ${after.jobs}. Clean-ups put back: ${after.cleanups}.`);
-
-    const images = await uploadImages({ reader, identities, prepared, upload: uploader(api, secretKey) });
-    log(`Images: ${images.restored} of ${images.wanted} restored.`);
-
-    const bad = [...prepared.bad, ...images.bad];
-    if (bad.length > 0) {
-      log(`Missing or bad objects (${bad.length}):\n${bad.join("\n")}`);
-      log("Result: incomplete.");
-      return 2;
-    }
-    log("Result: complete.");
-    return 0;
+    return await loadBackup({ reader, identities, backup, columns, prepared, target: opened, openUpload: () => uploader(api, secretKey), log });
   } catch (caught) {
     if (caught instanceof Refused) error(caught.message);
     // A database's or library's message can hold row data: never printed.
