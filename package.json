@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "node scripts/build-share-worker.mjs development && next dev -H 127.0.0.1",
+    "build": "node scripts/build-share-worker.mjs production && next build",
+    "start": "next start -H 127.0.0.1",
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run --project unit --project page --project unit-utc-12 --project page-utc-12 --project unit-utc+14 --project page-utc+14",
@@ -23,11 +23,11 @@
     "review-code:new": "node scripts/review-code-new.mjs",
     "worker:run": "node --env-file=.env.local scripts/worker-run.mjs",
     "check:live": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/check-live.mjs",
-    "backup:restore": "node scripts/backup-restore.mjs",
+    "backup:restore": "node scripts/restore-questions.mjs",
     "backup:drill": "node scripts/backup-drill.mjs",
     "android:permissions": "node scripts/android-permissions.mjs",
     "hosted:auth": "node scripts/hosted-auth.mjs",
-    "check": "pnpm lint && pnpm typecheck && pnpm test"
+    "check": "node scripts/build-share-worker.mjs production --if-missing && pnpm lint && pnpm typecheck && pnpm test"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.127",
@@ -57,6 +57,7 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "happy-dom": "^21.0.4",
+    "rolldown": "1.3.4",
     "supabase": "3.7.0",
     "tailwindcss": "4.3.5",
     "typescript": "^6",

@@ -37,18 +37,22 @@ export const INSTALL_SECTION_ID = "save-from-other-apps";
 
 /**
  * Where the page is open, or null on the server and in the first render.
- * `install` opens Chrome's own prompt, when Chrome offers it.
+ * `install` opens Chrome's own prompt, when Chrome offers it, and first puts
+ * focus on `heading`, the one above the button.
  */
-export function useInstallPlace(): { place: InstallPlace | null; install(): Promise<void> } {
+export function useInstallPlace(): { place: InstallPlace | null; install(heading: HTMLElement | null): Promise<void> } {
   const where = useDevice();
   const events = useSyncExternalStore(installEvents.subscribe, installEvents.get, () => NO_EVENTS);
   const place = where ? installPlace({ ...where, promptAvailable: events.prompt !== null, justInstalled: events.justInstalled }) : null;
   return { place, install };
 }
 
-async function install() {
+async function install(heading: HTMLElement | null) {
   const prompt = installEvents.get().prompt;
   if (!prompt) return;
+  // Before the prompt opens, and before the button goes with the offer: the
+  // heading stays, whatever the person answers (USE-399).
+  heading?.focus({ preventScroll: true });
   installEvents.used();
   await prompt.prompt().catch(() => {});
 }
@@ -65,11 +69,12 @@ export function useFocusWhenInstalled<T extends HTMLElement>(place: InstallPlace
 /** Settings: "Save from other apps". */
 export function InstallSection() {
   const { place, install } = useInstallPlace();
+  const heading = useRef<HTMLHeadingElement>(null);
   const paragraph = useFocusWhenInstalled<HTMLParagraphElement>(place);
 
   return (
     <section id={INSTALL_SECTION_ID} aria-labelledby="install-heading" className={`scroll-mt-4 ${SECTION}`}>
-      <h2 id="install-heading" className={SECTION_HEADING}>
+      <h2 ref={heading} id="install-heading" tabIndex={-1} className={`outline-none ${SECTION_HEADING}`}>
         Save from other apps
       </h2>
       <div className="px-4 md:px-0">
@@ -79,7 +84,7 @@ export function InstallSection() {
           </p>
         ) : null}
         {place === "prompt" ? (
-          <Button variant="outlined" onClick={() => void install()} className="mt-4 flex items-center justify-center gap-2 md:w-auto! md:px-5">
+          <Button variant="outlined" onClick={() => void install(heading.current)} className="mt-4 flex items-center justify-center gap-2 md:w-auto! md:px-5">
             <PhoneIcon size={20} />
             Install Tuckaway
           </Button>

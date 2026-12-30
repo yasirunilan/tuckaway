@@ -11,9 +11,12 @@ import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
+import { focusWhenDrawn, focusWhenGone } from "../../../../tests/focus-when-gone";
+import { renderKept } from "../../../../tests/kept-page";
 import { SaveProvider } from "../save-provider";
 import { WhenCurrent } from "../top-bar-actions";
 import { gaveWayText, ImportScreen } from "./import-screen";
+import { FailureList } from "./parts";
 
 // The import page on a page that is left and shown again (USE-149). The
 // router keeps a page that is left hidden in <Activity>, and shows the same
@@ -1894,7 +1897,7 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     expect(line.closest('[role="alert"]')).not.toBeNull();
   }
 
-  it("Import: B34 under the chosen images, which stay chosen; a plain 503 keeps today's words", async () => {
+  it("Import: B34 under the chosen images, which stay chosen; a plain 503 keeps today's words, and too many imports has its own", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     let start = () => sessionBusyResponse();
     vi.stubGlobal(
@@ -1922,6 +1925,16 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     expect(screen.queryByText(BUSY_IMPORT_START_TEXT)).toBeNull();
     expect(screen.getByText("Couldn't start the import. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
     expect(button("Import 3 images")).toBeTruthy();
+
+    // USE-395: too many started. Nothing is imported, and the images stay chosen.
+    start = () => Response.json({ error: "import_limit" }, { status: 429 });
+    await user.click(button("Import 3 images"));
+    await settle();
+    const line = screen.getByText("Couldn't start the import. Too many were started in the last 8 days. Try again in about a week.").closest("p")!;
+    expect(line.className).toContain("text-danger");
+    expect(line.closest('[role="alert"]')!.textContent).toBe(line.textContent);
+    expect(button("Import 3 images")).toBeTruthy();
+    expect(saves).toHaveLength(0);
   });
 
   it("the setting for new items: B35 in place of the choice, with Try again; another failure keeps today's words", async () => {
@@ -1943,5 +1956,193 @@ describe("the import page while Tuckaway is busy (USE-226)", () => {
     await settle();
     expect(screen.queryByText(BUSY_IMPORT_SETTING_TEXT)).toBeNull();
     expect(screen.getByText("Couldn't load your setting for new items. Check your connection and try again.").closest('[role="alert"]')).not.toBeNull();
+  });
+});
+
+// USE-250, docs/DESIGN.md, Components: "Try again" for the setting stays,
+// marked busy, while the setting is read. What takes its place then takes
+// focus too, in the same task, unless focus was moved elsewhere meanwhile.
+describe('"Try again" for the setting for new items, and where focus goes (USE-250)', () => {
+  /** Pressed, with the setting's answer waiting for the test. */
+  async function pressed() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    let answer!: (result: unknown) => void;
+    settingsServer.get.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(createElement(SaveProvider, null, createElement(ImportScreen, { owner: OWNER, skipAiByDefault: null, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null })));
+    await settle();
+    const tryAgain = button("Try again");
+    await user.click(tryAgain);
+    expect(document.activeElement).toBe(tryAgain);
+    expect(tryAgain.getAttribute("aria-disabled")).toBe("true");
+    return { tryAgain, answer: (result: unknown) => () => answer(result) };
+  }
+
+  it("goes to the switch, in the task that draws it", async () => {
+    const { tryAgain, answer } = await pressed();
+    const focused = await focusWhenGone(tryAgain, answer({ ok: true, value: false }));
+    expect(focused).toBe(screen.getByRole("switch"));
+    expect(document.activeElement).toBe(screen.getByRole("switch"));
+  });
+
+  it('goes to "Sign in again" when signed out, outside the alert', async () => {
+    const { tryAgain, answer } = await pressed();
+    const focused = await focusWhenGone(tryAgain, answer({ ok: false, error: "signed_out" }));
+    const link = screen.getByRole("link", { name: "Sign in again" });
+    expect(focused).toBe(link);
+    expect(document.activeElement).toBe(link);
+    const alert = screen.getByText("You've been signed out. Sign in again to continue.").closest('[role="alert"]')!;
+    expect(alert.contains(link)).toBe(false);
+  });
+
+  it.each(["failed", "session_busy"])("stays on it after another answer that reads nothing: %s", async (error) => {
+    const { tryAgain, answer } = await pressed();
+    act(answer({ ok: false, error }));
+    await settle();
+    expect(button("Try again")).toBe(tryAgain);
+    expect(tryAgain.hasAttribute("aria-disabled")).toBe(false);
+    expect(document.activeElement).toBe(tryAgain);
+  });
+
+  it.each([
+    ["the setting", { ok: true, value: false }],
+    ["signed out", { ok: false, error: "signed_out" }],
+  ])("stays where it was moved while it read, when the answer is %s", async (_name, result) => {
+    const { tryAgain, answer } = await pressed();
+    // The page has no other control yet: this one stands for the top bar's "Back".
+    const elsewhere = document.createElement("button");
+    document.body.append(elsewhere);
+    try {
+      act(() => elsewhere.focus());
+      const focused = await focusWhenGone(tryAgain, answer(result));
+      expect(focused).toBe(elsewhere);
+      expect(document.activeElement).toBe(elsewhere);
+    } finally {
+      elsewhere.remove();
+    }
+  });
+});
+
+// USE-251, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+// draws the change. The button that was pressed goes with that task, or the
+// page it was on does, so a moment later is a moment on the page itself.
+describe("the import page moves focus in the task that draws the change (USE-251)", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  const setUp = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  /** Whether the page is shown, as the router shows and hides it. */
+  const shown = () => document.querySelector<HTMLElement>("#tab-current")!.style.display !== "none";
+
+  /** The page as it was left, shown again. */
+  async function shownAgain(show: ReturnType<typeof renderKept>) {
+    act(() => show("hidden"));
+    await settle();
+    expect(shown()).toBe(false);
+    // As a browser leaves it once the control that led away is hidden.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    return focusWhenDrawn(shown, () => show("visible"));
+  }
+
+  async function chosen(user: User) {
+    const show = renderKept(page);
+    await settle();
+    await user.upload(picker(), shots());
+    await settle();
+    return show;
+  }
+
+  it("to the import's heading, as Import 3 images goes", async () => {
+    const user = setUp();
+    let start!: () => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (start = () => resolve(Response.json({ skipAi: true }, { status: 201 }))))));
+    prepare.answer = () => new Promise<PreparedImage>(() => {});
+    await chosen(user);
+    await user.click(button("Import 3 images"));
+    await settle();
+    const pressed = button("Starting…");
+    expect(document.activeElement).toBe(pressed);
+    const focused = await focusWhenGone(pressed, start);
+    expect(focused).toBe(h1());
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("to the heading of another tab's import, as Import 3 images goes", async () => {
+    const user = setUp();
+    const network = serverStarts();
+    await chosen(user);
+    recordOfShots();
+    reading.hold = true;
+    await user.click(button("Import 3 images"));
+    await settle();
+    const pressed = button("Starting…");
+    const focused = await focusWhenGone(pressed, () => reading.waiting.splice(0).forEach((read) => read()));
+    expect(heading()).toBe("Continue your last import");
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("to the heading, as Import more goes, and it stays there once the device's record is read", async () => {
+    const user = setUp();
+    prepare.answer = async () => ready;
+    render(page("visible"));
+    await settle();
+    await importShots(user);
+    for (let n = 0; n < 3; n++) await answer(SAVED);
+    const more = button("Import more");
+    act(() => more.focus());
+    dropping.hold = true;
+    reading.hold = true;
+    act(() => more.click());
+    await settle();
+    expect(more.isConnected).toBe(true);
+    const focused = await focusWhenGone(more, () => dropping.waiting.splice(0).forEach((drop) => drop()));
+    expect(heading()).toBe("Import screenshots");
+    expect(focused).toBe(h1());
+    // The button that chooses images comes once the record is read.
+    expect(screen.queryByRole("button", { name: "Choose images" })).toBeNull();
+    await act(async () => reading.waiting.splice(0).forEach((read) => read()));
+    await settle();
+    expect(button("Choose images")).toBeTruthy();
+    expect(document.activeElement).toBe(h1());
+  });
+
+  it("to the heading, shown again on Start", async () => {
+    const show = renderKept(page);
+    await settle();
+    expect(await shownAgain(show)).toBe(h1());
+    expect(heading()).toBe("Import screenshots");
+  });
+
+  it("to the heading, shown again with images chosen", async () => {
+    const show = await chosen(setUp());
+    expect(await shownAgain(show)).toBe(h1());
+    expect(screen.getByText("3 images chosen")).toBeTruthy();
+  });
+
+  it("to the heading, shown again on a kept import", async () => {
+    const user = setUp();
+    serverStarts();
+    prepare.answer = () => new Promise<PreparedImage>(() => {});
+    const show = await chosen(user);
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(await shownAgain(show)).toBe(h1());
+    await settle();
+    expect(heading()).toBe("Import paused");
+  });
+});
+
+// The file list's "Show all" (USE-251). React runs what follows a press
+// before the press's own task ends, so focus is on time without more.
+describe('"Show all" files that couldn\'t be imported', () => {
+  it("has focus on the first new row by the end of the task that takes the button away", async () => {
+    const rows = Array.from({ length: 60 }, (_, index) => ({ index, name: `made-up-${index + 1}.heic`, reason: "unsupported_type" as const }));
+    render(createElement(FailureList, { id: "import-permanent", label: "Can't be imported", rows, showAllName: "that can't be imported" }));
+    const all = screen.getByRole("button", { name: /^Show all 60/ });
+    all.focus();
+    const focused = await focusWhenGone(all, () => all.click());
+    expect(focused).toBe(screen.getAllByRole("listitem")[50]);
+    expect(focused?.textContent).toContain("made-up-51.heic");
+    expect(document.activeElement).toBe(focused);
   });
 });

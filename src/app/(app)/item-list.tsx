@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon } from "@/components/icons";
 import type { PlayTestLinks } from "@/lib/android/play-test";
@@ -15,13 +16,14 @@ import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import { arrivalsOf, sameIds } from "@/lib/items/arrivals";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { fetchAgain, fetchMore, type LoadedPage } from "@/lib/items/client";
-import { keepHome, keptHome, noteHomeSearch, type Around } from "@/lib/items/kept-home";
-import { appendPage, listFor, rowsOf, setMore, startList, withFirstPage, type ListState } from "@/lib/items/list-state";
+import { keepHome, keptHome, noteHomeLeft, noteHomeSearch, type Around } from "@/lib/items/kept-home";
+import { appendPage, listFor, rowsOf, setMore, startList, turnAway, withFirstPage, type ListState } from "@/lib/items/list-state";
 import { clearDeletedNotice, deletedNoticeFor, itemPath, newToHome, noteDrawn, noteHomeRead, openedToKeep, seenBefore, seenFor, watchSeen, type SeenRow } from "@/lib/items/opened";
 import type { ItemsPage, ListItem } from "@/lib/items/summary";
-import { itemDataText } from "@/lib/limits/slow-down";
+import { itemDataText, type SlowDown } from "@/lib/limits/slow-down";
 import { addedFor } from "@/lib/save/state";
 import { SEARCHING_LABEL, type KeptSearch, type SearchState } from "@/lib/search/state";
+import { isNothingKept } from "@/lib/share/kept";
 
 import { floatingSaveRoomKept } from "./add-control";
 import { AllowanceNotice, ImagesPaused } from "./allowance-notice";
@@ -29,8 +31,11 @@ import { PausedNotice, ReadingPaused } from "./budget-notice";
 import { ImportRow } from "./import-row";
 import { DeletedLine, ItemRow, RETURN_FOCUS_FALLBACK, SectionLabel, useClearDeletedOnLeave, useReturnFocus, useSeen } from "./item-row";
 import { KeepFocusClearOfSave } from "./keep-focus-clear";
+import { useHomeShares } from "./kept-shares";
+import { focusStillOn } from "./line-focus";
 import { ListSkeleton } from "./list-skeleton";
 import { useRegion } from "./live-region";
+import { NotSavedYet } from "./not-saved-yet";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
 import { RowDeletes, useCloseRows } from "./row-delete";
@@ -39,6 +44,7 @@ import { SearchArea } from "./search";
 import { useSheetOverHome } from "./sheet-over-home";
 import { SlowDownLine } from "./slow-down-line";
 import { StaleNotice } from "./stale-notice";
+import { TurnedAwayLine, useSayTurnedAway } from "./turned-away";
 import { useWaitingRows } from "./waiting-rows";
 import { WaysToSave } from "./ways-to-save";
 
@@ -98,12 +104,23 @@ function useArrivals(items: readonly ListItem[]): ReadonlySet<string> {
 /** What the guide's AI note says when the server sent nothing for it, as in tests: the setting not known, no policy link. */
 const UNKNOWN_GUIDE: AiNoteFacts = { skipAi: null, searchSendsQueries: false, privacyUrl: null };
 
+type EmptyStateProps = {
+  owner: string;
+  guide: AiNoteFacts;
+  reviewAccount?: boolean;
+  /** Shares this phone keeps, or null for none (USE-402). */
+  shares: Pick<ComponentProps<typeof NotSavedYet>, "shares" | "now" | "timeZone" | "onDismiss"> | null;
+  /** Home's read was turned away: something may be saved after all (USE-303). */
+  turnedAway: SlowDown | null;
+  onTurnedAwaySeen: ComponentProps<typeof TurnedAwayLine>["onSeen"];
+};
+
 /**
  * Home with nothing in it: the guide (USE-107), whenever the library is
  * empty, for a new account and after the last item is deleted alike. Nothing
  * is stored to know whether it was seen.
  */
-function EmptyState({ owner, guide, reviewAccount = false }: { owner: string; guide: AiNoteFacts; reviewAccount?: boolean }) {
+function EmptyState({ owner, guide, reviewAccount = false, shares, turnedAway, onTurnedAwaySeen }: EmptyStateProps) {
   // The same test DeletedLine draws its line by, on the server and in the browser.
   const deleted = useSyncExternalStore(
     watchSeen,
@@ -116,8 +133,11 @@ function EmptyState({ owner, guide, reviewAccount = false }: { owner: string; gu
       <DeletedLine owner={owner} className="px-6 pt-6 md:px-0" />
       {/* The shared review account's notice (USE-110), as on a list: 24px below the top bar, or 16px below "Item deleted.". */}
       {reviewAccount ? <ReviewNotice className={`px-6 md:px-0 ${deleted ? "pt-4" : "pt-6"}`} /> : null}
-      {/* 40px below the top bar, or 24px below "Item deleted." or the review notice. The bottom space keeps the floating Save button off the last button. */}
-      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount ? "pt-6" : "pt-10"}`}>
+      {/* 24px below the top bar, or 16px below what is above it, as is the next line. */}
+      {shares ? <NotSavedYet {...shares} overGuide className={`px-6 md:px-0 ${deleted || reviewAccount ? "pt-4" : "pt-6"}`} /> : null}
+      {turnedAway ? <TurnedAwayLine key={turnedAway.at} slowDown={turnedAway} onSeen={onTurnedAwaySeen} className={`px-6 md:px-0 ${deleted || reviewAccount || shares ? "pt-4" : "pt-6"}`} /> : null}
+      {/* 40px below the top bar, or 24px below any of the lines above. The bottom space keeps the floating Save button off the last button. */}
+      <section className={`px-6 pb-24 md:px-0 md:pb-10 ${deleted || reviewAccount || shares || turnedAway ? "pt-6" : "pt-10"}`}>
         {/* Focused, without an outline, when the last row was deleted and nothing else is left to focus. */}
         <h2 {...{ [RETURN_FOCUS_FALLBACK]: "" }} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
           Save your first item
@@ -176,6 +196,14 @@ export function ItemList(props: ItemListProps) {
 }
 
 /**
+ * Reads home's list again and resolves once that is over. What `withAnswer`
+ * gives back is called as the answer is taken, or as there is none, so that
+ * both are drawn at once; not once home is left. `broughtBack`: the browser
+ * itself has just brought home back, with its whole document.
+ */
+type ReadList = (withAnswer: () => Promise<() => void>, broughtBack?: boolean) => Promise<void>;
+
+/**
  * Asks the server for what is saved now when home is shown again with
  * `held`, and hands it to `onPage`. True while it waits for the answer.
  *
@@ -186,14 +214,21 @@ export function ItemList(props: ItemListProps) {
  * before (`newToHome`): it starts from the list it held (USE-193), and asks
  * too. A link to home brings a newer page with it (`serverNow`), and then
  * nothing is asked. A home that the browser
- * itself kept, with its whole document, asks too. With no answer, or a
- * refusal, home stays as it is. `onPage` is handed the rows saved in this
+ * itself kept, with its whole document, asks too, once `readList` tells
+ * that it is back (`useHomeShares`). With no answer, when
+ * Tuckaway is busy or when signed out, home stays as it is; `onTurnedAway`
+ * hears a refusal for the account's request limits (USE-303). `onPage` is handed the rows saved in this
  * visit as they were when home asked: the server had those that it had
  * stored by then. And what the item page had seen by then, which the answer
  * is newer than, and the item the person opened, when this is the Back from
  * it (USE-161). `onRead` hears when it asks, and the page when the answer
  * comes, or null when none was taken: home's asks about its waiting rows wait
  * for it (USE-336).
+ *
+ * `readList` also asks once more while home is shown, for shares that the
+ * share worker has saved (USE-402), after an ask that is still out: the answer
+ * to that one can be from before the save, and must not come last. It is no
+ * answer that home waits for: `asking` stays as it is.
  */
 function useFirstPageAgain(
   owner: string,
@@ -201,19 +236,21 @@ function useFirstPageAgain(
   held: ListState,
   added: readonly ListItem[],
   onPage: (page: LoadedPage, saved: readonly ListItem[], seen: ReadonlyMap<string, SeenRow>, opened: string | null) => void,
+  onTurnedAway: (slowDown: SlowDown) => void,
   onRead: { started(): void; settled(page: LoadedPage | null): void },
-): boolean {
+): { asking: boolean; readList: ReadList } {
   const { dispatch } = useSave();
   const [asking, setAsking] = useState(false);
-  const latest = useRef({ held, added, onPage, onRead });
+  const latest = useRef({ held, added, onPage, onTurnedAway, onRead });
   useLayoutEffect(() => {
-    latest.current = { held, added, onPage, onRead };
+    latest.current = { held, added, onPage, onTurnedAway, onRead };
   });
 
+  const again = useRef<ReadList | null>(null);
   useLayoutEffect(() => {
     let current = true;
-    async function ask() {
-      setAsking(true);
+    async function ask(asShown: boolean, withAnswer?: Parameters<ReadList>[0]) {
+      if (asShown) setAsking(true);
       latest.current.onRead.started();
       const saved = latest.current.added;
       // The answer is newer than what the item page has seen so far, but not
@@ -229,33 +266,46 @@ function useFirstPageAgain(
       // Taken or not, this was the answer to the Back from the item: a later
       // Back, as from another page, keeps its row no longer.
       if (opened) noteHomeRead(opened.shown);
+      const drawWith = withAnswer ? await withAnswer() : null;
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
-      setAsking(false);
+      if (asShown) setAsking(false);
+      drawWith?.();
       const taken = page !== null && typeof page === "object" && "items" in page ? page : null;
       // The page is taken down for another account: nothing more is asked.
       if (page === "account_changed") return dispatch({ type: "account_changed" });
       if (taken) latest.current.onPage(taken, saved, seen, opened?.id ?? null);
+      if (page !== null && typeof page === "object" && "slowDown" in page) latest.current.onTurnedAway(page.slowDown);
       latest.current.onRead.settled(taken);
     }
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) void ask();
+    // The asks that are out.
+    let out: Promise<unknown> = Promise.resolve();
+    const askAsShown = (withAnswer?: Parameters<ReadList>[0]) => {
+      const next = ask(true, withAnswer);
+      out = Promise.allSettled([out, next]);
+      return next;
+    };
+    again.current = async (withAnswer, broughtBack = false) => {
+      if (broughtBack) return askAsShown(withAnswer);
+      const next = out.then(() => (current ? ask(false, withAnswer) : undefined));
+      out = next.catch(() => {});
+      await next;
     };
 
     if (newToHome(owner, serverNow)) {
       noteDrawn(owner, serverNow);
       // Home was read for a link: a later Back keeps the opened row no longer (USE-161).
       noteHomeRead();
-    } else void ask();
-    window.addEventListener("pageshow", onPageShow);
+    } else void askAsShown();
     return () => {
       current = false;
+      again.current = null;
       setAsking(false);
-      window.removeEventListener("pageshow", onPageShow);
     };
   }, [owner, serverNow, dispatch]);
 
-  return asking;
+  const readList = useCallback<ReadList>(async (withAnswer, broughtBack) => again.current?.(withAnswer, broughtBack), []);
+  return { asking, readList };
 }
 
 /** What came with a page for `owner`. What could not be read stays as `known` has it. */
@@ -307,7 +357,7 @@ function LoadedList({
   // Without the rows of items deleted in this visit.
   const items = useSeen(owner, loaded, older);
   const arrivals = useArrivals(items);
-  // The answers taken as home was shown again: focus that one of them takes away moves at once (USE-188).
+  // The answers to home shown again that changed it: focus that one of them takes away moves at once (USE-188).
   const [answers, setAnswers] = useState(0);
   useClearDeletedOnLeave();
   // The invitation to the Play test (USE-174) keeps the links home was first
@@ -352,10 +402,12 @@ function LoadedList({
   // once the router has let this one go. A layout effect, never during render.
   useLayoutEffect(() => keepHome(owner, list, older, around), [owner, list, older, around]);
   const keepSearch = useCallback((next: KeptSearch) => noteHomeSearch(owner, next), [owner]);
+  const leaveSearch = useCallback((at: number) => noteHomeLeft(owner, at), [owner]);
   // Home's one polite status region, outside the list, so it outlasts the
   // list drawn again or search results in its place (USE-336). It waits while
   // a sheet is open over home, which makes the rest of home inert.
   const [said, say] = useRegion(useSheetOverHome());
+  const sayTurnedAway = useSayTurnedAway(list.turnedAway, say);
   // Home's waiting rows turn into their finished rows by themselves while it
   // is on screen (USE-336). The answers change only what is seen of a row:
   // never the list held, its cursor, or what keeps a row after Back.
@@ -368,14 +420,18 @@ function LoadedList({
     say,
   });
   // Or in answer to this, when home is shown again. The asks about waiting rows wait for it.
-  const asking = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened), {
+  const { asking, readList } = useFirstPageAgain(owner, serverNow, list, added, (page, saved, seen, opened) => takeFirstPage(page, "back", saved, seen, opened), turnedAwayAgain, {
     started: () => watch.readStarted(),
     settled: (page) => watch.pageRead(page ? new Set(page.items.map((item) => item.id)) : null),
   });
+  // Shares this phone keeps to be saved later (USE-402), from the phone and not from the server.
+  const { shares, dismiss } = useHomeShares({ owner, readList, say });
+  const sharesDrawn = isNothingKept(shares) ? null : { shares, now, timeZone, onDismiss: dismiss };
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
-  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
-  useReturnFocus(owner, loaded, answers, skeleton);
+  const empty = items.length === 0 && !importBacklog;
+  const skeleton = empty && asking && loaded.length === 0;
+  useReturnFocus(owner, loaded, answers, skeleton, !empty || skeleton ? null : list.turnedAway ? "under a line" : "alone");
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -396,6 +452,26 @@ function LoadedList({
   // "Show more", what can take its place, and whether it had focus when its
   // last answer came (USE-240).
   const moreButtonRef = useRef<HTMLButtonElement>(null);
+  /** Shown again, home was turned away: its rows stay, and a line says so (USE-303). */
+  function turnedAwayAgain(slowDown: SlowDown) {
+    // The day's line takes "Show more"'s place, and its focus when it has it.
+    // Read as the answer comes: focus anywhere else stays where it is.
+    const button = moreButtonRef.current;
+    if (button !== null && document.activeElement === button) setEndLine({ slowDown, by: "back", takesFocus: true });
+    // The day's line that a press brought while this was asked stays that
+    // press's line, and keeps the focus it took.
+    else if (slowDown.forTheDay) setEndLine((line) => (line?.slowDown.forTheDay ? { ...line, slowDown } : line));
+    setHeld((current) => turnAway(listFor(current, owner, first), owner, slowDown));
+    setAnswers((count) => count + 1);
+  }
+  // The refusal now at the end of the list that came in this showing of home,
+  // to a press or to home's own read. A press's line takes focus if focus was
+  // still on the button, or on nothing, and is said there otherwise
+  // (USE-254). The read's is said by home's region, and takes focus only from
+  // the button it replaces. One from before the list was last shown, by home
+  // or after a search, does neither (USE-303).
+  const [endLine, setEndLine] = useState<EndLine | null>(null);
+  const forgetEndLine = useCallback(() => setEndLine(null), []);
   const signInAgainRef = useRef<HTMLAnchorElement>(null);
   const rowsRef = useRef<HTMLUListElement>(null);
   const moreHadFocus = useRef(false);
@@ -461,6 +537,7 @@ function LoadedList({
     moreHadFocus.current = pressed !== null && document.activeElement === pressed;
     // Read before the answer's line is drawn: a button below the screen isn't under the Save button.
     moreWasShown.current = pressed !== null && partlyOnScreen(pressed);
+    if (page && typeof page === "object" && "slowDown" in page) setEndLine({ slowDown: page.slowDown, by: "press", takesFocus: page.slowDown.forTheDay && focusStillOn(pressed) });
     setHeld((current) => {
       // The list has started over meanwhile: this page does not follow it.
       if (current.nextCursor !== cursor) return current;
@@ -470,9 +547,24 @@ function LoadedList({
     });
   }
 
+  const region = (
+    <p role="status" className="sr-only">
+      {said}
+    </p>
+  );
   // An empty library has nothing to search, and no search box. Imported
   // images still waiting to be read are not nothing: they have their row.
-  if (items.length === 0 && !importBacklog) return skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} />;
+  // When home was turned away, the guide's line is said, and leaves focus
+  // clear of the floating Save button, as the list's does (USE-303).
+  if (empty) {
+    return (
+      <>
+        {skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} shares={sharesDrawn} turnedAway={list.turnedAway} onTurnedAwaySeen={sayTurnedAway} />}
+        <KeepFocusClearOfSave loadingMore={false} />
+        {region}
+      </>
+    );
+  }
 
   // The spacing of the design: 16px under the search box, 20px above
   // "Recent". The image allowance's notice comes first, because it explains
@@ -485,14 +577,18 @@ function LoadedList({
     dataBudget && imagesPaused ? (
       <AllowanceNotice dataBudget={dataBudget} now={now} inBrowser={timeZone === undefined} className={aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} />
     ) : null;
-  // The shared review account's notice (USE-110) comes before both: it
+  // Shares that wait on this phone, and those that weren't saved, come before
+  // both (USE-402): they may ask something of the person.
+  const sharesNotice = sharesDrawn ? <NotSavedYet {...sharesDrawn} className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
+  // The shared review account's notice (USE-110) comes before them all: it
   // never changes during a visit, so the notices that come and go sit below
   // it, and it stays while a search is typed.
-  const reviewNotice = reviewAccount ? <ReviewNotice className={allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
+  const reviewNotice = reviewAccount ? <ReviewNotice className={sharesNotice || allowanceNotice || aiNotice ? "mt-4 px-4 md:px-3" : "mt-4 mb-5 px-4 md:px-3"} /> : null;
   const notice =
-    reviewNotice || allowanceNotice || aiNotice ? (
+    reviewNotice || sharesNotice || allowanceNotice || aiNotice ? (
       <>
         {reviewNotice}
+        {sharesNotice}
         {allowanceNotice}
         {aiNotice}
       </>
@@ -509,6 +605,7 @@ function LoadedList({
           initial={search}
           kept={kept?.search ?? undefined}
           onKeep={keepSearch}
+          onLeave={leaveSearch}
           notice={notice}
           // After the notices, before "Recent" (USE-174).
           invitation={invitationLinks ? <PlayTestInvitation owner={owner} links={invitationLinks} current={playTest} afterNotice={notice !== null} /> : null}
@@ -525,6 +622,9 @@ function LoadedList({
               timeZone={timeZone}
               searching={searching}
               onShowMore={showMore}
+              onTurnedAwaySeen={sayTurnedAway}
+              endLine={endLine !== null && endLine.slowDown === list.more ? endLine : null}
+              onListGone={forgetEndLine}
               moreButtonRef={moreButtonRef}
               signInAgainRef={signInAgainRef}
               rowsRef={rowsRef}
@@ -533,9 +633,7 @@ function LoadedList({
         </SearchArea>
         {/* Drawn again with all of home, so whatever home draws taller above the focused control never leaves it under the floating Save button (USE-297), a row that fills in by itself included (USE-336). */}
         <KeepFocusClearOfSave loadingMore={list.more === "loading"} />
-        <p role="status" className="sr-only">
-          {said}
-        </p>
+        {region}
       </ImagesPaused>
     </ReadingPaused>
   );
@@ -559,11 +657,12 @@ function partlyOnScreen(element: HTMLElement): boolean {
  * scroll nothing, as it has focus already.
  */
 function keepClearOfSave(button: HTMLButtonElement | null) {
-  if (!button || !floatingSaveRoomKept()) return;
-  const focused = document.activeElement;
-  if (focused !== button && focused !== null && focused !== document.body) return;
+  if (!button || !floatingSaveRoomKept() || !focusStillOn(button)) return;
   button.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 }
+
+/** A refusal at the end of the list, what brought it, and whether its line takes "Show more"'s focus with its place. */
+type EndLine = { slowDown: SlowDown; by: "press" | "back"; takesFocus: boolean };
 
 type RecentListProps = {
   list: ListState;
@@ -579,6 +678,12 @@ type RecentListProps = {
   timeZone: string | undefined;
   searching: boolean;
   onShowMore(): void;
+  /** Says the line above the rows the first time it is seen (USE-303). */
+  onTurnedAwaySeen: ComponentProps<typeof TurnedAwayLine>["onSeen"];
+  /** The refusal at the end of the list, or null when it is from before the list was last shown, or there is none. */
+  endLine: EndLine | null;
+  /** The list is no longer shown: search results are, or another page. */
+  onListGone(): void;
   /** For where focus goes when an answer takes "Show more" away (USE-240). */
   moreButtonRef: RefObject<HTMLButtonElement | null>;
   signInAgainRef: RefObject<HTMLAnchorElement | null>;
@@ -586,7 +691,8 @@ type RecentListProps = {
 };
 
 /** The rows of home, under their label. While a search is taking its time, the label says so and the rows stay as they are. */
-function RecentList({ list, items, arrivals, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
+function RecentList({ list, items, arrivals, importBacklog, importPaused, importDays, now, timeZone, searching, onShowMore, onTurnedAwaySeen, endLine, onListGone, moreButtonRef, signInAgainRef, rowsRef }: RecentListProps) {
+  useEffect(() => onListGone, [onListGone]);
   const slowedForTheDay = typeof list.more === "object" && list.more.forTheDay;
   // The line that was above "Try again" when it was pressed keeps its space,
   // unseen and unread, until the answer, so the button doesn't move up under
@@ -596,10 +702,16 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
   if (list.more !== "loading" && list.more !== before) setBefore(list.more);
   const kept = list.more === "loading" && before !== "idle" && before !== "loading" ? before : null;
   const answer = list.more === "idle" || list.more === "loading" ? null : list.more;
+  // With focus the line is read, so it is drawn outside the alert region, which would have it read twice (USE-254).
+  const takesFocus = answer !== null && endLine !== null && endLine.takesFocus;
+  // A refusal that no press brought in this showing of the list isn't said here (USE-303).
+  const quiet = typeof answer === "object" && answer !== null && !takesFocus && endLine?.by !== "press";
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
       <SectionLabel>{searching ? SEARCHING_LABEL : "Recent"}</SectionLabel>
+      {/* What may be missing would be at the top, so the line is above the first row, never with the notices under the search box. */}
+      {list.turnedAway ? <TurnedAwayLine key={list.turnedAway.at} slowDown={list.turnedAway} onSeen={onTurnedAwaySeen} className="px-4 pt-1 pb-3 md:px-3" /> : null}
       <ul ref={rowsRef}>
         {/* Always the first row while any imported image waits to be read. */}
         {importBacklog ? <ImportRow backlog={importBacklog} paused={importPaused} days={importDays} now={now} timeZone={timeZone} /> : null}
@@ -610,14 +722,15 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
       {list.nextCursor ? (
         <div className="px-4 pt-4 md:px-0">
           {/* Always present, so a screen reader announces the failure when it appears. */}
-          <div role="alert" className={`empty:hidden ${list.more === "signed_out" || slowedForTheDay ? "" : "mb-3"}`}>
+          <div role={quiet ? undefined : "alert"} className={`empty:hidden ${list.more === "signed_out" || slowedForTheDay ? "" : "mb-3"}`}>
             {kept ? (
               <div className="invisible">
                 <MoreLine answer={kept} />
               </div>
             ) : null}
-            {answer ? <MoreLine answer={answer} takeFocus /> : null}
+            {answer && !takesFocus ? <MoreLine answer={answer} /> : null}
           </div>
+          {answer && takesFocus ? <MoreLine answer={answer} takeFocus /> : null}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {slowedForTheDay ? null : list.more === "signed_out" ? (
             // A plain link, so the sign-in page loads as a new document.
@@ -650,14 +763,18 @@ function MoreLine({ answer, takeFocus = false }: { answer: Exclude<ListState["mo
     // Tuckaway is busy (USE-162): a notice, never red, and the button stays where focus is.
     return (
       <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-        <ClockIcon className="mt-0.5" />
+        <BesideLine>
+          <ClockIcon />
+        </BesideLine>
         <span>Couldn&apos;t load more. {BUSY_MORE_TEXT}</span>
       </p>
     );
   }
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{answer === "signed_out" ? "You've been signed out. Sign in again to see more." : "Couldn't load more."}</span>
     </p>
   );

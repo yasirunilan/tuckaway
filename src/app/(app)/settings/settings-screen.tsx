@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
 import { hasPolicyLink, NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
@@ -15,6 +16,7 @@ import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
+import { emptyKept, workerHearsOfCookies } from "@/lib/share/sign-out";
 import { callServer } from "@/lib/tokens/call";
 import { createToken, listTokens, revokeToken } from "@/lib/tokens/manage";
 import {
@@ -36,13 +38,15 @@ import type { TokenSummary } from "@/lib/tokens/types";
 import { InstallSection } from "../install-guidance";
 import { ExportSection } from "./export-section";
 import { ImportSection, useUnfinishedImport } from "./import-section";
+import { KeptLine } from "./kept-line";
 import { LimitsLoading, LimitsSection } from "./limits-section";
 import { MetaPart } from "../item-row";
 import { ReviewAccountLine } from "../review-account-line";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
 import { StaleNotice } from "../stale-notice";
-import { ErrorLine, SignedOut } from "./messages";
+import { ErrorLine, SignedOutLine, SignInAgain } from "./messages";
 import { NewItems, NewItemsHeading, SettingLoading } from "./new-items";
 import { SecondStep, SecondStepLoading, type AccountChangedWhat } from "./second-step";
 import { SECTION, SECTION_HEADING } from "./section-styles";
@@ -89,7 +93,7 @@ function PageHeading() {
 function Intro() {
   return (
     <>
-      {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet. */}
+      {/* Focused, without an outline, after "See your capture tokens" in the sign-out-everywhere sheet, and on the review account after "Try again" (USE-250). */}
       <h2 id="tokens-heading" tabIndex={-1} className={`outline-none ${SECTION_HEADING}`}>
         Capture tokens
       </h2>
@@ -110,11 +114,20 @@ function Intro() {
  * works while Tuckaway is busy (USE-162; src/lib/auth/sign-out.ts). It also
  * deletes this device's import records, whoever's (threat 106; the
  * coordinator's decision of 6 Dec 2026): file names can say something
- * private, and the next person to use the browser is not the owner. The
- * sign-in page clears them again on the route's marker, in case the page
- * unloads before this clear is done.
+ * private, and the next person to use the browser is not the owner.
+ *
+ * What this phone keeps for the account to be saved later goes only once the
+ * sign-out has happened (USE-389; the product owner's decision of 29 December
+ * 2026). Pressed with no connection, or answered with an error, the person is
+ * still signed in, and what is kept waits for that connection. The route's
+ * reply sets a marker, and on it the share worker empties the phone and clears
+ * the import records again, with no page open. The sign-in page does both too.
+ *
+ * In a browser that can't wake the worker for a cookie, nothing would do it if
+ * Tuckaway is closed straight after, so there it goes at the press, also with
+ * no connection. `owner` is null while the page is read.
  */
-function SignOutButton() {
+function SignOutButton({ owner }: { owner: string | null }) {
   return (
     <form
       method="post"
@@ -123,6 +136,7 @@ function SignOutButton() {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());
         void clearAllImportRecords();
+        if (!workerHearsOfCookies()) void emptyKept(owner, true);
       }}
     >
       <button type="submit" className={ROW_BUTTON}>
@@ -133,11 +147,12 @@ function SignOutButton() {
 }
 
 /**
- * The account row, then "Sign out everywhere" (USE-48) and "Delete account"
- * (USE-105) under it, on lines of their own. The shared review account
- * (USE-110) has a line in place of "Delete account".
+ * The account row, with how many shares wait on this phone below it, if any
+ * do (USE-402). Then "Sign out everywhere" (USE-48) and "Delete account"
+ * (USE-105), on lines of their own. The shared review account (USE-110) has a
+ * line in place of "Delete account".
  */
-function Account({ email, everywhere, reviewAccount = false }: { email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
+function Account({ owner, email, everywhere, reviewAccount = false }: { owner: string | null; email: ReactNode; everywhere: ReactNode; reviewAccount?: boolean }) {
   return (
     <section aria-labelledby="account-heading" className={SECTION}>
       <h2 id="account-heading" className={SECTION_HEADING}>
@@ -146,8 +161,9 @@ function Account({ email, everywhere, reviewAccount = false }: { email: ReactNod
       {/* Narrower than about 320px, at a large text size, the button drops below the address. */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 md:px-0">
         <div className="min-w-0 flex-1 basis-48 text-body-sm text-muted">{email}</div>
-        <SignOutButton />
+        <SignOutButton owner={owner} />
       </div>
+      {owner === null ? null : <KeptLine owner={owner} />}
       {everywhere}
       <DeleteAccountBlock reviewAccount={reviewAccount} />
     </section>
@@ -208,7 +224,7 @@ export function SettingsLoading({ policyLinks = NO_POLICY_LINKS }: { policyLinks
         </div>
       </section>
       <SecondStepLoading headingClassName={SECTION_HEADING} />
-      <Account email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
+      <Account owner={null} email={<span aria-hidden="true" className="block h-3.5 w-3/5 bg-sunken" />} everywhere={<SignOutEverywhereLoading />} />
       <PolicyFooter links={policyLinks} />
     </>
   );
@@ -300,6 +316,9 @@ function Settings({
   const [second, actSecond] = useReducer(secondStepReducer, secondStepState ?? initialSecondStepScreen(secondStep));
   const timeZone = useTimeZone();
   const dialog = useRef<HTMLDialogElement>(null);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(screen);
 
   // Next.js keeps a page the person has left, hidden, and can show it again
   // on Back, Forward or a link, with its state as it was. This runs as the
@@ -323,17 +342,20 @@ function Settings({
 
   const open = screen.sheet.step !== "closed";
   // The sheet is a native dialog: it keeps focus inside while open. Whether
-  // it is open follows the state and nothing else.
-  useEffect(() => {
+  // it is open follows the state and nothing else. In a layout effect, as the
+  // focus below is, which needs the dialog open or closed.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) element.showModal();
     else if (!open && element.open) element.close();
   }, [open]);
 
-  // Focus goes where the design says after each step, once the dialog has opened or closed.
+  // Focus goes where the design says after each step, once the dialog has
+  // opened or closed, in the task that draws the step: what had focus went
+  // with the step before, or with the sheet (USE-399).
   const focus = screen.focus;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus) return;
     const ids: Record<typeof focus.target, string[]> = {
       label: ["token-label"],
@@ -402,10 +424,20 @@ function Settings({
     act({ type: "revoke_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
   }
 
+  /** To what the answer drew in place of "Try again" (USE-250); another failure leaves it there, with focus on it. */
+  function focusTokens(tokens: TokenSummary[] | null) {
+    if (tokens === null) return signInAgain.current?.focus();
+    const first = document.getElementById(tokens.length > 0 ? `token-row-${orderTokens(tokens)[0].id}` : "tokens-none");
+    if (first) first.focus();
+    // The review account has no line for no tokens.
+    else document.getElementById("tokens-heading")?.focus({ preventScroll: true });
+  }
+
   async function reload() {
     if (screen.load.busy) return;
     act({ type: "reload_start" });
     const result = await callServer(() => listTokens(owner), fetcher, owner);
+    handOver(tryAgain.current, () => focusTokens(result.ok ? result.tokens : null));
     if (result.ok) return act({ type: "reloaded", tokens: result.tokens });
     if (changed(result.error)) return;
     act({ type: "reload_failed", error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
@@ -429,7 +461,9 @@ function Settings({
           ) : limit ? (
             // Focus comes here when a sheet closes, in place of the button it replaced.
             <p id="token-limit" tabIndex={-1} data-fade-in className="mt-4 flex items-start gap-2 text-body-sm outline-none">
-              <InfoIcon className="mt-1" />
+              <BesideLine>
+                <InfoIcon />
+              </BesideLine>
               <span>You have 10 active tokens, which is the most allowed. Revoke one you no longer use to create another.</span>
             </p>
           ) : (
@@ -439,7 +473,7 @@ function Settings({
             </Button>
           )}
         </div>
-        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} reviewAccount={reviewAccount} />
+        <TokenList screen={screen} serverNow={serverNow} timeZone={timeZone} act={act} onReload={() => void reload()} tryAgainRef={tryAgain} signInAgainRef={signInAgain} reviewAccount={reviewAccount} />
       </section>
 
       <SecondStep
@@ -459,6 +493,7 @@ function Settings({
       />
 
       <Account
+        owner={owner}
         email={
           email ? (
             <p>
@@ -509,26 +544,31 @@ type TokenListProps = {
   timeZone: string | undefined;
   act(action: TokenScreenAction): void;
   onReload(): void;
+  /** For where focus goes when an answer takes "Try again" away (USE-250). */
+  tryAgainRef: RefObject<HTMLButtonElement | null>;
+  signInAgainRef: RefObject<HTMLAnchorElement | null>;
   /** The shared review account (USE-110): its line says tokens are off, so no empty text asks it to create one. */
   reviewAccount?: boolean;
 };
 
-function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount = false }: TokenListProps) {
+function TokenList({ screen, serverNow, timeZone, act, onReload, tryAgainRef, signInAgainRef, reviewAccount = false }: TokenListProps) {
   const { tokens, load } = screen;
   if (tokens === null) {
     return (
       <div className="mt-6 px-4 md:px-0">
         <div role="alert">
           {load.error === "signed_out" ? (
-            <SignedOut />
+            <SignedOutLine />
           ) : load.error === "session_busy" ? (
             <BusyLine>{BUSY_TOKENS_TEXT}</BusyLine>
           ) : (
             <ErrorLine>Couldn&apos;t load your tokens. Check your connection and try again.</ErrorLine>
           )}
         </div>
-        {load.error === "signed_out" ? null : (
-          <Button variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+        {load.error === "signed_out" ? (
+          <SignInAgain ref={signInAgainRef} />
+        ) : (
+          <Button ref={tryAgainRef} variant="outlined" onClick={onReload} aria-disabled={load.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
             Try again
           </Button>
         )}
@@ -537,7 +577,11 @@ function TokenList({ screen, serverNow, timeZone, act, onReload, reviewAccount =
   }
   if (tokens.length === 0) {
     if (reviewAccount) return null;
-    return <p className="mt-4 px-4 text-body-sm text-muted md:px-0">No tokens yet. Create one for each device, so you can revoke one without affecting the others.</p>;
+    return (
+      <p id="tokens-none" tabIndex={-1} className="mt-4 px-4 text-body-sm text-muted outline-none md:px-0">
+        No tokens yet. Create one for each device, so you can revoke one without affecting the others.
+      </p>
+    );
   }
   return (
     <ul className="mt-6 divide-y divide-border border-t border-border">
@@ -567,7 +611,7 @@ function LastUsed({ token, serverNow, timeZone }: { token: TokenSummary; serverN
 function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummary; serverNow: number; timeZone: string | undefined; onRevoke(): void }) {
   const revoked = token.revokedAt !== null;
   return (
-    // Focus comes to the row itself after it is revoked: its "Revoke" is gone.
+    // Focus comes to the row itself after it is revoked: its "Revoke" is gone. To the first row also when "Try again" read the tokens (USE-250).
     <li id={`token-row-${token.id}`} tabIndex={-1} className="flex min-h-16 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5 outline-accent focus:outline-2 focus:-outline-offset-2 md:px-0 md:focus:outline-offset-2">
       {/* Narrower than about 320px, at a large text size, "Revoke" drops below the text. */}
       <div className="min-w-0 flex-1 basis-48">
@@ -578,8 +622,7 @@ function TokenRow({ token, serverNow, timeZone, onRevoke }: { token: TokenSummar
         <p className="mt-1 overflow-hidden text-meta text-muted">
           <span className="-ml-4 flex flex-wrap items-center">
             {revoked ? (
-              <MetaPart>
-                <BlockedIcon />
+              <MetaPart icon={<BlockedIcon />}>
                 <span>
                   Revoked <time dateTime={token.revokedAt ?? undefined}>{day(token.revokedAt ?? "", timeZone)}</time>
                 </span>

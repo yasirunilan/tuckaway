@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import type { ComponentType, ReactNode } from "react";
+import { useRef, type ComponentType, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { FOCUS, PRESS } from "@/components/button";
 import { EyeOffIcon, ImagesIcon, InfoIcon, KeyIcon, PhoneIcon, PlusIcon, ShareIcon } from "@/components/icons";
 import { AI_NOTE_HEADING, aiNote, type AiNoteFacts } from "@/lib/guide/ai-note";
@@ -30,10 +31,11 @@ const TEXT_IN_LINE = `text-accent underline underline-offset-2 ${FOCUS}`;
  * resort: the one label with a word that long, "Import screenshots",
  * hyphenates first. Only it takes `hyphens-auto`: on the others Chrome would
  * also split a word on a line that breaks at a space today ("Set up a cap- /
- * ture token"). The invitation to the Play test (USE-174) draws its links
- * with it too.
+ * ture token"). The 8px above and below count only once a label's lines
+ * outgrow the minimum height (USE-380). The invitation to the Play test
+ * (USE-174) draws its links with it too.
  */
-export const ACTION = `inline-flex min-h-[3.25rem] max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
+export const ACTION = `inline-flex min-h-[3.25rem] max-w-full items-center gap-[8px] rounded-control border border-border-strong px-[16px] py-[8px] text-left text-body-sm font-medium wrap-anywhere text-accent ${PRESS} ${FOCUS}`;
 
 type Heading = "h2" | "h3";
 
@@ -72,8 +74,9 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   const Icon = note.icon === "eye-off" ? EyeOffIcon : InfoIcon;
   return (
     <div className="mt-5 flex items-start gap-[8px] rounded-control bg-accent-tint p-[16px]">
-      {/* Centred on line 1's first line at any text size: `text-label` gives the icon that line's height. */}
-      <Icon className="mt-[calc((1lh_-_16px)/2)] text-label text-accent" />
+      <BesideLine text="label">
+        <Icon className="text-accent" />
+      </BesideLine>
       <div className="min-w-0">
         <Level className="text-label font-medium text-foreground">{AI_NOTE_HEADING}</Level>
         <p className="mt-1 text-body-sm text-muted">
@@ -98,19 +101,25 @@ function AiNote({ facts, level: Level }: { facts: AiNoteFacts; level: Heading })
   );
 }
 
+type RowProps = { icon: ComponentType<{ size?: 22; className?: string }>; level: Heading; heading: string; headingRef?: RefObject<HTMLHeadingElement | null>; children: ReactNode };
+
 /**
  * One way to save: a 22px icon, then its heading, its sentence and at most
  * one action. Where the text beside the icon would be narrower than 200px
  * (320px at 200% text), the text wraps below the icon and takes the row's
- * full width: 80px plus 7.5rem is both.
+ * full width: 80px plus 7.5rem is both. With `headingRef`, focus can be put
+ * on the heading.
  */
-function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentType<{ size?: 22; className?: string }>; level: Heading; heading: string; children: ReactNode }) {
+function Row({ icon: Icon, level: Level, heading, headingRef, children }: RowProps) {
   return (
-    <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
-      {/* Top-aligned with the heading's first line. */}
-      <Icon size={22} className="mt-px text-muted" />
+    <li className="@container flex flex-wrap items-start gap-x-3 gap-y-2 py-5">
+      <BesideLine text="body" className="@max-[calc(102px+8.25rem)]:min-h-0 @max-[calc(102px+8.25rem)]:pt-px">
+        <Icon size={22} className="text-muted" />
+      </BesideLine>
       <div className="min-w-0 flex-1 basis-[calc(80px+7.5rem)]">
-        <Level className="text-body font-medium text-foreground">{heading}</Level>
+        <Level ref={headingRef} tabIndex={headingRef ? -1 : undefined} className={`text-body font-medium text-foreground${headingRef ? " outline-none" : ""}`}>
+          {heading}
+        </Level>
         {children}
       </div>
     </li>
@@ -120,9 +129,10 @@ function Row({ icon: Icon, level: Level, heading, children }: { icon: ComponentT
 /** Row 1. Its words depend on the device, so they are drawn after load; a `sunken` bar stands in until then. */
 function ShareRow({ level }: { level: Heading }) {
   const { place, install } = useInstallPlace();
+  const heading = useRef<HTMLHeadingElement>(null);
   const sentence = useFocusWhenInstalled<HTMLParagraphElement>(place);
   return (
-    <Row icon={ShareIcon} level={level} heading="From any app">
+    <Row icon={ShareIcon} level={level} heading="From any app" headingRef={heading}>
       {place === null ? (
         <div aria-hidden="true" className="mt-1 h-11 rounded-control bg-sunken" />
       ) : (
@@ -132,7 +142,7 @@ function ShareRow({ level }: { level: Heading }) {
         </p>
       )}
       {place === "prompt" ? (
-        <button type="button" onClick={() => void install()} className={`mt-3 ${ACTION}`}>
+        <button type="button" onClick={() => void install(heading.current)} className={`mt-3 ${ACTION}`}>
           <PhoneIcon size={20} />
           Install Tuckaway
         </button>

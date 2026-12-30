@@ -73,7 +73,7 @@ const SCENARIOS: [string, string[], Runs][] = [
     "tests/built/b.test.ts",
     "tests/label-cases.ts",
     "scripts/create-owner.mjs",
-    "public/sw.js",
+    "public/manifest.webmanifest",
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",

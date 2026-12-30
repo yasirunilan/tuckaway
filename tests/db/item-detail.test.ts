@@ -495,7 +495,7 @@ describe("the label of the token that added an item", () => {
     expect(revoked.data?.[0]?.revoked_at).toEqual(expect.any(String));
     expect(await labelSeenBy(a, a.itemId)).toBe("alice phone");
 
-    const deleted = await a.client.from("capture_tokens").delete().eq("id", tokenId).select("id");
+    const deleted = await admin.from("capture_tokens").delete().eq("id", tokenId).eq("user_id", a.id).select("id");
     expect(deleted.data).toEqual([{ id: tokenId }]);
     const response = await ask("detail", a, a.itemId);
     expect(response.status).toBe(200);

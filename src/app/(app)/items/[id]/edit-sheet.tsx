@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, PadlockIcon, PencilIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { LateAlert } from "@/components/late-alert";
 import { BUSY_EDIT_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -27,7 +29,7 @@ import { correctItem, type Fetcher } from "@/lib/items/detail-client";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Edit title and tags" under the item page's header, and its sheet (USE-50,
 // docs/DESIGN.md "Correcting an item's title and tags"). The rules are in
@@ -60,9 +62,26 @@ const PRIVACY = "Changes you make here are never sent to an AI provider.";
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
+  );
+}
+
+/** Why the last press saved nothing. */
+function ProblemWords({ problem }: { problem: SaveProblem }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_EDIT_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
+    </>
   );
 }
 
@@ -106,8 +125,10 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   const ids = { heading: useId(), title: useId(), titleNote: useId(), tags: useId(), add: useId(), addNote: useId() };
   const open = sheet !== null;
 
-  // Whether the dialog is open follows the state and nothing else.
-  useEffect(() => {
+  // Whether the dialog is open follows the state and nothing else. In the
+  // task that draws the change: a sheet that closes is inert from then on, and
+  // a page shown again has focus nowhere (USE-399).
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
@@ -274,7 +295,9 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
   return (
     <>
       <button ref={opener} type="button" onClick={openIt} className={`-mx-2 mt-1 inline-flex min-h-12 items-start gap-1.5 rounded-control px-2 py-[calc((3rem-1lh)/2)] text-left text-label font-medium text-accent hover:text-accent-hover ${PRESS} ${FOCUS}`}>
-        <PencilIcon className="mt-0.5" />
+        <BesideLine>
+          <PencilIcon />
+        </BesideLine>
         <span>Edit title and tags</span>
       </button>
 
@@ -317,7 +340,7 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
         {view ? (
           <div className={SHEET_BODY}>
             <SheetHandle closes={!busy} />
-            <div className="flex items-center justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 ref={heading} id={ids.heading} tabIndex={-1} className="font-serif text-heading font-medium outline-none">
                 Edit title and tags
               </h2>
@@ -453,26 +476,18 @@ export function EditTitleAndTags({ item, owner, onSaved, onItem, onAccountChange
             </fieldset>
 
             <p className="mt-4 flex items-start gap-2 text-meta text-muted">
-              <PadlockIcon className="mt-px" />
+              <BesideLine>
+                <PadlockIcon />
+              </BesideLine>
               <span>{PRIVACY}</span>
             </p>
 
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : view.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>You&apos;ve been signed out, so your changes weren&apos;t saved. Sign in again to continue.</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : view.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_EDIT_TEXT}</BusyLine>
-                ) : view.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[view.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={busy} shown={quiet ? null : view.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={save} variant="primary" onClick={() => void saveIt()} aria-disabled={busy || undefined} className={BUSY}>
                 {busy ? "Saving…" : "Save"}

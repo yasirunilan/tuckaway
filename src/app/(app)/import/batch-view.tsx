@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
+import { KeptSize, SizedAs } from "@/components/kept-message";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { sessionVerdict } from "@/lib/auth/session-watch";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
@@ -46,6 +47,7 @@ const RECORD_MS = 1000;
 const CHECK_MS = 30_000;
 /** "Checking…" stays on the button at least this long, so a press is always seen to do something, as on the item page. */
 const CHECKING_MIN_MS = 600;
+const CHECKING = "Checking…";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled, as "Starting…" on Chosen. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /**
@@ -374,10 +376,12 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
   const showings = useRef(0);
   // Counts the device's answers once shown again: the server is asked how reading goes only after one (below).
   const [answered, setAnswered] = useState(0);
+  // On arrival, as the button that started the import goes, and each time the
+  // router shows the page again: in the task that draws it (USE-251).
+  useLayoutEffect(() => heading.current?.focus({ preventScroll: true }), []);
   useEffect(() => {
     // On arrival, and each time the router shows the page again.
     const node = heading.current;
-    node?.focus({ preventScroll: true });
     gate.show();
     showings.current += 1;
     let live = true;
@@ -553,7 +557,18 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
     return `Connection lost. ${n(saved)} of ${n(total)} saved. The import carries on when you're back online.`;
   }
 
-  // --- what is said, and where focus goes, when the phase changes ----------
+  // --- where focus goes when the import ends --------------------------------
+  // In the task that draws the end, before anything is painted (USE-251): the
+  // buttons of an import under way go with it. A confirmation that was open
+  // has closed by now, so the page can take focus: its effect runs first.
+  const drawn = useRef<Phase>(started.batch.phase);
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = phase;
+    if (before !== phase && !IN_PROGRESS.includes(phase)) heading.current?.focus();
+  }, [phase]);
+
+  // --- what is said when the phase changes ---------------------------------
   const previous = useRef<Phase>(started.batch.phase);
   useEffect(() => {
     onPhase?.(phase);
@@ -565,8 +580,6 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
     if (!IN_PROGRESS.includes(phase)) requestAnimationFrame(() => setConfirm(null));
     // Back online: the "Connection lost" alert is no longer true.
     if (before === "offline" && phase !== "offline") clearAlert();
-    // After the dialog has closed, or the page is inert and refuses focus.
-    const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
     const { saved, total, failed } = countsOf(store.get().entries);
     switch (phase) {
       case "paused":
@@ -580,14 +593,11 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
         break;
       case "signed_out":
         alarm(`You've been signed out. ${n(saved)} of ${n(total)} saved.`);
-        focusHeading();
         break;
       case "account_changed":
         alarm("Import stopped. This tab is signed in to a different account now.");
-        focusHeading();
         break;
       case "cancelled": {
-        focusHeading();
         // Uploads under way when Cancel was pressed still finish: the count is
         // said once they have, as the heading shows it (at most 15 s later).
         const until = Date.now() + 15_000;
@@ -600,7 +610,6 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
       }
       case "finished":
         announce(failed > 0 ? `Import finished. ${n(saved)} of ${n(total)} imported, ${n(failed)} couldn't be.` : `Import finished. ${n(saved)} of ${n(total)} imported.`);
-        focusHeading();
         break;
       case "limited": {
         // Its end screen says to open Import and choose the same images: the page reads the record when shown again.
@@ -609,7 +618,6 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
         const end = limitEndOf(store.get(), Date.now());
         if (end?.kind === "daily") announce(end.announcement);
         else if (end) alarm(end.announcement);
-        focusHeading();
         break;
       }
     }
@@ -852,7 +860,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
               aria-disabled={checking === "first" || undefined}
               className={`${phase === "running" ? "" : FIRST_WIDE} ${BUTTON_WIDTH}`}
             >
-              {checking === "first" ? "Checking…" : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
+              {/* As wide as its widest label, whatever it says, so "Cancel import" beside it stays where it is (USE-393). */}
+              <SizedAs label={CHECKING}>{checking === "first" ? CHECKING : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}</SizedAs>
             </Button>
             <Button variant="outlined" onClick={() => setConfirm({ kind: "cancel" })} className={BUTTON_WIDTH}>
               Cancel import
@@ -897,7 +906,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           <>
             {counts.retryable > 0 ? (
               <Button variant="primary" onClick={retry} aria-disabled={checking === "retry" || undefined} className={`${BUSY} ${BUTTON_WIDTH}`}>
-                {checking === "retry" ? "Checking…" : `Try ${n(counts.retryable)} again`}
+                <KeptSize waiting={checking === "retry"}>{checking === "retry" ? CHECKING : `Try ${n(counts.retryable)} again`}</KeptSize>
               </Button>
             ) : null}
             <Button variant={counts.retryable > 0 ? "outlined" : "primary"} onClick={() => finish("home")} className={BUTTON_WIDTH}>

@@ -1163,7 +1163,7 @@ describe("which token saved an item", () => {
     const second = await (await capture({ kind: "link", url: "https://example.com/kept" }, { token: mine.token })).json();
     const other = await (await capture({ kind: "note", note: "other token" }, { token: tokenA.token })).json();
 
-    const removed = await a.client.from("capture_tokens").delete().eq("id", mine.id).select("id");
+    const removed = await admin.from("capture_tokens").delete().eq("id", mine.id).eq("user_id", a.id).select("id");
     expect(removed.data).toEqual([{ id: mine.id }]);
 
     for (const id of [first.id, second.id]) {
@@ -1212,7 +1212,8 @@ describe("a valid token is refused everywhere else", () => {
     ["item_embeddings", { model: "changed" }],
     ["capture_tokens", { label: "changed" }],
     ["jobs", { status: "done" }],
-    ["usage", { captures: 0 }],
+    // Not 0, which every test starts from: a write that got through would change nothing.
+    ["usage", { captures: 12345 }],
   ];
 
   it.each(TABLES)("cannot read, change or delete %s through the database API", async (table, change) => {

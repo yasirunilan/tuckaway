@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 
+import { BesideLine } from "./beside-line";
 import { CheckIcon, ErrorIcon } from "./icons";
 import { LateAlert } from "./late-alert";
 import type { FieldError } from "./text-field";
@@ -46,7 +47,9 @@ export function Checkbox({ id, label, error, answer, className, ...props }: Chec
       <div id={errorId} className="empty:hidden">
         {error ? (
           <p data-fade-in className="mt-2 flex items-start gap-2 text-label text-danger">
-            <ErrorIcon className="mt-0.5" />
+            <BesideLine>
+              <ErrorIcon />
+            </BesideLine>
             <span>{error}</span>
           </p>
         ) : null}

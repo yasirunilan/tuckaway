@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { signOutEverywhere } from "@/lib/auth/actions";
 import { BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -22,12 +24,13 @@ import {
 } from "@/lib/auth/sign-out-everywhere";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
+import { emptyKept } from "@/lib/share/sign-out";
 import { explainFailure } from "@/lib/tokens/call";
 
 import { BusyLine } from "../busy-line";
 import { WORDS_AFTER_MS, whenSheetMayOpen } from "../page-shown";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine } from "./messages";
 
@@ -51,6 +54,21 @@ export function SignOutEverywhereLoading() {
       {/* Whether the authenticator app is on is not known yet, so the words promise neither. */}
       <p className={PARAGRAPH_CLASS}>{pageParagraph("unknown")}</p>
       <div aria-hidden="true" className="mx-4 mt-3 h-[3.25rem] w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
+    </>
+  );
+}
+
+/** Why the last press signed nothing out. */
+function ProblemWords({ problem }: { problem: Problem }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_SIGN_OUT_EVERYWHERE_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
     </>
   );
 }
@@ -106,8 +124,9 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
   }, [problem]);
 
   // Whether the sheet is open follows the state and nothing else. Focus
-  // starts on "Cancel".
-  useEffect(() => {
+  // starts on "Cancel". In the task that draws the change: a page shown again
+  // has focus nowhere (USE-399).
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
@@ -182,6 +201,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
       check: () => explainFailure(fetcher, owner),
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
+      emptyKept: () => emptyKept(owner, true),
       leave: (path) => window.location.replace(path),
       now: Date.now,
     });
@@ -268,7 +288,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
           <div className={SHEET_BODY}>
             <SheetHandle closes={!shown.busy} />
             {/* At 200% text the heading's long word breaks at a syllable, with a hyphen, as in the authenticator sheets, so the close button stays inside the sheet. */}
-            <div className="flex items-start justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 id={ids.heading} className="min-w-0 font-serif text-heading font-medium hyphens-auto [hyphenate-limit-chars:8_4_4] wrap-break-word">
                 Sign out everywhere?
               </h2>
@@ -279,11 +299,15 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
             </p>
             <div className="mt-3 space-y-2 text-meta text-muted">
               <p id={ids.when} className="flex items-start gap-2">
-                <ClockIcon className="mt-px" />
+                <BesideLine>
+                  <ClockIcon />
+                </BesideLine>
                 <span>{WHEN_LINE}</span>
               </p>
               <div className="flex items-start gap-2">
-                <KeyIcon className="mt-px" />
+                <BesideLine>
+                  <KeyIcon />
+                </BesideLine>
                 <div>
                   <p id={ids.tokens}>{tokens.text}</p>
                   {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. */}
@@ -297,13 +321,17 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
               {/* Read when the sheet opens: it matters most to someone who has lost the phone that holds the app. */}
               {shown.authenticator === "on" ? (
                 <p id={ids.authenticator} className="flex items-start gap-2">
-                  <PhoneIcon className="mt-px" />
+                  <BesideLine>
+                    <PhoneIcon />
+                  </BesideLine>
                   <span>{AUTHENTICATOR_LINE}</span>
                 </p>
               ) : null}
               {shown.importOnDevice ? (
                 <p id={ids.importing} className="flex items-start gap-2">
-                  <UploadIcon className="mt-px" />
+                  <BesideLine>
+                    <UploadIcon />
+                  </BesideLine>
                   <span>{IMPORT_LINE}</span>
                 </p>
               ) : null}
@@ -311,19 +339,9 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : shown.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : shown.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_SIGN_OUT_EVERYWHERE_TEXT}</BusyLine>
-                ) : shown.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={shown.busy} shown={quiet ? null : shown.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={shown.busy || undefined} className={BUSY}>
                 {shown.busy ? "Signing out…" : "Sign out everywhere"}

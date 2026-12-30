@@ -11,6 +11,7 @@ import type { ListItem } from "@/lib/items/summary";
 
 import { DeleteSheet } from "./items/[id]/delete-item";
 import { usePageShown } from "./page-shown";
+import { DELETE_SPACE } from "./row-shape";
 import { noteRowSheet } from "./sheet-over-home";
 
 // The Delete on every row of home and of search results that is a link to
@@ -91,9 +92,9 @@ function rowLinks(which = shown): HTMLAnchorElement[] {
   return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(which);
 }
 
-/** Home's heading, as for any control that had focus and is gone (USE-188). Moving focus into the search box could raise the phone's keyboard. */
-function focusHomeHeading() {
-  [...document.querySelectorAll<HTMLElement>(`main [${HOME_HEADING}]`)].find(shown)?.focus({ preventScroll: true });
+/** Home's heading, as for any control that had focus and is gone (USE-188), or the one with `mark`. Moving focus into the search box could raise the phone's keyboard. */
+export function focusHomeHeading(mark: typeof HOME_HEADING | typeof RETURN_FOCUS_FALLBACK = HOME_HEADING) {
+  [...document.querySelectorAll<HTMLElement>(`main [${mark}]`)].find(shown)?.focus({ preventScroll: true });
 }
 
 /** The row Delete of `id` on screen, if its row is still there. */
@@ -383,7 +384,7 @@ type SwipeRowProps = RowFocus & {
  */
 export function DeleteSpace() {
   const rows = useContext(RowsContext);
-  return rows ? <span aria-hidden="true" data-delete-space="" className="hidden shrink-0 fine:block fine:size-[48px]" /> : null;
+  return rows ? <span aria-hidden="true" data-delete-space="" className={DELETE_SPACE} /> : null;
 }
 
 /**

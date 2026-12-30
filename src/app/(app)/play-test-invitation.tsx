@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { CheckCircleIcon, ErrorIcon, ExternalLinkIcon, PhoneIcon } from "@/components/icons";
 import type { PlayTestLinks } from "@/lib/android/play-test";
@@ -165,21 +166,27 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
     }
     return phase.line === "closed" ? (
       <p key="closed" ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${place}`}>
-        <CheckCircleIcon className="mt-0.5" />
+        <BesideLine>
+          <CheckCircleIcon />
+        </BesideLine>
         <span>{WORDS.closed}</span>
       </p>
     ) : (
       <p key="failed" ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label text-danger outline-none ${place}`}>
-        <ErrorIcon className="mt-0.5" />
+        <BesideLine>
+          <ErrorIcon />
+        </BesideLine>
         <span>{WORDS.failed}</span>
       </p>
     );
   }
 
   return (
-    <section aria-labelledby={headingId} className={`flex flex-wrap items-start gap-x-2 gap-y-2 ${place}`}>
-      {/* Top-aligned with line 1; above it once the column would be narrower than 200px. */}
-      <PhoneIcon size={20} className="mt-0.5 text-muted" />
+    <section aria-labelledby={headingId} className={`@container flex flex-wrap items-start gap-x-2 gap-y-2 ${place}`}>
+      {/* Above the words once their column would be narrower than 200px: then it has no line to be level with. */}
+      <BesideLine text="label" className="@max-[calc(100px+8rem)]:min-h-0 @max-[calc(100px+8rem)]:pt-0.5">
+        <PhoneIcon size={20} className="text-muted" />
+      </BesideLine>
       <div className="min-w-0 flex-1 basis-[calc(80px+7.5rem)]">
         <h2 id={headingId} className="text-label font-medium text-foreground">
           {WORDS.heading}
@@ -216,7 +223,9 @@ export function PlayTestInvitation({ owner, links, current, afterNotice }: Props
             // lines up with the line's words at any text size, while the
             // icon stays 16px.
             <div data-fade-in className="mt-3 flex items-start gap-2">
-              <CheckCircleIcon className="mt-0.5" />
+              <BesideLine text="label">
+                <CheckCircleIcon />
+              </BesideLine>
               <div className="min-w-0">
                 <p className="text-label font-medium text-foreground">{WORDS.followed}</p>
                 <p className="mt-1 text-meta text-muted">{WORDS.hint}</p>
@@ -238,7 +247,9 @@ function SignedOut({ line }: { line?: RefObject<HTMLParagraphElement | null> }) 
   return (
     <>
       <p ref={line} tabIndex={line ? -1 : undefined} data-fade-in className="flex items-start gap-2 text-label text-danger outline-none">
-        <ErrorIcon className="mt-0.5" />
+        <BesideLine>
+          <ErrorIcon />
+        </BesideLine>
         <span>{WORDS.signedOut}</span>
       </p>
       {/* A plain link, so the sign-in page loads as a new document. */}

@@ -259,6 +259,38 @@ describe("the confirm deadline (USE-28)", () => {
     const ctx = sessionContext(USER, refusing("TI002"), TEST_TIMEOUT_MS);
     await expect(ctx.insertItem(ROW)).rejects.toBeInstanceOf(CaptureBackendError);
   });
+
+  it("answers the trigger's TI007 as slow_down, for every kind, with nothing from the error (USE-398)", async () => {
+    const ctx = sessionContext(USER, refusing("TI007"), TEST_TIMEOUT_MS);
+    expect(await ctx.insertItem(ROW)).toEqual({ outcome: "slow_down" });
+    expect(await ctx.insertItem({ ...ROW, kind: "image", file_path: `${USER}/${ID}.png`, import_id: ID })).toEqual({ outcome: "slow_down" });
+  });
+});
+
+// USE-398: storage's own error doesn't say why it refused a file.
+describe("whether the account's writes are over their pace", () => {
+  const answering = (reply: () => Promise<{ data: unknown; error: unknown }>, asked: unknown[] = []) =>
+    ({ rpc: (...call: unknown[]) => (asked.push(call), { abortSignal: reply }) }) as unknown as SupabaseClient;
+
+  it("is asked with the session's own client, with no argument, and is yes while there is a wait", async () => {
+    const asked: unknown[] = [];
+    expect(await sessionContext(USER, answering(async () => ({ data: 41, error: null }), asked), TEST_TIMEOUT_MS).overWritePace!()).toBe(true);
+    expect(await sessionContext(USER, answering(async () => ({ data: 0, error: null }), asked), TEST_TIMEOUT_MS).overWritePace!()).toBe(false);
+    expect(asked).toEqual([["write_pace_wait"], ["write_pace_wait"]]);
+  });
+
+  it.each([
+    ["an error, as from a database without the function", async () => ({ data: null, error: { code: "PGRST202" } })],
+    ["something that is not a number", async () => ({ data: "60", error: null })],
+    [
+      "nothing at all",
+      async () => {
+        throw new Error("aborted");
+      },
+    ],
+  ])("is no when the answer is %s", async (_name, reply) => {
+    expect(await sessionContext(USER, answering(reply), TEST_TIMEOUT_MS).overWritePace!()).toBe(false);
+  });
 });
 
 // USE-166: the session's own allowance, for the share page's line.

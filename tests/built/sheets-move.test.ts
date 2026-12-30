@@ -322,7 +322,7 @@ describe.each(SHEETS)("$name (USE-332)", (sheet) => {
   // Where each part of the sheet is drawn, from its own top left corner, half
   // way up and once it is up: the same, as only its translate changes.
   // Nothing ends past its sides, and up, it is all on screen.
-  it.each(THEMES)("at 320px with 200%% text, in %s: nothing in it is cut off while it moves", async (theme) => {
+  it.each(THEMES)("at 320px with 200% text, in $0: nothing in it is cut off while it moves", async (theme) => {
     const tab = await tabFor(sheet, { theme, percent: 200 });
     const fit = await inPage<Fit>(
       tab,

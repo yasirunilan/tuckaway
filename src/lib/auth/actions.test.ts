@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   signUpState: vi.fn(),
   headers: { value: new Headers() },
+  setCookie: vi.fn(),
   checkCaller: vi.fn(),
   requireUser: vi.fn(),
   reviewSignIn: vi.fn(),
@@ -25,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ redirect: mocks.redirect }));
-vi.mock("next/headers", () => ({ headers: async () => mocks.headers.value }));
+vi.mock("next/headers", () => ({ headers: async () => mocks.headers.value, cookies: async () => ({ set: mocks.setCookie }) }));
 vi.mock("./session", () => ({ requireUser: mocks.requireUser }));
 vi.mock("./caller", () => ({ checkCaller: mocks.checkCaller }));
 vi.mock("./sign-up-flow", () => ({ askSignUpState: mocks.signUpState }));
@@ -87,6 +88,9 @@ describe("the sign-in server functions", () => {
     expect(Object.keys(actions).sort()).toEqual(["deleteAccount", "signInAgain", "signOutEverywhere", "verifyAppCode", "verifyCode"]);
   });
 });
+
+/** What deletes both markers of a session that is over (marker-cookies.test.ts). */
+const MARKERS_DELETED = ["tuckaway-session-ended", "tuckaway-account-deleted"].map((name) => [name, "", { path: "/", sameSite: "lax", httpOnly: false, secure: false, maxAge: 0 }]);
 
 describe("verifyCode", () => {
   const verify = (fields: Record<string, string>) => verifyCode({}, form(fields));
@@ -236,6 +240,8 @@ describe("verifyCode", () => {
     expect(await verify({ email: EMAIL, code: CODE })).toEqual({ error: WRONG_CODE_MESSAGE });
     expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ email: EMAIL, token: CODE, type: "email" });
     expect(mocks.redirect).not.toHaveBeenCalled();
+    // No session has started, so a marker still has its work to do (USE-389).
+    expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 
   it("gives the same message when the service is unreachable or returns no session", async () => {
@@ -265,6 +271,18 @@ describe("verifyCode", () => {
     it("goes to the home page by default", async () => {
       await expect(verify({ email: EMAIL, code: CODE })).rejects.toThrow("REDIRECT:/");
       expect(mocks.redirect).toHaveBeenCalledExactlyOnceWith("/");
+    });
+
+    // USE-389: one left from an earlier session would clear this device again in this one.
+    it("deletes both markers of an earlier session's end, whether or not there is one", async () => {
+      await expect(verify({ email: EMAIL, code: CODE })).rejects.toThrow("REDIRECT:/");
+      expect(mocks.setCookie.mock.calls).toEqual(MARKERS_DELETED);
+    });
+
+    it("deletes them before the app-code step too: a session has started", async () => {
+      mocks.assuranceLevel.mockResolvedValue({ data: { currentLevel: "aal1", nextLevel: "aal2", currentAuthenticationMethods: [] }, error: null });
+      await expect(verify({ email: EMAIL, code: CODE })).rejects.toThrow("REDIRECT:/sign-in/app-code");
+      expect(mocks.setCookie.mock.calls).toEqual(MARKERS_DELETED);
     });
 
     it("goes back to the page the owner first asked for", async () => {
@@ -327,6 +345,7 @@ describe("verifyCode with the review sign-in", () => {
     expect(mocks.reviewSignIn).toHaveBeenCalledExactlyOnceWith(REVIEW);
     expect(mocks.verifyOtp).toHaveBeenCalledExactlyOnceWith({ token_hash: HASH, type: "recovery" });
     expect(mocks.reviewSignIn.mock.invocationCallOrder[0]).toBeLessThan(mocks.verifyOtp.mock.invocationCallOrder[0]);
+    expect(mocks.setCookie.mock.calls).toEqual(MARKERS_DELETED);
     expect(reviewLines().map((line) => JSON.parse(line))).toEqual([{ source: "auth", event: "review_sign_in", outcome: "signed_in" }]);
   });
 
@@ -595,6 +614,8 @@ describe("signInAgain", () => {
     mocks.signOut.mockResolvedValue({ error: null });
     await expect(signInAgain(form({ next: "/settings#sign-in" }))).rejects.toThrow(`REDIRECT:/sign-in?next=${encodeURIComponent("/settings#sign-in")}&again=1`);
     expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: "local" });
+    // No sign-out: what this phone keeps waits for the same person (USE-389).
+    expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 
   it("still loads the email step when nothing is left of the session, and checks next", async () => {
@@ -628,6 +649,8 @@ describe("signOutEverywhere", () => {
     expect(mocks.adminSignOut.mock.invocationCallOrder[0]).toBeLessThan(mocks.signOut.mock.invocationCallOrder[0]);
     // It does not leave the page: the page clears its import records first.
     expect(mocks.redirect).not.toHaveBeenCalled();
+    // As the sign-out route's reply does, in case the page is closed before it has (USE-389).
+    expect(mocks.setCookie.mock.calls).toEqual([["tuckaway-session-ended", "out", { path: "/", maxAge: 600, sameSite: "lax", httpOnly: false, secure: false }]]);
   });
 
   it.each(["forbidden", "signed_out", "account_changed"] as const)("refuses, and ends nothing, when the caller is refused (%s)", async (refused) => {
@@ -635,6 +658,7 @@ describe("signOutEverywhere", () => {
     expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: refused });
     expect(mocks.adminSignOut).not.toHaveBeenCalled();
     expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 
   // The library's own signOut counts these as success. Here nothing was
@@ -657,11 +681,13 @@ describe("signOutEverywhere", () => {
     mocks.adminSignOut.mockResolvedValue({ data: null, error: authError(status, code) });
     expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "failed" });
     expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 
   it("answers failed when the call throws", async () => {
     mocks.adminSignOut.mockRejectedValue(new TypeError("fetch failed"));
     expect(await signOutEverywhere(OWNER)).toEqual({ ok: false, error: "failed" });
+    expect(mocks.setCookie).not.toHaveBeenCalled();
   });
 
   it("answers signed_out when there is no session token to end", async () => {

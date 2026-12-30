@@ -446,7 +446,7 @@ describe("search on home", () => {
     const order = ["first-result", "second-result", "third-result", "fourth-result"].map((title) => html.indexOf(title));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     // Each is one paragraph: a magnifier only for the eye, the search box's and the same for every reason, then the words (USE-317).
-    const reasons = [...html.matchAll(/<p class="[^"]*">(<svg [^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>).)*<\/svg>)((?:Found in|Similar in meaning)[^<]*)<\/p>/g)];
+    const reasons = [...html.matchAll(/<p class="[^"]*"><span class="[^"]*">(<svg [^>]*aria-hidden="true"[^>]*>(?:(?!<\/svg>).)*<\/svg>)<\/span>((?:Found in|Similar in meaning)[^<]*)<\/p>/g)];
     expect(reasons.map(([, , words]) => words)).toEqual(["Found in your note and the description", "Found in the text in the image", "Similar in meaning"]);
     expect(new Set(reasons.map(([, icon]) => icon)).size).toBe(1);
     const drawing = (markup: string) => markup.match(/<svg [^>]*>(.*?)<\/svg>/)![1];
@@ -468,7 +468,7 @@ describe("search on home", () => {
     expect(homeLink).toContain(`href="/items/${items[0].id}"`);
     expect(html).toContain(homeLink);
     expect(html).toMatch(/<a [^>]*class="[^"]*after:absolute after:inset-0[^"]*"[^>]*><span class="sr-only">Link: <\/span><bdi>first-result<\/bdi><\/a>/);
-    expect(html).toMatch(/<\/a><\/p>.*?<\/svg>Found in your note<\/p>/);
+    expect(html).toMatch(/<\/a><\/p>.*?<\/svg><\/span>Found in your note<\/p>/);
     // Nothing of the query is in a link, or anywhere else in the page.
     expect(html.replace(/value="[^"]*"/, "")).not.toContain(QUERY);
   });
@@ -640,7 +640,7 @@ describe("after the item page deleted an item (USE-45)", () => {
     noteDeleted(ALICE, GONE, "focus");
     const html = render([row(GONE)]);
     expect(html).not.toContain("Row bbbb");
-    expect(html).toMatch(/<p tabindex="-1"[^>]*><svg[^>]*>.*?<\/svg><span>Item deleted\.<\/span><\/p>/);
+    expect(html).toMatch(/<p tabindex="-1"[^>]*><span class="flex min-h-\[1lh\] shrink-0 items-center"><svg[^>]*>.*?<\/svg><\/span><span>Item deleted\.<\/span><\/p>/);
   });
 });
 
@@ -652,7 +652,7 @@ describe("the review account's notice", () => {
     renderToStaticMarkup(createElement(SaveProvider, { initial: INITIAL_SAVE_STATE }, createElement(ItemList, { owner: ALICE, initial: { items, nextCursor: null }, serverNow: NOW, reviewAccount, ...extra })));
   const LINE1 = `<p class="text-label font-medium text-foreground">${REVIEW_NOTICE.line1}</p>`;
   const LINE2 = `<p class="mt-1 text-meta text-muted">${REVIEW_NOTICE.line2.replace(/'/g, "&#x27;")}</p>`;
-  const notice = (classes: string) => `<div data-fade-in="true" class="flex items-start gap-2 ${classes}"><svg width="20" height="20"`;
+  const notice = (classes: string) => `<div data-fade-in="true" class="flex items-start gap-2 ${classes}"><span class="flex min-h-[1lh] shrink-0 items-center text-label"><svg width="20" height="20"`;
   const items = [toListItem(source({ title: "A sample item" }))];
   const reached = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-09T00:00:00.000Z", reached: true };
   const aiPaused = { spentUsd: 0.3, ceilingUsd: 0.3, paused: "user", resumesAt: "2026-12-06T00:00:00.000Z" };
@@ -676,7 +676,7 @@ describe("the review account's notice", () => {
     expect(at).toBeLessThan(html.indexOf(LINE1));
     expect(html.indexOf(LINE1)).toBeLessThan(html.indexOf(">Recent<"));
     // The info icon, in muted, not the pending colour or a warning.
-    expect(html.slice(at, html.indexOf(LINE1))).toMatch(/^<div data-fade-in="true" class="[^"]*"><svg [^>]*aria-hidden="true"[^>]*class="shrink-0 text-muted">/);
+    expect(html.slice(at, html.indexOf(LINE1))).toMatch(/^<div data-fade-in="true" class="[^"]*"><span class="[^"]*"><svg [^>]*aria-hidden="true"[^>]*class="shrink-0 text-muted">/);
   });
 
   it("is not a live region, takes no focus and has nothing to press", () => {
@@ -695,7 +695,7 @@ describe("the review account's notice", () => {
     expect(html.indexOf("Images are paused</p>")).toBeLessThan(html.indexOf("Reading is paused</p>"));
     expect(html.indexOf("Reading is paused</p>")).toBeLessThan(html.indexOf(">Recent<"));
     // Only the last of them, the AI's, keeps the 20px above Recent.
-    const classes = (line: string) => [...html.slice(0, html.indexOf(line)).matchAll(/<div data-fade-in="true" class="flex items-start gap-2 ([^"]*)"><svg/g)].at(-1)?.[1];
+    const classes = (line: string) => [...html.slice(0, html.indexOf(line)).matchAll(/<div data-fade-in="true" class="flex items-start gap-2 ([^"]*)"><span class="[^"]*"><svg/g)].at(-1)?.[1];
     expect([LINE1, "Images are paused</p>", "Reading is paused</p>"].map(classes)).toEqual(["mt-4 px-4 md:px-3", "mt-4 px-4 md:px-3", "mt-4 mb-5 px-4 md:px-3"]);
   });
 

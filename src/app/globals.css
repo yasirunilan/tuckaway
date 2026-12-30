@@ -300,6 +300,41 @@
   }
 }
 
+/* On a very narrow row (USE-379; docs/DESIGN.md, "The Delete with a mouse or
+   trackpad"): where a mouse keeps a space for a Delete at each row's end, a
+   row too narrow for its longest word has that space under its picture
+   instead. The width is the row's own: its padding (2rem), the picture and
+   the Delete (64px and 48px), the two gaps (1.5rem) and "analyzed" with its
+   icon (16px + 3.68rem), and 0.06rem more for "imported" in the import row.
+   Work it out again if one of them changes. A note's row has no picture, so
+   only two parts, and doesn't change. */
+@media (hover: hover) and (pointer: fine) {
+  ul:has(> li > :is([data-row-delete], [data-delete-space])) {
+    container: delete-rows / inline-size;
+  }
+
+  @container delete-rows (width < calc(128px + 7.24rem)) {
+    li:has(> :nth-child(3):is([data-row-delete], [data-delete-space])) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 64px;
+      row-gap: 0.25rem;
+
+      /* The words beside both, and the two together centred against them. */
+      > :first-child {
+        grid-area: 1 / 1 / span 2;
+      }
+      > :nth-child(2) {
+        grid-area: 1 / 2;
+        align-self: end;
+      }
+      > :nth-child(3) {
+        grid-area: 2 / 2;
+        place-self: start center;
+      }
+    }
+  }
+}
+
 /* A button, or a link drawn as one. Pressed, it takes `--press-fill`
    (`sunken` unless the button names its own) and shrinks to 98%, except with
    reduced motion. A disabled or busy button keeps its look, as before. */
@@ -363,6 +398,16 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-geist-sans), system-ui, sans-serif;
+}
+
+/* A tab opened behind and never looked at draws nothing of its page while it
+   asks whether its account is still signed in here, so whoever opens it next
+   never sees the first account's items (USE-333). Nor does a page reached from
+   import, export or share, when the account changed meanwhile. Not `display:
+   none`: the page can still measure itself. src/app/(app)/session-watch.tsx
+   sets it. */
+html[data-session-unchecked] body {
+  visibility: hidden;
 }
 
 /* A change between pages (USE-310; docs/DESIGN.md, A6 moment 1). Forward,

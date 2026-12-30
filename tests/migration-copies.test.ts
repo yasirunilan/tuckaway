@@ -277,3 +277,76 @@ describe("20261223170000_status_requests.sql", () => {
     expect(status).not.toMatch(/^create (or replace )?function public\.take_request\(/m);
   });
 });
+
+// USE-395: what an account can add has an upper bound. These copies each keep
+// the rest of their source.
+describe("20261223210000_account_record_bounds.sql", () => {
+  const bounds = migration("20261223210000_account_record_bounds.sql");
+  // Kept if it runs out of time, and never held up by a failure.
+  const LEFT_FOR_LATER = " exception when query_canceled then return next; return; when others then null; end;";
+  const CLEAN_UP =
+    " perform pg_catalog.set_config('enable_nestloop', 'off', true);" +
+    " begin execute $q$ delete from auth.refresh_tokens where id = any (array(select t.id from auth.refresh_tokens t" +
+    " join (select n.session_id, max(n.id) as id from auth.refresh_tokens n where n.revoked group by n.session_id) newest" +
+    " on newest.session_id = t.session_id and t.id < newest.id" +
+    " where t.revoked and t.updated_at < pg_catalog.now() - interval '24 hours'" +
+    " limit 10000 for update of t skip locked)) $q$;" +
+    " execute $q$ delete from auth.refresh_tokens where id = any (array(select t.id from auth.refresh_tokens t" +
+    " join (select r.session_id, r.id from (select n.session_id, n.id, pg_catalog.row_number() over (partition by n.session_id order by n.id desc) as place" +
+    " from auth.refresh_tokens n where not n.revoked) r where r.place = 20) twentieth" +
+    " on twentieth.session_id = t.session_id and t.id < twentieth.id" +
+    " where not t.revoked and t.updated_at < pg_catalog.now() - interval '24 hours'" +
+    " limit 10000 for update of t skip locked)) $q$;" +
+    " execute $q$ delete from auth.mfa_challenges where id = any (array(select c.id from auth.mfa_challenges c where c.created_at < pg_catalog.now() - interval '24 hours'" +
+    " limit 10000 for update skip locked)) $q$;" +
+    LEFT_FOR_LATER +
+    " begin execute $q$ delete from auth.flow_state where id = any (array(select f.id from auth.flow_state f where f.created_at < pg_catalog.now() - interval '24 hours'" +
+    " limit 10000 for update skip locked)) $q$;" +
+    LEFT_FOR_LATER +
+    " begin execute $q$ update auth.sessions s set user_agent = pg_catalog.left(s.user_agent, 500)" +
+    " where s.id = any (array(select l.id from auth.sessions l where pg_catalog.octet_length(l.user_agent) > 2000" +
+    " limit 10000 for update skip locked)) $q$;" +
+    LEFT_FOR_LATER;
+  const SIZES =
+    " v_text_new := coalesce(pg_catalog.octet_length(p_extracted_text_sealed), 0) + coalesce(pg_catalog.pg_column_size(p_text_words), 0);" +
+    " select coalesce(pg_catalog.sum(s.bytes) filter (where s.item_id = v_job.item_id), 0), coalesce(pg_catalog.sum(s.bytes) filter (where s.item_id <> v_job.item_id), 0)" +
+    " into v_text_own, v_text_others from (select c.item_id, coalesce(pg_catalog.octet_length(c.extracted_text_sealed), 0) + coalesce(pg_catalog.pg_column_size(c.text_words), 0) as bytes" +
+    " from public.item_content c where c.user_id = v_job.user_id) s;" +
+    " v_text_full := v_text_new > v_text_own and v_text_others + v_text_new > c_page_text_max;";
+
+  it.each([
+    ["public.check_capacity", "20261223000000_small_images.sql", [[CLEAN_UP, ""]]],
+    [
+      "public.complete_enrich_job",
+      "20261223180000_shared_title.sql",
+      [
+        [" c_page_text_max constant bigint := 104857600;", ""],
+        [" v_text_new bigint; v_text_own bigint; v_text_others bigint; v_text_full boolean := false;", ""],
+        [SIZES, ""],
+        ["extracted_text_sealed = case when v_text_full then c.extracted_text_sealed else p_extracted_text_sealed end,", "extracted_text_sealed = p_extracted_text_sealed,"],
+        ["text_words = case when v_text_full then c.text_words else p_text_words end,", "text_words = p_text_words,"],
+        ["words_version = case when v_text_full and c.text_words is not null then least(c.words_version, p_words_version) else p_words_version end", "words_version = p_words_version"],
+        ["case when v_text_full then null else p_extracted_text_sealed end", "p_extracted_text_sealed"],
+        ["case when v_text_full then null else p_text_words end", "p_text_words"],
+      ],
+    ],
+  ] as const)("copies %s from %s, changing only what holds the bound", (name, source, changes) => {
+    let copy = code(definition(bounds, name));
+    for (const [made, was] of changes) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration(source), name)));
+  });
+});
+
+// USE-398: an account's writes have a pace. The file rule keeps the rest of
+// its source.
+describe("20261223220000_write_pace.sql", () => {
+  it("copies private.file_limit_check from 20261223210000_account_record_bounds.sql, adding only the count", () => {
+    const copy = code(definition(migration("20261223220000_write_pace.sql"), "private.file_limit_check"));
+    const added = " if coalesce(auth.jwt() ->> 'role', '') = 'authenticated' then perform private.take_write_pace(auth.uid(), v_details, 2, 0); end if;";
+    expect(copy.split(added).length - 1).toBe(1);
+    expect(copy.replace(added, "")).toBe(code(definition(migration("20261223210000_account_record_bounds.sql"), "private.file_limit_check")));
+  });
+});

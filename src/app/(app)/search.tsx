@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { BUSY_HEADING, BUSY_PARAGRAPH } from "@/lib/auth/busy-words";
@@ -9,7 +10,7 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { searchSlowDownView } from "@/lib/limits/slow-down";
 import { fetchSearch } from "@/lib/search/client";
 import { setHomeAction, takeListWanted } from "@/lib/search/home-action";
-import { heldRefusal, noteRefusal } from "@/lib/search/refusal";
+import { heldRefusal, noteRefusal, refusalSince } from "@/lib/search/refusal";
 import { MAX_QUERY_LENGTH } from "@/lib/search/query";
 import { reasonLine } from "@/lib/search/reason";
 import {
@@ -70,7 +71,8 @@ function useSearch(owner: string, initial?: SearchState, kept?: KeptSearch): Sea
   const [held, setHeld] = useState(() => {
     if (initial) return initial;
     const refused = heldRefusal(owner, Date.now());
-    return kept ? searchFromKept(owner, kept, refused) : { ...startSearch(owner), slowed: refused };
+    if (!kept) return { ...startSearch(owner), slowed: refused };
+    return searchFromKept(owner, kept, refused ?? (kept.leftAt === undefined ? null : refusalSince(owner, kept.leftAt)));
   });
   // Not `held` as it is: if it was filled for another account, it is not used.
   const state = searchFor(held, owner);
@@ -173,11 +175,12 @@ function useSearch(owner: string, initial?: SearchState, kept?: KeptSearch): Sea
 
 /**
  * Hands home what its copy keeps of the search (USE-249) each time the text,
- * what is below the box or the refusal changes while home is shown. In a
- * layout effect, never during render.
+ * what is below the box or the refusal changes while home is shown, and tells
+ * it when home is left (USE-326). In layout effects, never during render.
  */
-function useKeepSearch({ text, view, slowed }: SearchState, onKeep: ((search: KeptSearch) => void) | undefined) {
+function useKeepSearch({ text, view, slowed }: SearchState, onKeep: SearchAreaProps["onKeep"], onLeave: SearchAreaProps["onLeave"]) {
   useLayoutEffect(() => onKeep?.(keptSearch({ text, view, slowed })), [onKeep, text, view, slowed]);
+  useLayoutEffect(() => () => onLeave?.(Date.now()), [onLeave]);
 }
 
 type SearchAreaProps = {
@@ -196,6 +199,8 @@ type SearchAreaProps = {
   kept?: KeptSearch;
   /** Told what home's copy is to keep of the search, each time that changes (USE-249). */
   onKeep?(search: KeptSearch): void;
+  /** Told when home is hidden or let go of, with the time (USE-326). */
+  onLeave?(at: number): void;
   /** Shown under the box whatever is below it, so it does not move while a query is typed: the paused notice (USE-38). */
   notice?: ReactNode;
   /**
@@ -211,10 +216,10 @@ type SearchAreaProps = {
  * results in its place. The content is not unmounted by typing: whatever was
  * on screen stays, at full strength, until its replacement arrives.
  */
-export function SearchArea({ owner, now, timeZone, children, initial, kept, onKeep, notice, invitation }: SearchAreaProps) {
+export function SearchArea({ owner, now, timeZone, children, initial, kept, onKeep, onLeave, notice, invitation }: SearchAreaProps) {
   const search = useSearch(owner, initial, kept);
   const { state, clear } = search;
-  useKeepSearch(state, onKeep);
+  useKeepSearch(state, onKeep, onLeave);
   const box = useRef<HTMLInputElement>(null);
 
   // A search settling, or the list coming back, closes an open row at once (USE-214).
@@ -425,7 +430,9 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
         ) : (
           <>
             <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-              <ErrorIcon className="mt-0.5" />
+              <BesideLine>
+                <ErrorIcon />
+              </BesideLine>
               <span>You&apos;ve been signed out. Sign in again to search.</span>
             </p>
             {/* A plain link, so the sign-in page loads as a new document. */}

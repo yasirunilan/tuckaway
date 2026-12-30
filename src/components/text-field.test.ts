@@ -8,6 +8,7 @@ import * as signIn from "@/lib/auth/sign-in-state";
 
 import { classesOf, sideInset, TEXT_FIELD_INSET } from "../../tests/side-inset";
 
+import { BesideLine } from "./beside-line";
 import { InfoIcon } from "./icons";
 import { TextArea, TextField } from "./text-field";
 
@@ -58,7 +59,7 @@ describe("TextField", () => {
   it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
     const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
     expect(html).toContain(
-      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(InfoIcon, { className: "mt-0.5" }))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(BesideLine, null, createElement(InfoIcon)))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
     );
     // 16px, and hidden from screen readers: the words carry the meaning.
     expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);

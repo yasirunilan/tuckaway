@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PICTURE_FADE } from "@/components/motion";
 import { resetOpened } from "@/lib/items/opened";
-import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
+import { toListItem, UNREADABLE_TITLE, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveAction } from "@/lib/save/state";
 
-import { ItemList } from "./item-list";
+import { ItemList, LoadError } from "./item-list";
 import { SaveProvider, useSave } from "./save-provider";
 
 // Rows and pictures arriving on home (USE-312; docs/DESIGN.md, look A's
@@ -22,6 +22,8 @@ import { SaveProvider, useSave } from "./save-provider";
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));
+// "Couldn't load your items" asks for the router, for its "Try again".
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, push() {}, replace() {} }) }));
 
 const OWNER = "11111111-1111-4111-8111-111111111111";
 const LOADED_AT = Date.parse("2026-12-05T13:00:00Z");
@@ -238,6 +240,39 @@ describe("a row that has just arrived at the top of home", () => {
     await act(async () => saver.dispatch({ type: "discard", id: item(14).id }));
     expect(rows()).toEqual(["Item 5 (tinted)", "Item 3", "Item 2", "Item 1"]);
     expect(asked).toHaveLength(2);
+  });
+
+  // USE-346: this row is drawn by lines of its own, so its tint is too.
+  it("starts a \"can't be shown\" row saved here on the same tint, which goes once its fade has run", async () => {
+    server();
+    render(home("visible"));
+    await settle();
+    await act(async () => save({ ...item(15), title: "", heading: UNREADABLE_TITLE, unreadable: true }));
+    const row = document.querySelector("main li")!;
+    expect(row.textContent).toContain(UNREADABLE_TITLE);
+    expect(row.classList.contains("arrive-tint")).toBe(true);
+    expect(asked).toEqual([{ row, keyframes: [{ opacity: 1, offset: 0 }], options: { duration: 600, easing: "linear", pseudoElement: "::before" }, finish: expect.any(Function) }]);
+    await act(async () => asked[0].finish());
+    expect(document.querySelector("main li")).toBe(row);
+    expect(row.classList.contains("arrive-tint")).toBe(false);
+  });
+
+  // USE-346: this screen draws its own list of the rows saved in this visit.
+  it("tints each row saved while home couldn't load its items, and not the row that was there", async () => {
+    server();
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT })), createElement(Saver)));
+    await settle();
+    expect(screen.getByRole("heading", { name: "Couldn't load your items" })).toBeTruthy();
+    expect(rows()).toEqual([]);
+
+    await act(async () => save(item(16)));
+    expect(rows()).toEqual(["Item 16 (tinted)"]);
+    await act(async () => asked[0].finish());
+    expect(rows()).toEqual(["Item 16"]);
+
+    await act(async () => save(item(17)));
+    expect(rows()).toEqual(["Item 17 (tinted)", "Item 16"]);
+    expect(asked.map(({ row }) => row.querySelector("a")?.textContent)).toEqual(["Note: Item 16", "Note: Item 17"]);
   });
 
   // "Remove animations" changes nothing here: the tint moves nothing, so it fades as before.

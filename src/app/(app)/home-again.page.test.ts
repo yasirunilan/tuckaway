@@ -15,6 +15,8 @@ import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
 import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
+import { focusWhenDrawn } from "../../../tests/focus-when-gone";
+import { renderKept } from "../../../tests/kept-page";
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { HomeHeading } from "./item-row";
@@ -249,7 +251,7 @@ describe("home shown again by Back", () => {
   it.each([
     ["no connection", null],
     ["a server error", () => Response.json({ error: "server_error" }, { status: 500 })],
-    ["the account's request limits", () => Response.json({ error: "slow_down", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } })],
+    ["Tuckaway being busy", () => Response.json({ error: "session_busy", message: "m" }, { status: 503, headers: { "retry-after": "60" } })],
     ["a session that ended", () => Response.json({ error: "unauthorized" }, { status: 401 })],
     ["a reply that is not a page", () => Response.json({ owner: OWNER, items: "none" })],
   ])("stays as it was left with %s, and says and sends nothing more", async (_what, answer) => {
@@ -659,6 +661,54 @@ describe("focus on home shown again by Back", () => {
     const EMPTY = { initial: pageOf([]) };
     const importLink = () => screen.queryByRole("link", { name: "Import screenshots" });
 
+    // What moves the page, in the order it does: to a place, or an element into the room above the Save button.
+    let moves: (number | Element)[] = [];
+    const scrolledTo = (at: number) => vi.spyOn(window, "scrollY", "get").mockReturnValue(at);
+    beforeEach(() => {
+      moves = [];
+      vi.spyOn(window, "scrollTo").mockImplementation(((to: ScrollToOptions) => void moves.push(to.top!)) as typeof window.scrollTo);
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, how) {
+        expect(how).toEqual({ block: "nearest", inline: "nearest", behavior: "instant" });
+        moves.push(this);
+      });
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    // USE-397: the skeleton is shorter than the guide, so the browser loses the place.
+    it("goes back to where the guide was left as the guide comes back, and no further than shows the link whole", async () => {
+      const network = server(firstPage(pageOf([])), null!, firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      // Answered, with no answer at all, and answered again from another place.
+      for (const at of [420, 420, 180]) {
+        scrolledTo(at);
+        fireEvent.click(importLink()!);
+        // Where the skeleton leaves the page.
+        scrolledTo(35);
+        await awayAndBack(view, "/import", { props: EMPTY });
+        expect(moves).toEqual([]);
+        await network.answer();
+        expect(document.activeElement).toBe(importLink());
+        expect(moves).toEqual([at, importLink()]);
+        moves = [];
+      }
+    });
+
+    it("goes back there too when the router has let home go, and Back makes it again", async () => {
+      const network = server(firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      scrolledTo(420);
+      fireEvent.click(importLink()!);
+      view.unmount();
+      scrolledTo(35);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      render(page("visible", EMPTY));
+      await settle();
+      expect(importLink()).toBeNull();
+      await network.answer();
+      expect(document.activeElement).toBe(importLink());
+      expect(moves).toEqual([420, importLink()]);
+    });
+
     it.each([
       ["", false],
       [" under StrictMode, where home asks twice", true],
@@ -689,6 +739,7 @@ describe("focus on home shown again by Back", () => {
       expect(importLink()).toBeNull();
       expect(document.activeElement).toBe(screen.getByRole("link", { name: /^Reading 10 imported images/ }));
       expect(document.activeElement?.getAttribute("href")).toBe("/import");
+      expect(moves).toEqual([]);
     });
 
     it("stays on the heading when the answer brings rows instead of the guide", async () => {
@@ -698,6 +749,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(titles()).toEqual(["Item 2", "Item 1"]);
       expect(document.activeElement).toBe(heading());
+      expect(moves).toEqual([]);
     });
 
     it("leaves focus where the person moved it while home asked", async () => {
@@ -709,6 +761,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(importLink()).not.toBeNull();
       expect(document.activeElement).toBe(settings);
+      expect(moves).toEqual([]);
     });
   });
 
@@ -773,6 +826,22 @@ describe("home that was empty, shown again by Back", () => {
     await back(view, { ...EMPTY, serverNow: LOADED_AT + 60_000 });
     expect(loading()).toBeNull();
     expect(nothing()).not.toBeNull();
+  });
+
+  // USE-251: the item page went, and its Delete with it. A page that is shown
+  // draws in a task of its own, and what runs after its change comes later still.
+  it("has focus on Item deleted. by the end of the task that shows home in the deleted item's place", async () => {
+    server(firstPage(pageOf([2])));
+    const start = { initial: pageOf([1, 2]) };
+    const show = renderKept((mode) => home(mode, start));
+    await act(async () => show("hidden"));
+    noteDeleted(OWNER, item(1).id, "focus");
+    const main = document.querySelector<HTMLElement>("main")!;
+    expect(main.style.display).toBe("none");
+    const focused = await focusWhenDrawn(() => main.style.display !== "none", () => show("visible"));
+    expect(focused?.textContent).toBe("Item deleted.");
+    await settle();
+    expect(document.activeElement).toBe(focused);
   });
 
   it("says so at once, with focus on it, when the item page deleted the last item", async () => {
@@ -903,7 +972,8 @@ describe("home shown again while imported images are read", () => {
     expect(network.asked).toHaveLength(4);
   });
 
-  it("stays as it was left when a page is missing, and reads them all on the next Back", async () => {
+  // The line above the rows says that the account's limit turned it away (USE-303, turned-away.page.test.ts).
+  it("keeps the rows as they were left when a page is missing, and reads them all on the next Back", async () => {
     const { network, view } = await startDownTheList(
       firstPage(pageOf([8, 7, 6], "after 6")),
       () => Response.json({ error: "slow_down", retryAfter: 30 }, { status: 429, headers: { "retry-after": "30" } }),
@@ -911,15 +981,17 @@ describe("home shown again while imported images are read", () => {
       firstPage(pageOf([5, 4, 3, 2, 1])),
     );
     await back(view, START);
-    const before = document.querySelector("main")?.innerHTML;
+    const before = document.querySelector("main ul")?.innerHTML;
     await network.answer();
     await network.answer();
-    expect(document.querySelector("main")?.innerHTML).toBe(before);
+    expect(document.querySelector("main ul")?.innerHTML).toBe(before);
+    expect(screen.getByText("Too many requests at once. Wait a minute, then try again.")).toBeTruthy();
     await leave(view, START);
     await back(view, START);
     await network.answer();
     await network.answer();
     expect(titles()).toEqual(ALL);
+    expect(screen.queryByText(/^Too many requests/)).toBeNull();
     expect(network.asked).toHaveLength(4);
   });
 
@@ -1614,7 +1686,7 @@ describe("home that the router has let go of, made again by Back", () => {
     const network = server(firstPage(pageOf([3, 2, 1])));
     const start = { initial: { items: [item(3, { status: "pending", title: "Not read yet" }), item(2), item(1)], nextCursor: null } };
     const view = render(home("visible", start));
-    noteSeen(OWNER, item(3).id, { ...READY, status: "pending", title: "Not read yet" });
+    act(() => noteSeen(OWNER, item(3).id, { ...READY, status: "pending", title: "Not read yet" }));
     await leave(view, start);
     await back(view, start);
     await network.answer();
@@ -1642,6 +1714,8 @@ describe("home that the router has let go of, made again by Back, with a search"
   const best = (count: number) => Array.from({ length: count }, (_unused, n) => found(count - n));
   const named = (items: SearchItem[]) => items.map(({ title }) => title);
   const matches = (items: SearchItem[], more = false) => Response.json({ items, more, owner: OWNER });
+  /** Search's refusal, for `wait` seconds. */
+  const turnedAway = (wait: number) => Response.json({ error: "slow_down", message: "m", retryAfter: wait }, { status: 429, headers: { "retry-after": String(wait) } });
   const searched = (text: string, view: SearchState["view"], change: Partial<SearchState> = {}): SearchState => ({ ...startSearch(OWNER), text, view, ...change });
   const resultsFor = (query: string, items: SearchItem[], more = false): SearchState["view"] => ({ kind: "results", query, items, more });
 
@@ -1788,6 +1862,69 @@ describe("home that the router has let go of, made again by Back, with a search"
       expect(requests.searches()).toBe(1);
       await flush(10 * SEARCH_PAUSE_MS);
       expect(requests.searches()).toBe(1);
+    });
+
+    // USE-326: the refusal goes to a home that isn't on screen, and is over before the person is back.
+    it.each<[string, { letGo?: "before the refusal" | "after it" }]>([
+      ["kept home", {}],
+      ["home let go of after the refusal came", { letGo: "after it" }],
+      ["home let go of before it came", { letGo: "before the refusal" }],
+    ])("a minute's refusal that came and ended while home was away: it shows, and one search follows after 400 ms (%s)", async (_name, { letGo }) => {
+      const requests = network();
+      const view = render(home("visible", { ...PROPS, search: searched("cat", resultsFor("cat", best(3))) }));
+      await flush();
+      fireEvent.change(box(), { target: { value: "cats" } });
+      await flush(SEARCH_PAUSE_MS);
+      expect(requests.searches()).toBe(1);
+      replaceAddress("/settings");
+      view.rerender(home("hidden", PROPS));
+      await flush();
+      if (letGo === "before the refusal") view.rerender(gone());
+      await requests.answer("/api/search", turnedAway(30));
+      if (letGo === "after it") view.rerender(gone());
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(1);
+
+      replaceAddress("/");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      view.rerender(home("visible", PROPS));
+      await flush();
+      const refusal = () => {
+        expect(box().value).toBe("cats");
+        expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+        expect(titles()).toEqual([]);
+        expect(screen.queryByText("3 matches")).toBeNull();
+      };
+      refusal();
+      await flush(SEARCH_PAUSE_MS - 1);
+      expect(requests.searches()).toBe(1);
+      await flush(1);
+      expect(requests.searches()).toBe(2);
+      refusal();
+      await requests.answer("/api/search", matches(best(2)));
+      expect(titles()).toEqual(named(best(2)));
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(2);
+    });
+
+    it("a minute's refusal that ended before home was left: it doesn't come back, and nothing is sent", async () => {
+      const requests = network();
+      const view = render(home("visible", PROPS));
+      await flush();
+      fireEvent.change(box(), { target: { value: "cats" } });
+      await flush(SEARCH_PAUSE_MS);
+      await requests.answer("/api/search", turnedAway(30));
+      expect(screen.getByRole("heading", { name: "Too many searches" })).toBeTruthy();
+      await flush(30_000);
+      await flush(SEARCH_PAUSE_MS);
+      await requests.answer("/api/search", matches(best(3)));
+      expect(requests.searches()).toBe(2);
+
+      await awayAndBack(view);
+      expect(screen.getByText("3 matches")).toBeTruthy();
+      expect(titles()).toEqual(named(best(3)));
+      await flush(5 * 60_000);
+      expect(requests.searches()).toBe(2);
     });
 
     it("the day's refusal: nothing, however long", async () => {

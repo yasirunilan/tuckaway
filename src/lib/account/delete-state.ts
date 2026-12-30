@@ -314,6 +314,8 @@ export type RunDeleteDeps = {
   /** "Sign out"'s marker for this device's import records. */
   markSignedOut(now: number): void;
   clearImportRecords(): Promise<void>;
+  /** Empties what this phone keeps for the account to be saved later (USE-389). Never throws. */
+  emptyKept(): Promise<void>;
   /** Marks the sign-in page's line for a deletion that may have happened (the reply was lost). */
   markMaybeDeleted(): void;
   /** A full load of `path`, replacing this page in the history. */
@@ -325,8 +327,8 @@ export type RunDeleteDeps = {
  * Press "Delete account" and act on the answer.
  *
  * - `ok`: this device's import records go, the marker first, so a tab that
- *   is importing writes none back; then sign-in loads, where the server's
- *   marker shows the done line.
+ *   is importing writes none back, and what this phone keeps for the account
+ *   goes too; then sign-in loads, where the server's marker shows the done line.
  * - A refusal or failure stays on the page, with "wasn't deleted" in its
  *   words; `account_changed` is the out-of-date notice.
  * - No usable answer: the deletion may have happened and only the reply was
@@ -386,7 +388,8 @@ export async function runDeleteAccount(deps: RunDeleteDeps): Promise<DeleteOutco
   }
 }
 
-async function clearDevice(deps: Pick<RunDeleteDeps, "markSignedOut" | "clearImportRecords" | "now">) {
+async function clearDevice(deps: Pick<RunDeleteDeps, "markSignedOut" | "clearImportRecords" | "emptyKept" | "now">) {
   deps.markSignedOut(deps.now());
   await deps.clearImportRecords();
+  await deps.emptyKept();
 }

@@ -6,7 +6,6 @@ import { backupsKept } from "@/lib/backups-kept";
 import { loadItemPage } from "@/lib/items/deps";
 
 import { PageChange } from "../../page-change";
-import { SessionWatch } from "../../session-watch";
 import { ItemTopBar } from "../../top-bar";
 import { ItemArrival, ItemFirstFrame } from "./first-frame";
 import { ItemLoadError, ItemScreen } from "./item-view";
@@ -49,17 +48,10 @@ async function SavedItem({ params }: { params: PageProps<"/items/[id]">["params"
   // One screen for every way of not having the item: an id that is not well
   // formed, one that never existed, a deleted item, another account's item.
   if (loaded.result === "not_found") notFound();
+  if (loaded.result === "failed") return <ItemLoadError />;
   return (
-    <>
-      {/* Loads the page again if the session stops being this account's. */}
-      <SessionWatch owner={loaded.owner} />
-      {loaded.result === "failed" ? (
-        <ItemLoadError />
-      ) : (
-        // Keyed by the account and the item: another account's item, or
-        // another item, is a new screen and never this one updated.
-        <ItemScreen key={`${loaded.owner}:${loaded.result.id}`} owner={loaded.owner} initial={loaded.result} retryPaused={loaded.retryPaused} budget={loaded.budget} dataBudget={loaded.dataBudget} serverNow={loaded.loadedAt} backups={backupsKept()} />
-      )}
-    </>
+    // Keyed by the account and the item: another account's item, or
+    // another item, is a new screen and never this one updated.
+    <ItemScreen key={`${loaded.owner}:${loaded.result.id}`} owner={loaded.owner} initial={loaded.result} retryPaused={loaded.retryPaused} budget={loaded.budget} dataBudget={loaded.dataBudget} serverNow={loaded.loadedAt} backups={backupsKept()} />
   );
 }

@@ -1,9 +1,11 @@
 "use client";
 
-import { useActionState, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useActionState, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
+import { KeptSpace, useKept } from "@/components/kept-message";
 import { NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
@@ -16,6 +18,7 @@ import { emailSchema } from "@/lib/auth/sign-in-state";
 import type { PolicyLinks } from "@/lib/auth/sign-up-settings";
 import { PRIVACY_LINE } from "@/lib/auth/sign-up-state";
 import { leadsToShare } from "@/lib/share/sign-in";
+import { clearingNow } from "@/lib/share/sign-in-settle";
 
 import { AccountLine } from "./account-line";
 import { CodeStep, ResendCode } from "./code-step";
@@ -70,6 +73,8 @@ const noSubscription = () => () => {};
  * `focusEmail`: the email field takes focus as the page loads, after "Use a
  * different account" or "Start again" (USE-49). `google`: this deployment
  * offers "Continue with Google" (USE-119); without it, step 1 is as before.
+ * `googleAgain`: the start step sent a press on it back here once (USE-389), so
+ * it takes focus and the next press goes through.
  * `signUps`: sign-ups are open (USE-106), so both steps end with "New to
  * Tuckaway? Create an account"; closed, the page is as before.
  * `checkSiteKey`: the security check's site key (USE-103), or null when the
@@ -82,6 +87,7 @@ export function SignInForm({
   next,
   focusEmail = false,
   google = false,
+  googleAgain = false,
   signUps = false,
   checkSiteKey = null,
   policyLinks = NO_POLICY_LINKS,
@@ -89,6 +95,7 @@ export function SignInForm({
   next: string;
   focusEmail?: boolean;
   google?: boolean;
+  googleAgain?: boolean;
   signUps?: boolean;
   checkSiteKey?: string | null;
   policyLinks?: PolicyLinks;
@@ -108,8 +115,14 @@ export function SignInForm({
   // is pressed.
   const notice = useSyncExternalStore(noSubscription, signInNoticeOnce, () => null);
   const [noticeGone, setNoticeGone] = useState(false);
+  const shownNotice = noticeGone ? null : notice;
+  // The line's space, and the smaller gap under it, stay until the answer (USE-241).
+  const keptNotice = useKept(requesting, shownNotice);
 
   const emailField = useRef<HTMLInputElement>(null);
+  const googleLink = useRef<HTMLAnchorElement>(null);
+  // A press on "Continue with Google" that waits for this device to be cleared.
+  const googleWaits = useRef(false);
   // Set at the press, before React draws "Sending…". The button is only
   // marked busy, so a click on it or Enter in the field would still send the
   // form: this stops each of them until the answer (USE-278).
@@ -127,8 +140,10 @@ export function SignInForm({
   const accountLine = signUps ? <AccountLine words="New to Tuckaway?" link="Create an account" href={signUpPathFor(safeNextPath(next))} /> : null;
 
   // An error puts the cursor back in the field it is about. A refusal is no
-  // verdict on the address: focus stays on the button that was pressed.
-  useEffect(() => {
+  // verdict on the address: focus stays on the button that was pressed. In the
+  // task that draws the answer: when "Send a new code" doesn't get through, the
+  // code step goes and takes the pressed button with it (USE-399).
+  useLayoutEffect(() => {
     if (request.step === "email" && request.error) emailField.current?.focus();
   }, [request]);
   // After "Use a different account" or "Start again" the email field takes
@@ -137,6 +152,27 @@ export function SignInForm({
   useEffect(() => {
     if (focusEmail) emailField.current?.focus();
   }, [focusEmail]);
+  // The page a press on "Continue with Google" was sent back to: its name is
+  // read out at once, and one key presses it again (USE-389).
+  useEffect(() => {
+    if (googleAgain) googleLink.current?.focus();
+  }, [googleAgain]);
+
+  /** While this device is cleared after a sign-out, about 2 seconds at most, a press waits and is then followed once. One that opens a new tab leaves this page, and its clearing, as they are. */
+  function pressGoogle(event: MouseEvent<HTMLAnchorElement>) {
+    setNoticeGone(true);
+    setAnswerGone(request);
+    const clearing = clearingNow();
+    if (clearing === null || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (googleWaits.current) return;
+    googleWaits.current = true;
+    const { href } = event.currentTarget;
+    void clearing.then(() => {
+      googleWaits.current = false;
+      window.location.assign(href);
+    });
+  }
 
   // Each step is the part above the security check and the part below it.
   // The check's slot stays where it is between them, so its widget is never
@@ -168,14 +204,18 @@ export function SignInForm({
     );
   }
 
-  const showNotice = notice !== null && !noticeGone;
   const answer = request.step === "email" && answerGone !== request ? request.answer : undefined;
   return (
     <>
       <div key="email-upper">
         {/* Filled after the page loads, so its line is announced once. */}
         <div role="status">
-          <SignInNoticeLine notice={showNotice ? notice : null} signUps={signUps} />
+          {keptNotice ? (
+            <KeptSpace>
+              <SignInNoticeLine notice={keptNotice} signUps={signUps} />
+            </KeptSpace>
+          ) : null}
+          <SignInNoticeLine notice={shownNotice} signUps={signUps} />
         </div>
         <form
           id={EMAIL_FORM}
@@ -188,7 +228,7 @@ export function SignInForm({
             setAnswerGone(request);
           }}
           noValidate
-          className={showNotice ? "mt-6" : "mt-10"}
+          className={shownNotice || keptNotice ? "mt-6" : "mt-10"}
         >
           <h1 className="font-serif text-heading font-medium">Sign in</h1>
           {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
@@ -206,6 +246,7 @@ export function SignInForm({
               notice={answer?.kind === "notice" ? answer.text : undefined}
               info={answer?.kind === "info" ? answer.text : undefined}
               refusal={answer?.kind === "refusal" ? answer.text : undefined}
+              waiting={requesting}
               value={email}
               onChange={(event) => {
                 setEmail(event.target.value);
@@ -237,19 +278,15 @@ export function SignInForm({
               <span aria-hidden="true" className="h-px flex-1 bg-border" />
             </div>
             <div className="mt-4">
-              <GoogleButton
-                next={next}
-                onClick={() => {
-                  setNoticeGone(true);
-                  setAnswerGone(request);
-                }}
-              />
+              <GoogleButton ref={googleLink} next={next} again={googleAgain} onClick={pressGoogle} />
             </div>
           </>
         ) : null}
         {accountLine}
         <p className="mt-8 flex items-start gap-2 text-meta text-muted">
-          <PadlockIcon className="mt-px" />
+          <BesideLine>
+            <PadlockIcon />
+          </BesideLine>
           <span>{PRIVACY_LINE}</span>
         </p>
         {/* From the column's edge, not under the padlock line's text: the policy explains its promise. */}

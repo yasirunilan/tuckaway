@@ -10,6 +10,8 @@ import { entryFor, newBatch, type Batch } from "@/lib/import/state";
 import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
+import { focusWhenDrawn, focusWhenGone } from "../../../../tests/focus-when-gone";
+import { keptLabel } from "../../../../tests/kept-space";
 import { SaveProvider } from "../save-provider";
 import { WhenCurrent } from "../top-bar-actions";
 import { BatchView, type GoneWhy } from "./batch-view";
@@ -729,6 +731,24 @@ describe("'Resume' and its checks", () => {
     expect(work.saves).toHaveLength(1);
   });
 
+  it("always has room for 'Checking…', whatever it reads, and is named only by what it reads (USE-393)", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    const button = first();
+    const reads = (label: string) => {
+      expect(keptLabel(button)).toBe("Checking…");
+      expect(screen.getByRole("button", { name: label })).toBe(button);
+    };
+    reads("Resume");
+    await user.click(button);
+    reads("Checking…");
+    await checked();
+    reads("Pause");
+    connection(false);
+    await settle();
+    reads("Try now");
+  });
+
   it("reads 'Checking…' for at least 600ms, and reads the record only then, so one discarded meanwhile gives way", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const gone = vi.fn();
@@ -1020,6 +1040,8 @@ describe("'Try 9 again' and its checks", () => {
     await user.click(screen.getByRole("button", { name: "Try 1 again" }));
     const busy = screen.getByRole("button", { name: "Checking…" });
     expect(busy.getAttribute("aria-disabled")).toBe("true");
+    // It keeps its size, so "Done" beside it stays where it is (USE-393).
+    expect(keptLabel(busy)).toBe("Try 1 again");
     await user.click(busy);
     expect(sessionAsks()).toBe(1);
     expect(work.saves).toHaveLength(0);
@@ -1542,5 +1564,87 @@ describe("a kept import shown again, and the server", () => {
     await settle(100);
     expect(heading()).toBe("Import paused");
     expect(checks()).toBe(before + 1);
+  });
+});
+
+// USE-251, docs/DESIGN.md, Accessibility checks: "Pause", or whatever had
+// focus, goes in the task that draws the end, so a moment later is a moment on
+// the page itself.
+describe("an import that ends moves focus to its heading in the task that draws the end (USE-251)", () => {
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+
+  /** Two uploads under way, with focus on "Pause". */
+  async function underWay() {
+    work.prepare = async () => ready;
+    render(kept("visible", { started: two }));
+    await settle();
+    expect(work.saves).toHaveLength(2);
+    act(() => first().focus());
+    expect(document.activeElement).toBe(first());
+    return first();
+  }
+  /** The first upload has been saved, so the next answer is the last. */
+  async function oneLeft() {
+    const pause = await underWay();
+    await act(async () => work.saves.shift()!(SAVED));
+    expect(pause.isConnected).toBe(true);
+    return pause;
+  }
+
+  it.each<[string, SaveResult, string]>([
+    ["everything is saved", SAVED, "2 screenshots imported"],
+    ["one couldn't be", { outcome: "rejected" }, "1 of 2 imported"],
+    ["the tab is signed out", { outcome: "signed_out" }, "You've been signed out"],
+    ["the tab is signed in to another account", { outcome: "account_changed" }, "Import stopped"],
+    ["the day's limit is reached", { outcome: "daily_limit", limit: 50, resetsAt: "2026-12-11T00:00:00Z" }, "1 of 2 imported"],
+  ])("when %s", async (_why, last, words) => {
+    const pause = await oneLeft();
+    const focused = await focusWhenGone(pause, () => work.saves.shift()!(last));
+    expect(heading()).toBe(words);
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("when it is stopped with 'Stop import', whose confirmation closes first", async () => {
+    const pause = await underWay();
+    act(() => screen.getByRole("button", { name: "Cancel import" }).click());
+    const stop = screen.getByRole("button", { name: "Stop import" });
+    const dialog = stop.closest("dialog")!;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    let open: boolean | null = null;
+    const focused = await focusWhenDrawn(
+      () => !pause.isConnected && ((open ??= dialog.open), true),
+      () => stop.click(),
+    );
+    expect(open).toBe(false);
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("when it ends under an open 'Stop this import?', which closes first", async () => {
+    const pause = await oneLeft();
+    act(() => screen.getByRole("button", { name: "Cancel import" }).click());
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    let open: boolean | null = null;
+    const focused = await focusWhenDrawn(
+      () => !pause.isConnected && ((open ??= dialog.open), true),
+      () => work.saves.shift()!(SAVED),
+    );
+    expect(open).toBe(false);
+    expect(focused).toBe(h1());
+    expect(document.activeElement).toBe(focused);
+  });
+
+  it("moves nothing when it is paused, or carries on", async () => {
+    const pause = await underWay();
+    act(() => pause.click());
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(document.activeElement).toBe(pause);
+    act(() => pause.click());
+    await checked();
+    expect(pause.textContent).toBe("Pause");
+    expect(document.activeElement).toBe(pause);
   });
 });

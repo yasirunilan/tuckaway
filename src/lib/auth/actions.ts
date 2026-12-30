@@ -1,6 +1,6 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { realDeleteDeps, runDeleteAccount } from "@/lib/account/delete";
@@ -9,6 +9,7 @@ import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { checkCaller, type CallerRefusal } from "./caller";
+import { markerDeletions, SESSION_ENDED_COOKIE, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_VALUES } from "./marker-cookies";
 import { refusedForRoom } from "./no-room";
 import { isSameOrigin } from "./origin";
 import { reviewPair } from "./review-code";
@@ -57,6 +58,12 @@ export async function verifyCode(_previous: VerifyCodeState, formData: FormData)
   const review = reviewPair(email.data, field(formData, "code"));
   const checked = review === null ? await checkEmailCode(email.data, field(formData, "code")) : await checkReviewCode(review);
   if ("reply" in checked) return checked.reply;
+
+  // A session has started. A marker left from an earlier one would have this
+  // device cleared again in this one, so both go, whether or not this request
+  // carried them (USE-389). The Google callback does the same.
+  const store = await cookies();
+  for (const { name, value, options } of markerDeletions()) store.set(name, value, options);
 
   // Checked here, at the moment of redirecting, not only where the link was built.
   const next = safeNextPath(field(formData, "next"));
@@ -260,7 +267,9 @@ export type SignOutEverywhereResult = { ok: true } | { ok: false; error: CallerR
  * `failed`, and in both cases no session was ended.
  *
  * It does not redirect: the page clears this device's import records after
- * `ok` and before it leaves (threat 106).
+ * `ok` and before it leaves (threat 106). With `ok` the reply also sets the
+ * sign-out marker, as "Sign out" does, in case the page is closed before it
+ * has cleared this device (USE-389).
  */
 export async function signOutEverywhere(owner: unknown): Promise<SignOutEverywhereResult> {
   const caller = await checkCaller(owner);
@@ -284,6 +293,7 @@ export async function signOutEverywhere(owner: unknown): Promise<SignOutEverywhe
     // cookies. "local", so nothing more is asked of the service.
     const local = await supabase.auth.signOut({ scope: "local" });
     if (local.error) logFailure("Sign-out everywhere, this browser", local.error);
+    (await cookies()).set(SESSION_ENDED_COOKIE, SESSION_ENDED_VALUES.signed_out, SESSION_ENDED_COOKIE_OPTIONS);
     return { ok: true };
   } catch (error) {
     logFailure("Sign-out everywhere", error);

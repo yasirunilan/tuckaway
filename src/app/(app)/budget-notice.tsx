@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useSyncExternalStore } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { ClockIcon, EyeOffIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { noticeText } from "@/lib/budget/notice";
 import type { BudgetStatus } from "@/lib/budget/status";
@@ -63,7 +64,7 @@ export function PausedNotice({ budget, paused, now, inBrowser, where, className 
   const off = text.icon === "off";
   return (
     <div data-fade-in className={`flex items-start gap-2 ${className}`}>
-      {off ? <EyeOffIcon size={20} className="text-muted" /> : <PauseCircleIcon size={20} className="text-pending" />}
+      <BesideLine text="label">{off ? <EyeOffIcon size={20} className="text-muted" /> : <PauseCircleIcon size={20} className="text-pending" />}</BesideLine>
       <div className="min-w-0">
         <p className={`text-label font-medium ${off ? "text-foreground" : "text-pending"}`}>{text.line1}</p>
         <p className="mt-1 text-meta text-muted">{text.line2}</p>

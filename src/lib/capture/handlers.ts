@@ -6,6 +6,7 @@ import { AccountKeyError, ContentKeyError } from "@/lib/crypto";
 import { sniffImage } from "@/lib/images/sniff";
 import { nextUtcMidnight, secondsUntil } from "@/lib/limits/limits";
 import { slowDownResponse } from "@/lib/limits/requests";
+import { WRITE_PACE_WAIT_SECONDS } from "@/lib/limits/write-pace";
 
 import { captureItem, storeUpload } from "./capture";
 import { CaptureRefused, type CaptureContext, type LimitReached } from "./context";
@@ -317,6 +318,8 @@ export async function handleCaptureRequest(request: Request, deps: CaptureDeps):
       case "item_limit":
       case "import_cap":
         return answer(limitReached(result, deps.now()));
+      case "slow_down":
+        return answer(slowDownResponse(WRITE_PACE_WAIT_SECONDS));
       default:
         return answer(refuse(400, result.outcome));
     }
@@ -421,6 +424,10 @@ export async function handleUpload(request: Request, deps: CaptureDeps): Promise
       // No Retry-After: only deleting makes room, and no client retries it.
       log({ kind: "image", auth, outcome: result.outcome });
       return reply(429, { error: "storage_full", message: HTTP_MESSAGES.storage_full, limitBytes: result.limitBytes });
+    }
+    if (result.outcome === "slow_down") {
+      log({ kind: "image", auth, outcome: result.outcome });
+      return slowDownResponse(WRITE_PACE_WAIT_SECONDS);
     }
     log({ itemId: result.id, kind: "image", auth, outcome: result.outcome });
     return reply(201, { id: result.id, status: "uploaded" });

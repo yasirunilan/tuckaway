@@ -49,7 +49,8 @@ describe("a production build is never a development build (threat 185)", () => {
 
   it("no script and no deployment setting builds with --debug-prerender, which allows one", () => {
     const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
-    expect(pkg.scripts.build).toMatch(/^next build\b/);
+    // The share worker is built first (USE-388), and then the app, by `next build`.
+    expect(pkg.scripts.build).toMatch(/^node scripts\/build-share-worker\.mjs production && next build\b/);
     for (const [name, script] of Object.entries(pkg.scripts)) expect(script, `${name}: ${why}`).not.toMatch(/debug-prerender/);
     expect(readFileSync(path.join(ROOT, "vercel.json"), "utf8"), why).not.toMatch(/debug-prerender|allowDevelopmentBuild/);
   });

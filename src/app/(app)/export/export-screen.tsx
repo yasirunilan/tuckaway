@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK, Button } from "@/components/button";
 import {
   BookmarkIcon,
@@ -68,6 +69,7 @@ import { BUTTON_WIDTH, BUTTONS, Confirm, ErrorLine, Heading, Note, Page, Progres
 import { useRegion } from "../live-region";
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { SlowDownLine } from "../slow-down-line";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
@@ -173,8 +175,51 @@ export function ExportScreen({ owner }: { owner: string }) {
   // goes to the heading once counting is drawn, since the heading of the
   // state it left, such as Done or a build, is another element.
   const focusCounting = useRef(false);
+  // "Try again" after a count that failed, and whether its press sent focus
+  // to the heading, which has it until that count's answer (USE-250).
+  const countAgainButton = useRef<HTMLButtonElement>(null);
+  const countedAgain = useRef(false);
+  const handOver = useFocusHandOver(state);
   // Hydration-safe: the server never knows the width.
   const wide = useSyncExternalStore(subscribeNothing, desktop, () => false);
+
+  // --- where focus goes ------------------------------------------------------
+  // In the task that draws each change, before anything is painted (USE-251):
+  // the button that had focus goes with the state it was in.
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+    focusCounting.current = true;
+  }, []);
+  const phase = state.phase;
+  const drawn = useRef<Phase>("counting");
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = phase;
+    if (before === phase) return;
+    const arriving = focusCounting.current;
+    focusCounting.current = false;
+    switch (phase) {
+      // "Stop export" and "Cancel export" go with the export they stop
+      // (USE-399). "Try again" has moved focus itself (`countAgain`).
+      case "counting":
+        if (arriving) heading.current?.focus({ preventScroll: true });
+        else if (before !== "count_failed") heading.current?.focus();
+        break;
+      // Counted: focus stays where it is. After "Try again" it moves as `countAgain` says.
+      case "ready":
+      case "too_large":
+      case "count_failed":
+        break;
+      case "part_ready":
+        saveButton.current?.focus();
+        break;
+      case "part_saved":
+        buildButton.current?.focus();
+        break;
+      default:
+        heading.current?.focus();
+    }
+  }, [phase]);
 
   // --- counting starts when the page opens; everything held goes with it ----
   useEffect(() => {
@@ -189,8 +234,6 @@ export function ExportScreen({ owner }: { owner: string }) {
       run.count();
     };
     afresh();
-    heading.current?.focus({ preventScroll: true });
-    focusCounting.current = true;
     // The page going drops everything held. If the browser keeps it for a
     // return by Back, it counts afresh when shown again.
     const hidden = () => run.release();
@@ -241,8 +284,30 @@ export function ExportScreen({ owner }: { owner: string }) {
     };
   }, [run]);
 
-  // --- what is said, and where focus goes, when the state changes ------------
-  const phase = state.phase;
+  // --- "Try again" after a count that failed (USE-250) -----------------------
+  function countAgain() {
+    countedAgain.current = handOver(countAgainButton.current, () => heading.current?.focus({ preventScroll: true }));
+    run.count();
+  }
+  // Asked as the answer comes, before it is drawn: whether focus is still on
+  // the heading. Then it goes to "Try again" if that comes back, and stays on
+  // the heading otherwise, also where the answer draws the heading afresh.
+  useEffect(() => {
+    const stop = run.subscribe(() => {
+      if (!countedAgain.current || run.get().phase === "counting") return;
+      countedAgain.current = false;
+      handOver(heading.current, () => {
+        if (countAgainButton.current) countAgainButton.current.focus();
+        else heading.current?.focus({ preventScroll: true });
+      });
+    });
+    return () => {
+      stop();
+      countedAgain.current = false;
+    };
+  }, [run, handOver]);
+
+  // --- what is said when the state changes -----------------------------------
   const offline = state.phase === "building" && state.offline;
   // Tuckaway is busy (USE-162): said once, and its note stays until the export moves again.
   const busy = state.phase === "building" && state.busy === true;
@@ -266,13 +331,8 @@ export function ExportScreen({ owner }: { owner: string }) {
     const before = previous.current;
     previous.current = { phase, offline };
     if (before.phase === phase && before.offline === offline) return;
-    if (focusCounting.current) {
-      focusCounting.current = false;
-      if (phase === "counting") heading.current?.focus({ preventScroll: true });
-    }
     const current = run.get();
     const parts = partsOf(current);
-    const focusHeading = () => requestAnimationFrame(() => heading.current?.focus());
     if (!HOLDING.includes(phase)) requestAnimationFrame(() => setConfirm(null));
     if (before.offline && !offline) {
       clearAlert();
@@ -293,12 +353,8 @@ export function ExportScreen({ owner }: { owner: string }) {
         );
         break;
       }
-      case "empty":
-        focusHeading();
-        break;
       case "building":
         if (before.phase === "ready") announce("Export started.");
-        if (before.phase !== "building") focusHeading();
         break;
       case "part_ready":
         // Focus moves past the lines under the rows, so what was left out is said here.
@@ -307,37 +363,29 @@ export function ExportScreen({ owner }: { owner: string }) {
             ? `${exportEndsSaid(current.part, parts, current.ended.notExported)}${leftOutAnnouncement(current.failedIds.length, current.notCleanIds.length)}`
             : partReadyAnnouncement(current.part, parts, current.failedIds.length, current.notCleanIds.length),
         );
-        requestAnimationFrame(() => saveButton.current?.focus());
         break;
       case "part_saved":
         announce(`${partOf(current.part, parts)} sent to your downloads.`);
-        requestAnimationFrame(() => buildButton.current?.focus());
         break;
       case "done":
         announce(finishedAnnouncement(current.plan.missingIds.length + current.sent.failed + current.sent.notClean, current.sent.unreadable, current.ended?.notExported ?? 0));
-        focusHeading();
         break;
       case "limit":
         alarm(`Weekly image limit reached. ${savedSentence(current.sent.parts)}`);
-        focusHeading();
         break;
       case "slowed":
         alarm(exportStoppedView(current.sent.parts, current.slowDown, {}, current.limit).alert);
-        focusHeading();
         break;
       case "stopped":
         alarm("Export stopped. Something went wrong on our side.");
-        focusHeading();
         break;
       case "signed_out":
         alarm("You've been signed out. The export stopped.");
-        focusHeading();
         break;
       case "account_changed":
         // The top bar goes to the wordmark alone, as on every page that is out of date.
         dispatch({ type: "account_changed" });
         alarm("Export stopped. This tab is signed in to a different account now.");
-        focusHeading();
         break;
       case "count_failed":
         alarm(countFailedText(current));
@@ -424,11 +472,6 @@ export function ExportScreen({ owner }: { owner: string }) {
     }
   }
 
-  function startBuild(action: () => void) {
-    action();
-    requestAnimationFrame(() => heading.current?.focus());
-  }
-
   const parts = partsOf(state);
   const savedParts = "sent" in state && state.sent ? state.sent.parts : 0;
 
@@ -436,7 +479,7 @@ export function ExportScreen({ owner }: { owner: string }) {
     <Page>
       {/* Never drawn with an address: the built file's is set only for the moment of the press. */}
       <a ref={anchor} className="hidden" aria-hidden="true" tabIndex={-1} />
-      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} run={run} onSave={() => void save()} onBuild={startBuild} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
+      <Body state={state} parts={parts} wide={wide} now={now} headingRef={heading} saveRef={saveButton} buildRef={buildButton} countAgainRef={countAgainButton} onCountAgain={countAgain} run={run} onSave={() => void save()} onCancel={() => setConfirm({ kind: "cancel" })} onDone={() => {
         run.release();
         router.push("/settings");
       }} />
@@ -494,14 +537,15 @@ type BodyProps = {
   headingRef: RefObject<HTMLHeadingElement | null>;
   saveRef: RefObject<HTMLButtonElement | null>;
   buildRef: RefObject<HTMLButtonElement | null>;
+  countAgainRef: RefObject<HTMLButtonElement | null>;
   run: ExportRun;
+  onCountAgain(): void;
   onSave(): void;
-  onBuild(action: () => void): void;
   onCancel(): void;
   onDone(): void;
 };
 
-export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, run, onSave, onBuild, onCancel, onDone }: BodyProps) {
+export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, countAgainRef, run, onCountAgain, onSave, onCancel, onDone }: BodyProps) {
   switch (state.phase) {
     case "counting":
       return <ExportIntro counting headingRef={headingRef} />;
@@ -517,7 +561,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
           )}
           {/* Turned away for the day (USE-116): no button until it works again. */}
           {state.reason === "slow_down" && state.slowDown.forTheDay ? null : (
-            <Button variant="outlined" onClick={() => run.count()} className={`mt-3 ${BUTTON_WIDTH}`}>
+            <Button ref={countAgainRef} variant="outlined" onClick={onCountAgain} className={`mt-3 ${BUTTON_WIDTH}`}>
               Try again
             </Button>
           )}
@@ -544,7 +588,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
     case "ready":
       return (
         <ExportIntro headingRef={headingRef}>
-          <PlanReady plan={state.plan} now={now} onStart={(withImages) => onBuild(() => run.start(withImages))} />
+          <PlanReady plan={state.plan} now={now} onStart={(withImages) => run.start(withImages)} />
         </ExportIntro>
       );
     case "building": {
@@ -652,7 +696,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
             </div>
             {/* Another try would be refused while the allowance is reached. */}
             {failed > 0 && !ended ? (
-              <Button variant="outlined" onClick={() => onBuild(() => run.retryMissing())} className={BUTTON_WIDTH}>
+              <Button variant="outlined" onClick={() => run.retryMissing()} className={BUTTON_WIDTH}>
                 {failed === 1 ? "Try it again" : `Try the ${n(failed)} again`}
               </Button>
             ) : null}
@@ -683,7 +727,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
             ]}
           />
           <div className={BUTTONS}>
-            <Button ref={buildRef} variant="primary" onClick={() => onBuild(() => run.next())} className={BUTTON_WIDTH}>
+            <Button ref={buildRef} variant="primary" onClick={() => run.next()} className={BUTTON_WIDTH}>
               Build part {state.part + 1} of {parts}
             </Button>
             <Button variant="outlined" onClick={onSave} className={`flex items-center justify-center gap-2 ${BUTTON_WIDTH}`}>
@@ -747,7 +791,7 @@ export function Body({ state, parts, wide, now, headingRef, saveRef, buildRef, r
             Something went wrong on our side while building {parts === 1 ? "your export" : `part ${state.part}`}.{state.sent.parts > 0 ? ` ${savedSentence(state.sent.parts)}` : ""}
           </p>
           <div className={BUTTONS}>
-            <Button variant="primary" onClick={() => onBuild(() => run.retryPart())} className={BUTTON_WIDTH}>
+            <Button variant="primary" onClick={() => run.retryPart()} className={BUTTON_WIDTH}>
               {parts === 1 ? "Try again" : `Try part ${state.part} again`}
             </Button>
             <Button variant="outlined" onClick={() => run.cancel()} className={BUTTON_WIDTH}>
@@ -851,7 +895,9 @@ function Spinner({ size: iconSize = 20 }: { size?: 16 | 20 }) {
 function NotEncrypted({ children }: { children: ReactNode }) {
   return (
     <p className="mt-5 flex items-start gap-2 text-body-sm font-medium text-foreground">
-      <WarningIcon size={20} className="mt-px" />
+      <BesideLine>
+        <WarningIcon size={20} />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -881,9 +927,9 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
         {counting ? (
           <>
             <p className="flex items-start gap-2 text-label text-pending">
-              <span className="mt-px">
+              <BesideLine>
                 <Spinner size={16} />
-              </span>
+              </BesideLine>
               <span>Counting what you&apos;ve saved…</span>
             </p>
             <div aria-hidden="true" className="mt-6 h-[52px] rounded-control bg-sunken md:w-48" />
@@ -1098,7 +1144,9 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
         // The image allowance is reached (USE-166): the weekly limit's layout and button, with its own words.
         <>
           <div className="mt-4 flex items-start gap-2">
-            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <BesideLine text="label">
+              <PauseCircleIcon size={20} className="text-pending" />
+            </BesideLine>
             <div>
               <p className="text-label font-medium text-pending">{held.line1}</p>
               <p className="mt-1 text-meta text-muted">{exportReachedNotice(budget.budgetBytes, allowanceTime(budget.resetsAt, now)).line2}</p>
@@ -1114,7 +1162,9 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
       ) : (
         <>
           <div className="mt-4 flex items-start gap-2">
-            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <BesideLine text="label">
+              <PauseCircleIcon size={20} className="text-pending" />
+            </BesideLine>
             <div>
               <p className="text-label font-medium text-pending">
                 {limitLine(plan)}

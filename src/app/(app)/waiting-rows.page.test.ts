@@ -89,11 +89,11 @@ type Reply = { status?: number; body?: Record<string, unknown>; headers?: Record
 /**
  * The made-up server. A status ask is answered at once: `finished` rows with
  * their row, the others waiting, or `reply` as given. A page read waits for
- * `answerPage`. Every request is recorded.
+ * `answerPage`, or for `failPage`. Every request is recorded.
  */
 function server() {
   const asked: { path: string; ids: string[]; account: string | null; at: number }[] = [];
-  const pages: ((response: Response) => void)[] = [];
+  const pages: ((response: Response | Promise<Response>) => void)[] = [];
   const world = { finished: {} as Finished, reply: null as Reply | null, owner: OWNER };
   /** The ids of the items saved through the sheet, in order. */
   const saved: string[] = [];
@@ -119,11 +119,16 @@ function server() {
       pages.shift()?.(Response.json({ importBacklog: null, budget: null, owner: OWNER, nextCursor: null, ...body }));
       await wait(0);
     },
+    /** Answers the page read with no rows: `response` as it is, or a connection that was lost. */
+    async failPage(response: Response | null) {
+      pages.shift()?.(response ?? Promise.reject(new TypeError("Failed to fetch")));
+      await wait(0);
+    },
   };
 }
 
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-const rowOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
+const rowOf = (n: number, inside: ParentNode = document) => inside.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
 const linkOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!;
 /** The list's own "Show more": never a row's Delete (USE-214). */
 const showMore = () => document.querySelector<HTMLButtonElement>("main section button:not([data-row-delete])")!;
@@ -144,13 +149,19 @@ function heard(): string[] {
   return texts;
 }
 
-/** The row as the list draws a row read already finished: what the answer's row must look like. */
+/**
+ * The row as the list draws a row read already finished: what the answer's
+ * row must look like. Looked up in its own drawing, because home's own row is
+ * in the page too, before it (USE-366).
+ */
 function drawnFinished(n: number, row: SeenRow): string {
   const view = render(
     // A millisecond later, so it is a page new to home and asks for nothing.
     createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(ItemList, { ...HOME, serverNow: LOADED_AT + 1, initial: { items: [asListItem(n, row)], nextCursor: null } }))),
   );
-  const html = rowOf(n).outerHTML;
+  const fresh = rowOf(n, view.container);
+  expect(fresh).not.toBe(rowOf(n));
+  const html = fresh.outerHTML;
   view.unmount();
   return html;
 }
@@ -227,6 +238,14 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
     expect(rowOf(9)).toBe(li);
     expect(linkOf(9)).toBe(link);
     expect(document.activeElement).toBe(link);
+    // The tint it arrived on (USE-312) fades over 600ms, long before this. The
+    // simulated page never ends a fade, as a browser does, so it is ended
+    // here, and home's own code then takes the tint away.
+    expect(li.className).toContain("arrive-tint");
+    const fades = li.getAnimations();
+    expect(fades).toHaveLength(1);
+    await act(async () => fades[0].finish());
+    expect(li.className).not.toContain("arrive-tint");
     expect(rowOf(9).outerHTML).toBe(drawnFinished(9, FAILED(9)));
     expect([...document.querySelectorAll("main li")]).toHaveLength(order.length);
     expect(search.value).toBe("");
@@ -470,6 +489,75 @@ describe("while Tuckaway is busy (USE-347)", () => {
   });
 });
 
+// A page carries its rows' states, so home counts its next ask from it, as from an ask's own answer.
+describe("when home asks next, after \"Show more\" (USE-348)", () => {
+  const WITH_MORE: Partial<ListProps> = { initial: { ...HOME.initial, nextCursor: "made-up-cursor" } };
+  const OLDER = { items: [item(0, { status: "ready", title: "An older made-up page" })] };
+  const press = () => act(async () => showMore().click());
+  /** When home asked about its waiting rows, in ms after its page was read. */
+  const askedAt = (network: ReturnType<typeof server>) => network.statusAsks().map((one) => one.at - LOADED_AT);
+
+  it("asks 10 s after a page's answer, not 10 s after the answer before it", async () => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    await wait(7_000);
+    await press();
+    await wait(1_000);
+    await network.answerPage(OLDER);
+    expect(rowOf(0).textContent).toContain("An older made-up page");
+    await wait(9_999);
+    expect(askedAt(network)).toEqual([]);
+    await wait(1);
+    expect(askedAt(network)).toEqual([18_000]);
+  });
+
+  it("is back at 10 s after a page's answer, when asks that failed had slowed it", async () => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    network.world.reply = { status: 500 };
+    // Two fail, the second 16 s after the first. The next would come 32 s after that, at 58 s.
+    await wait(30_000);
+    expect(askedAt(network)).toEqual([10_000, 26_000]);
+    await press();
+    await wait(1_000);
+    await network.answerPage(OLDER);
+    await wait(9_999);
+    expect(askedAt(network)).toHaveLength(2);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000, 26_000, 41_000]);
+  });
+
+  it.each([
+    ["an error", () => new Response(null, { status: 500 })],
+    ["no connection", () => null],
+    ["the minute's limit", () => Response.json({ error: "slow_down" }, { status: 429, headers: { "retry-after": "60" } })],
+    ["a busy answer", () => Response.json({ error: SESSION_BUSY, message: "made-up" }, { status: 503, headers: { "retry-after": "60", "x-tuckaway-busy": "1" } })],
+  ])("asks when it would have, before and after asks that failed, when \"Show more\" gets %s", async (_what, failure) => {
+    const network = server();
+    render(home("visible", WITH_MORE));
+    network.world.reply = { status: 500 };
+    await wait(7_000);
+    await press();
+    await wait(1_000);
+    await network.failPage(failure());
+    expect(showMore().textContent).toBe("Try again");
+    await wait(1_999);
+    expect(askedAt(network)).toEqual([]);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000]);
+    await wait(20_000);
+    expect(askedAt(network)).toEqual([10_000, 26_000]);
+    await press();
+    await wait(1_000);
+    await network.failPage(failure());
+    expect(showMore().textContent).toBe("Try again");
+    await wait(26_999);
+    expect(askedAt(network)).toHaveLength(2);
+    await wait(1);
+    expect(askedAt(network)).toEqual([10_000, 26_000, 58_000]);
+  });
+});
+
 describe("home hidden and shown again (USE-336, tests 13 and 14)", () => {
   it("asks nothing while the router hides home; shown again, waits for its first-page read, then asks only about the rows it didn't cover", async () => {
     const network = server();
@@ -539,6 +627,31 @@ describe("what a screen reader hears (USE-336, test 16)", () => {
     expect(texts).toEqual([]);
     await wait(1 + REGION_GAP_MS);
     expect(texts).toEqual(["A page you saved is ready."]);
+  });
+
+  // USE-369: the same on "Couldn't load your items", which has a region of its own.
+  it.each([
+    ["the add sheet", () => save({ type: "open" }), () => save({ type: "close" })],
+    ["a row's Delete sheet", () => rowOf(8).querySelector<HTMLButtonElement>("[data-row-delete]")!.click(), () => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find((button) => button.textContent === "Cancel")!.click()],
+  ])("holds the line on the screen for a list that couldn't be loaded while %s is open, and says it 1.5 s after that has closed", async (_which, open, close) => {
+    const network = server();
+    render(createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT })), createElement(Saver)));
+    await act(async () => saved(item(8)));
+    await act(async () => saved(item(9)));
+    await act(async () => open());
+    // The screen's own words, in its alert since before the sheet opened, are none of the region's.
+    const alert = document.querySelector('[role="alert"]')!.textContent;
+    const texts = heard();
+    const lines = () => texts.filter((text) => text !== alert);
+    network.world.finished[idOf(9)] = READY(9);
+    await wait(10_000 + 5_000);
+    expect(rowOf(9).textContent).toContain("Made-up page 9");
+    expect(lines()).toEqual([]);
+    await act(async () => close());
+    await wait(REGION_HOLD_MS - 1);
+    expect(lines()).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(lines()).toEqual(["A page you saved is ready."]);
   });
 
   // USE-359: TalkBack may still be landing on the Save button, and drops a long line that comes then.

@@ -3,6 +3,7 @@
 import { notFound, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent, type ReactNode, type Ref } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, ExternalLinkIcon, EyeOffIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { PICTURE_FADE } from "@/components/motion";
@@ -42,6 +43,7 @@ import { PausedNotice, usePauseClock } from "../../budget-notice";
 import { BusyLine } from "../../busy-line";
 import { useDialogClosed } from "../../dialog-closed";
 import { MetaPart, useDeleted } from "../../item-row";
+import { focusStillOn, useLineFocus } from "../../line-focus";
 import { BACK_CHANGE } from "../../page-change-types";
 import { usePageShown } from "../../page-shown";
 import { RowsArrive } from "../../rows-arrive";
@@ -95,7 +97,9 @@ type Settle = (refusal: Refusal) => "signed_out" | "session_busy" | "failed" | n
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -109,11 +113,12 @@ function orFailed<T>(result: T | Slowed): T | "failed" {
 /**
  * Under the control that was pressed, when the reply says the session is
  * gone. `takeFocus`: it replaces the button that was just pressed, so focus
- * moves to "Sign in again" rather than being lost with the button.
+ * moves to "Sign in again", in the task that takes the button away (USE-251),
+ * rather than being lost with the button.
  */
 function SignedOut({ takeFocus = false }: { takeFocus?: boolean }) {
   const link = useRef<HTMLAnchorElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (takeFocus) link.current?.focus();
   }, [takeFocus]);
   return (
@@ -564,10 +569,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
       <ItemHeading ref={title} kind={item.kind} words={detailTitle(item)} focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {KIND_WORD[item.kind]}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{KIND_WORD[item.kind]}</MetaPart>
           {saved ? (
             <MetaPart>
               <span>
@@ -579,10 +581,7 @@ function Header({ item, focus }: { item: ItemDetail; focus: FocusRequest }) {
             </MetaPart>
           ) : null}
           {item.skipAi && item.status === "ready" ? (
-            <MetaPart>
-              <EyeOffIcon />
-              Not analyzed
-            </MetaPart>
+            <MetaPart icon={<EyeOffIcon />}>Not analyzed</MetaPart>
           ) : null}
         </span>
       </p>
@@ -617,10 +616,7 @@ function UnreadableHeader({ item, ref }: { item: ItemDetail; ref: Ref<HTMLHeadin
       <ItemHeading ref={ref} kind={item.kind} words={UNREADABLE_TITLE} unreadable focusable />
       <p className="mt-2 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {KIND_WORD[item.kind]}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{KIND_WORD[item.kind]}</MetaPart>
           {saved ? (
             <MetaPart>
               <span>
@@ -647,22 +643,26 @@ function StatusWords({ tone, still = false, children }: { tone: "pending" | "cal
   if (tone === "calm") {
     return (
       <p className="flex items-start gap-1.5 text-label font-medium text-foreground">
-        <InfoIcon className="mt-0.5" />
+        <BesideLine>
+          <InfoIcon />
+        </BesideLine>
         <span>{children}</span>
       </p>
     );
   }
   return (
-    <p className="flex items-center gap-1.5 text-label font-medium text-pending">
-      {still ? (
-        <ClockIcon />
-      ) : (
-        <>
-          <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-          <ClockIcon className="hidden motion-reduce:block" />
-        </>
-      )}
-      {children}
+    <p className="flex items-start gap-1.5 text-label font-medium text-pending">
+      <BesideLine>
+        {still ? (
+          <ClockIcon />
+        ) : (
+          <>
+            <SpinnerIcon className="animate-spin motion-reduce:hidden" />
+            <ClockIcon className="hidden motion-reduce:block" />
+          </>
+        )}
+      </BesideLine>
+      <span>{children}</span>
     </p>
   );
 }
@@ -675,7 +675,9 @@ function StatusWords({ tone, still = false, children }: { tone: "pending" | "cal
 function AllowanceNotice({ line1, line2 }: { line1: string; line2: string }) {
   return (
     <div className="mt-2 flex items-start gap-2">
-      <PauseCircleIcon size={20} className="shrink-0 text-pending" />
+      <BesideLine text="label">
+        <PauseCircleIcon size={20} className="text-pending" />
+      </BesideLine>
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{line1}</p>
         <p className="mt-1 text-meta text-muted">{line2}</p>
@@ -692,7 +694,9 @@ function AllowanceNotice({ line1, line2 }: { line1: string; line2: string }) {
 function AllowanceBeforePress({ children }: { children: string }) {
   return (
     <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -803,8 +807,11 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
   const pageClock = useItemClock(watch, serverNow, budget);
   const pause = held || item.skipAi ? null : pausedNow(budget, pageClock.now);
   const paused = pause === "app" || pause === "user" || pause === "credit" || pause === "off" ? pause : null;
-  // `slowDown`: turned away for the account's request limits (USE-116).
+  // `slowDown`: turned away for the account's request limits (USE-116). For
+  // the day, its line takes the button's place, and its focus if that was
+  // still there (USE-254).
   const [problem, setProblem] = useState<"signed_out" | "session_busy" | "failed" | SlowDown | null>(null);
+  const [lineTakesFocus, setLineTakesFocus] = useState(false);
   const busy = useRef(false);
   const checkNow = useTakeFocus<HTMLButtonElement>(focus);
 
@@ -826,7 +833,10 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     if (pressed) setChecking(false);
     if (isSlowed(result)) {
       watch.readEnded(false);
-      if (pressed) setProblem(result.slowDown);
+      if (pressed) {
+        setProblem(result.slowDown);
+        setLineTakesFocus(result.slowDown.forTheDay && focusStillOn(checkNow.current));
+      }
       return;
     }
     if (isRefusal(result)) {
@@ -874,6 +884,8 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id, owner]);
 
+  const slowed = typeof problem === "object" ? problem : null;
+  const forTheDay = slowed !== null && slowed.forTheDay;
   return (
     <section className="mt-5">
       <StatusWords tone="pending" still={paused !== null || held !== null}>
@@ -889,22 +901,26 @@ function PendingBlock({ item, owner, onItem, say, settle, moveFocus, focus, budg
         <p className="mt-2 text-body-sm text-muted">{PENDING_PARAGRAPH}</p>
       )}
       {/* Turned away for the day (USE-116): no button until it works again. */}
-      {typeof problem === "object" && problem?.forTheDay ? null : (
+      {forTheDay ? null : (
         <Button ref={checkNow} variant="text" onClick={() => void check("pressed")} aria-disabled={checking || undefined} className={`mt-1 ${BUSY}`}>
           {checking ? "Checking…" : "Check now"}
         </Button>
       )}
       {/* Always present, so a screen reader announces a problem when it appears. 8px under the paragraph when it takes the button's place. */}
-      <div role="alert" className={`empty:hidden ${typeof problem === "object" && problem?.forTheDay ? "mt-2" : ""}`}>
+      <div role="alert" className={`empty:hidden ${forTheDay ? "mt-2" : ""}`}>
         {problem === "signed_out" ? <SignedOut /> : null}
         {problem === "failed" ? <ErrorLine>Couldn&apos;t check. Check your connection and try again.</ErrorLine> : null}
         {problem === "session_busy" ? <BusyLine>{BUSY_CHECK_NOW_TEXT}</BusyLine> : null}
-        {typeof problem === "object" && problem !== null ? (
-          <SlowDownLine slowDown={problem} takeFocus>
-            {itemDataText(problem)}
-          </SlowDownLine>
-        ) : null}
+        {slowed && !lineTakesFocus ? <SlowDownLine slowDown={slowed}>{itemDataText(slowed)}</SlowDownLine> : null}
       </div>
+      {/* With focus the line is read, so it is outside the alert region, in the same place (USE-254). */}
+      {slowed && lineTakesFocus ? (
+        <div className="mt-2">
+          <SlowDownLine slowDown={slowed} takeFocus>
+            {itemDataText(slowed)}
+          </SlowDownLine>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -925,7 +941,9 @@ const ANALYZE_PAUSED = "Analyzing is paused while “Don't analyze new items” 
 function Paused({ sentence, refused, ref }: { sentence: string; refused: boolean; ref: Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} tabIndex={-1} className="mt-4 flex items-start gap-2 outline-none">
-      <EyeOffIcon className="mt-0.5 shrink-0 text-muted" />
+      <BesideLine text="body-sm">
+        <EyeOffIcon className="text-muted" />
+      </BesideLine>
       {/* One column after the icon, so the link lines up with the sentence at any text size. */}
       <div>
         <p className="text-body-sm text-muted">{refused ? `Not started. ${sentence}` : sentence}</p>
@@ -1023,7 +1041,9 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
         <div ref={cannot} tabIndex={-1} className="mt-4 outline-none">
           {/* About the item, which is saved: calm, not an error (USE-207). */}
           <p className="flex items-start gap-2 text-body-sm text-muted">
-            <InfoIcon className="mt-1" />
+            <BesideLine>
+              <InfoIcon />
+            </BesideLine>
             <span>{CANNOT_RETRY}</span>
           </p>
         </div>
@@ -1048,7 +1068,9 @@ function FailedBlock({ item, owner, paused, onItem, say, settle, moveFocus, focu
             {phase === "retry_limit" ? (
               // A wait with a known end, as the Limits lines: the pause circle in `pending`, never red (USE-207).
               <p className="flex items-start gap-2 text-label text-foreground">
-                <PauseCircleIcon className="mt-0.5 text-pending" />
+                <BesideLine>
+                  <PauseCircleIcon className="text-pending" />
+                </BesideLine>
                 <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>
               </p>
             ) : null}
@@ -1236,7 +1258,10 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
   const [open, setOpen] = useState(false);
   const [fetched, setFetched] = useState<string | null>(null);
   const [phase, setPhase] = useState<"idle" | "loading" | "session_busy" | "failed" | "signed_out" | SlowDown>("idle");
+  // Whether the day's line, which takes the button's place, takes focus too (USE-254).
+  const [lineTakesFocus, setLineTakesFocus] = useState(false);
   const heading = useRef<HTMLDivElement>(null);
+  const showButton = useRef<HTMLButtonElement>(null);
 
   const whole = more ? fetched : start;
   const short = collapsed(start, more);
@@ -1252,6 +1277,7 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
     const result = await load();
     if (isSlowed(result)) {
       setPhase(result.slowDown);
+      setLineTakesFocus(result.slowDown.forTheDay && focusStillOn(showButton.current));
       return;
     }
     if (isRefusal(result)) {
@@ -1269,6 +1295,8 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
     heading.current?.scrollIntoView({ block: "start" });
   }
 
+  const slowed = typeof phase === "object" ? phase : null;
+  const forTheDay = slowed !== null && slowed.forTheDay;
   return (
     <>
       <div ref={heading} className="scroll-mt-4">
@@ -1281,8 +1309,8 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
       {short === null ? null : (
         <>
           {/* Turned away for the day (USE-116): no button until it works again. */}
-          {typeof phase === "object" && phase.forTheDay ? null : (
-            <Button variant="outlined" onClick={open ? showLess : () => void showAll()} aria-disabled={phase === "loading" || undefined} aria-expanded={open} className={`mt-2 w-auto! ${BUSY}`}>
+          {forTheDay ? null : (
+            <Button ref={showButton} variant="outlined" onClick={open ? showLess : () => void showAll()} aria-disabled={phase === "loading" || undefined} aria-expanded={open} className={`mt-2 w-auto! ${BUSY}`}>
               {phase === "loading" ? "Loading…" : open ? "Show less" : "Show all"}
               <span className="sr-only"> {what}</span>
             </Button>
@@ -1291,13 +1319,17 @@ function LongText({ label, what, start, more, load, bodyClass, settle }: LongTex
           <div role="alert" className="mt-2 empty:hidden">
             {phase === "failed" ? <ErrorLine>Couldn&apos;t load the rest. Try again.</ErrorLine> : null}
             {phase === "session_busy" ? <BusyLine>{BUSY_SHOW_ALL_TEXT}</BusyLine> : null}
-            {typeof phase === "object" ? (
-              <SlowDownLine slowDown={phase} takeFocus>
-                {itemDataText(phase)}
-              </SlowDownLine>
-            ) : null}
+            {slowed && !lineTakesFocus ? <SlowDownLine slowDown={slowed}>{itemDataText(slowed)}</SlowDownLine> : null}
             {phase === "signed_out" ? <SignedOut /> : null}
           </div>
+          {/* With focus the line is read, so it is outside the alert region, in the same place (USE-254). */}
+          {slowed && lineTakesFocus ? (
+            <div className="mt-2">
+              <SlowDownLine slowDown={slowed} takeFocus>
+                {itemDataText(slowed)}
+              </SlowDownLine>
+            </div>
+          ) : null}
         </>
       )}
     </>
@@ -1475,19 +1507,16 @@ function AddressPart({ address, part, announce }: { address: string; part: Addre
 /**
  * The picture's line while the image allowance is reached (USE-166), in the
  * slot and style of the day's image limit: a wait with a known end, so the
- * pause circle in `pending` and the text in `foreground`. When it replaces
- * the "Try again" just pressed, focus moves to it, as for the day's limit.
+ * pause circle in `pending` and the text in `foreground`. `takeFocus` is as
+ * for the day's limit (SlowDownLine): it replaces the "Try again" just pressed.
  */
 function AllowanceLine({ takeFocus, children }: { takeFocus: boolean; children: string }) {
-  const line = useRef<HTMLParagraphElement>(null);
-  // A layout effect, as in SlowDownLine: focus moves in the same task as the
-  // change that took "Try again" away, before anything is painted (USE-240).
-  useLayoutEffect(() => {
-    if (takeFocus) line.current?.focus();
-  }, [takeFocus]);
+  const line = useLineFocus(takeFocus);
   return (
     <p ref={line} tabIndex={takeFocus ? -1 : undefined} className="flex items-start gap-2 text-label text-foreground outline-none">
-      <PauseCircleIcon className="mt-0.5 shrink-0 text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -1526,14 +1555,17 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   const link = bytes ? bytesAddress : route;
   const image = useRef<HTMLImageElement>(null);
   const viewButton = useRef<HTMLButtonElement>(null);
+  const againButton = useRef<HTMLButtonElement>(null);
   // An item with no picture the route serves shows the failed state at once.
   const [phase, setPhase] = useState<"loading" | "checking" | "shown" | "failed" | "signed_out">(initialUrl ? "loading" : "failed");
   // Why it failed, when it was the account's request limits (USE-116), and
-  // whether a press asked: the day's line then takes the focus of the button it removes.
-  const [slowed, setSlowed] = useState<{ slowDown: SlowDown; pressed: boolean } | null>(null);
+  // whether the day's line takes focus with the place of "Try again": only
+  // after a press, with focus still on it or on nothing (USE-254).
+  const [slowed, setSlowed] = useState<{ slowDown: SlowDown; takesFocus: boolean } | null>(null);
   // Why it failed, when the account's image allowance is reached (USE-166):
-  // when it starts again, when that answer came, and whether a press asked.
-  const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; pressed: boolean } | null>(null);
+  // when it starts again, when that answer came, and whether its line takes
+  // focus, by the same rule.
+  const [overAllowance, setOverAllowance] = useState<{ resetsAt: string; at: number; takesFocus: boolean } | null>(null);
   // Why it failed, when Tuckaway was busy (USE-226). Only a press asks again: it never tries by itself.
   const [busyAnswer, setBusyAnswer] = useState(false);
   // "Try again" has been offered. From then on it stays in place, marked
@@ -1591,8 +1623,10 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
     setPhase("checking");
     const result = await checkImage(browserFetch, id, owner);
     asking.current = false;
-    setSlowed(isSlowed(result) ? { slowDown: result.slowDown, pressed } : null);
-    setOverAllowance(isOverAllowance(result) ? { resetsAt: result.allowanceResetsAt, at: Date.now(), pressed } : null);
+    // Asked before anything is drawn, while "Try again" is still there.
+    const takesFocus = pressed && focusStillOn(againButton.current);
+    setSlowed(isSlowed(result) ? { slowDown: result.slowDown, takesFocus: takesFocus && result.slowDown.forTheDay } : null);
+    setOverAllowance(isOverAllowance(result) ? { resetsAt: result.allowanceResetsAt, at: Date.now(), takesFocus } : null);
     setBusyAnswer(result === "session_busy");
     if (isSlowed(result) || isOverAllowance(result) || result === "session_busy") {
       fail("failed");
@@ -1717,6 +1751,15 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
   const kept = busy ? pressedUnder : null;
   // Nothing a person can do ends the hold sooner, so no "Try again" (USE-166).
   const held = phase === "failed" ? overAllowance : null;
+  const slowedLine =
+    phase === "failed" && slowed ? (
+      <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.takesFocus}>
+        {pictureText(slowed.slowDown)}
+      </SlowDownLine>
+    ) : null;
+  const heldLine = held ? <AllowanceLine takeFocus={held.takesFocus}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null;
+  // With focus the line is read, so it is outside the alert region, in the same place (USE-254).
+  const lineTakesFocus = Boolean(slowed?.takesFocus || held?.takesFocus);
   // From the first line that takes the picture's place until the picture
   // shows, the box is never taller than 4:3, so that the line and "Try again"
   // aren't pushed off the screen (USE-338).
@@ -1782,19 +1825,21 @@ function Picture({ id, owner, initialUrl, needsSmall, settle, onUnreadable }: Pi
             )}
           </div>
         ) : null}
-        {phase === "failed" && slowed ? (
-          <SlowDownLine slowDown={slowed.slowDown} takeFocus={slowed.pressed}>
-            {pictureText(slowed.slowDown)}
-          </SlowDownLine>
-        ) : null}
-        {held ? <AllowanceLine takeFocus={held.pressed}>{itemImageLine(allowanceTime(held.resetsAt, held.at))}</AllowanceLine> : null}
+        {lineTakesFocus ? null : slowedLine}
+        {lineTakesFocus ? null : heldLine}
         {phase === "failed" && busyAnswer ? <BusyLine>{BUSY_PICTURE_TEXT}</BusyLine> : null}
         {phase === "failed" && !slowed && !held && !busyAnswer ? <ErrorLine>Couldn&apos;t show this image.</ErrorLine> : null}
         {phase === "signed_out" ? <SignedOut takeFocus={pressedUnder !== null} /> : null}
       </div>
+      {lineTakesFocus ? (
+        <div className="mt-2">
+          {slowedLine}
+          {heldLine}
+        </div>
+      ) : null}
       {/* Turned away for the day (USE-116): no button until it works again. Signed out: none until the person signs in. */}
       {offered && !shown && !held && phase !== "signed_out" && !(phase === "failed" && slowed?.slowDown.forTheDay) ? (
-        <Button variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
+        <Button ref={againButton} variant="text" onClick={() => void retry(true)} aria-disabled={busy || undefined} className={BUSY}>
           Try again<span className="sr-only"> to show the image</span>
         </Button>
       ) : null}

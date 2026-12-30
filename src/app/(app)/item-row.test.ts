@@ -2,6 +2,8 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { BesideLine } from "@/components/beside-line";
+import { InfoIcon } from "@/components/icons";
 import { toListItem, unreadableListItem, type ItemSource } from "@/lib/items/summary";
 
 import { ItemRow, SectionLabel } from "./item-row";
@@ -146,7 +148,7 @@ describe("a row whose saved content can't be read", () => {
     // In search results too: no reason line.
     const html = renderToStaticMarkup(createElement(ItemRow, { item, now: NOW, timeZone: "UTC", reason: "Found in your note" }));
     expect(html).toContain(`<span class="sr-only">${word}: </span>This item can&#x27;t be shown`);
-    expect(html).toContain(`</svg>${word}</span>`);
+    expect(html).toContain(`</svg></span>${word}</span>`);
     expect(html).toContain('<time dateTime="2026-12-05T11:00:00+00:00">1 hour ago</time>');
     expect(html).not.toContain("Found in your note");
     expect(html).not.toContain("<img");
@@ -228,14 +230,15 @@ describe("a row whose reading failed", () => {
     expect(line?.[1].split(" ")).not.toContain("text-muted");
   });
 
-  it("sits the note's icon and dot on its first line when its words wrap, and the other parts stay centred", () => {
+  it("sits every part's icon and dot on its first line when its words wrap", () => {
     const html = draw({});
     const parts = [...html.matchAll(/<span class="(relative flex max-w-full min-w-0 [^"]*)">/g)].map((match) => match[1].split(" "));
     expect(parts).toHaveLength(3);
-    expect(parts.slice(0, 2).every((classes) => classes.includes("items-center"))).toBe(true);
-    expect(parts[2]).toContain("items-start");
-    expect(parts[2]).not.toContain("items-center");
-    expect(html).toContain('class="shrink-0 mt-px"');
+    for (const classes of parts) {
+      expect(classes).toContain("items-start");
+      expect(classes).not.toContain("items-center");
+    }
+    expect(html.split(renderToStaticMarkup(createElement(BesideLine, null, createElement(InfoIcon))))).toHaveLength(2);
   });
 
   it("is the same row for every reason: rows carry no reason", () => {

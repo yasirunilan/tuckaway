@@ -11,3 +11,10 @@
 export const ROW_SHAPE =
   "relative flex min-h-16 gap-3 px-4 pt-4 pb-[calc(1rem+1px)] md:px-3 " +
   "after:pointer-events-none after:absolute after:inset-x-4 after:bottom-0 after:border-b after:border-border last:after:hidden md:after:inset-x-3";
+
+/**
+ * The space a Delete takes at a row's end with a mouse or trackpad, for a row
+ * that has none (`DeleteSpace`) and for the loading rows. On a very narrow
+ * row it is under the picture: "On a very narrow row", src/app/globals.css.
+ */
+export const DELETE_SPACE = "hidden shrink-0 fine:block fine:size-[48px]";

@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { TEXT_LINK } from "@/components/button";
 import { ErrorIcon, InfoIcon } from "@/components/icons";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -8,7 +9,9 @@ import { SIGN_IN_PATH } from "@/lib/auth/routes";
 export function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );
@@ -22,7 +25,9 @@ export function ErrorLine({ children }: { children: ReactNode }) {
 export function InfoLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-      <InfoIcon className="mt-0.5" />
+      <BesideLine>
+        <InfoIcon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{children}</span>
     </p>
   );
@@ -32,11 +37,22 @@ export function InfoLine({ children }: { children: ReactNode }) {
 export function SignedOut() {
   return (
     <>
-      <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>
-      {/* A plain link, so the sign-in page loads as a new document. */}
-      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-        Sign in again
-      </a>
+      <SignedOutLine />
+      <SignInAgain />
     </>
+  );
+}
+
+/** The message alone, for an alert whose link takes focus and so stands outside it: it isn't read twice (USE-250). */
+export function SignedOutLine() {
+  return <ErrorLine>You&apos;ve been signed out. Sign in again to continue.</ErrorLine>;
+}
+
+export function SignInAgain({ ref }: { ref?: Ref<HTMLAnchorElement> }) {
+  return (
+    // A plain link, so the sign-in page loads as a new document.
+    <a ref={ref} href={SIGN_IN_PATH} className={TEXT_LINK}>
+      Sign in again
+    </a>
   );
 }

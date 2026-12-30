@@ -12,6 +12,7 @@ import { initialTokenScreen, tokenScreenReducer, type Sheet, type TokenScreenAct
 import type { TokenSummary } from "@/lib/tokens/types";
 
 import { SaveProvider } from "../save-provider";
+import { SHEET_HEADER } from "../sheet-parts";
 import { REVIEW_AUTHENTICATOR_LINE } from "./second-step";
 import { REVIEW_TOKENS_LINE, SettingsLoading, SettingsScreen } from "./settings-screen";
 import { REVIEW_TOKENS_TEXT } from "./token-sheet";
@@ -169,7 +170,7 @@ describe("the token section", () => {
     expect(html.match(/>Revoke<span/g)).toHaveLength(1);
     expect(html).toContain('<p class="line-clamp-2 text-body font-medium wrap-anywhere text-muted"><bdi>Old phone</bdi></p>');
     // Marked by an icon and the word, not by colour alone.
-    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><span>Revoked /);
+    expect(html).toMatch(/<svg[^>]*aria-hidden="true"[^>]*>[\s\S]*?<\/svg><\/span><span>Revoked /);
   });
 
   it("shows only revoked tokens as a list, without the empty text", () => {
@@ -274,7 +275,7 @@ describe("the create sheet", () => {
   // information, with no other try offered, as the add sheet's item limit is.
   it("review_account: the reason above the button, as an alert, and never as an error", () => {
     const html = render(withSheet([], sheet({ label: "phone", error: "review_account" })));
-    expect(html).toMatch(new RegExp(`<div role="alert" class="mb-3 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span class="min-w-0 wrap-break-word">${escaped(REVIEW_TOKENS_TEXT)}</span></p></div>`));
+    expect(html).toMatch(new RegExp(`<div role="alert" class="mb-3 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground"><span class="flex min-h-\\[1lh\\] shrink-0 items-center"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg></span><span class="min-w-0 wrap-break-word">${escaped(REVIEW_TOKENS_TEXT)}</span></p></div>`));
     const sheetHtml = html.slice(html.indexOf('<dialog aria-labelledby="token-sheet-heading"'));
     expect(sheetHtml).not.toContain("text-danger");
     expect(sheetHtml).not.toMatch(/try again/i);
@@ -331,7 +332,7 @@ describe("the token, shown once", () => {
   it("says a copy worked politely, and a failed copy as an alert", () => {
     const worked = render(reveal({ copy: "copied", copied: true, presses: 1 }));
     // The line fades in as it appears, as "Saved." does (look A's moment 14), inside the region that stays.
-    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span data-fade-in="true" class="flex items-start gap-2"><svg[\s\S]*?<\/svg><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
+    expect(worked).toMatch(/<p role="status" class="empty:hidden"><span data-fade-in="true" class="flex items-start gap-2"><span class="flex min-h-\[1lh\] shrink-0 items-center"><svg[\s\S]*?<\/svg><\/span><span>Copied. Paste it into your device now.<\/span><\/span><\/p>/);
     const failed = render(reveal({ copy: "failed", presses: 1 }));
     expect(failed).toMatch(/<div role="alert" class="empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">[\s\S]*Couldn&#x27;t copy. Press and hold the token to select it, then copy it yourself.<\/span>/);
     // A second press says it again: the words change by a no-break space nobody sees or hears.
@@ -674,7 +675,7 @@ describe("delete account", () => {
 describe("the shared review account", () => {
   const review = (state = initialTokenScreen([])) => render(state, { reviewAccount: true });
   const literal = (text: string) => escaped(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const line = (text: string, classes = '[^"]*') => new RegExp(`<p class="flex items-start gap-2 text-body-sm ${classes}"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg><span>${literal(text)}</span></p>`);
+  const line = (text: string, classes = '[^"]*') => new RegExp(`<p class="flex items-start gap-2 text-body-sm ${classes}"><span class="flex min-h-\\[1lh\\] shrink-0 items-center"><svg[^>]*aria-hidden="true"[\\s\\S]*?</svg></span><span>${literal(text)}</span></p>`);
   const at = (html: string, text: string) => html.indexOf(escaped(text));
 
   it("has the tokens line 16px below the intro, in place of Create a token, and no empty text asking it to create one", () => {
@@ -836,7 +837,8 @@ describe("sign out everywhere", () => {
     const html = open({ importOnDevice: true });
     expect(html).toContain(">Sign out everywhere?</h2>");
     // At 200% text the heading wraps, breaking its long word if need be, so the close button stays inside the sheet.
-    expect(html).toMatch(/<div class="flex items-start justify-between gap-3"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word">Sign out everywhere\?<\/h2>/);
+    const row = html.match(/<div class="([^"]*)"><h2 id="[^"]+" class="min-w-0 font-serif text-heading font-medium hyphens-auto \[hyphenate-limit-chars:8_4_4\] wrap-break-word">Sign out everywhere\?<\/h2>/);
+    expect(row?.[1].replaceAll("&gt;", ">").replaceAll("&amp;", "&")).toBe(`${SHEET_HEADER} gap-3`);
     // Indented with the token line's text when it wraps, not centred.
     expect(html).toMatch(/<button type="button" class="[^"]* text-left underline underline-offset-2">See your capture tokens<\/button>/);
     expect(html).toContain("Every browser and the installed app, this one included, will need a new code from your email to get back in.");

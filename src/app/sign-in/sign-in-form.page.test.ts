@@ -4,9 +4,10 @@ import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CHECK_UNAVAILABLE_MESSAGE, CHECK_UNFINISHED_MESSAGE, CHECK_WAITING_MESSAGE } from "@/lib/auth/check-answers";
-import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_LATER_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
+import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUEST_LATER_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
 
 import { installFakeTurnstile, type FakeTurnstile } from "../../../tests/fake-turnstile";
+import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies, keyTwiceAtOnce } from "../../../tests/quick-second-press";
 import { wholeText } from "../../../tests/whole-text";
 
@@ -561,6 +562,34 @@ describe("the sign-in form, a quick second press on Send code", () => {
     await request.answer({ step: "email", notice: REQUEST_LATER_MESSAGE });
     expect(auth.requestCode).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("textbox", { name: "10-digit code" })).toBeTruthy();
+  });
+});
+
+// USE-399, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+// draws the change. The page is back on the email step, and the pressed button
+// went with the code step.
+describe("the sign-in form, Send a new code that doesn't get through", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("has focus in the email field from the task that draws it", async () => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/" }));
+    await user.type(screen.getByRole("textbox", { name: "Email" }), EMAIL);
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    let reply: (value: unknown) => void = () => {};
+    auth.requestCode.mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+    await user.click(resend);
+    expect(resend.textContent).toBe("Sending…");
+    expect(document.activeElement).toBe(resend);
+
+    const focused = await focusWhenGone(resend, () => reply({ step: "email", error: REQUEST_FAILED_MESSAGE }));
+    expect(focused).toBe(screen.getByRole("textbox", { name: "Email" }));
+    expect(document.activeElement).toBe(focused);
+    expect(screen.getByText(REQUEST_FAILED_MESSAGE)).toBeTruthy();
   });
 });
 

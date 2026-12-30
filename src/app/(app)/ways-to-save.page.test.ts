@@ -7,6 +7,7 @@ import { EyeOffIcon, InfoIcon } from "@/components/icons";
 import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import { resetOpened } from "@/lib/items/opened";
 
+import { focusWhenGone } from "../../../tests/focus-when-gone";
 import { LANDING_MS } from "./answer-region";
 
 // The guide (USE-107) on a simulated page: what a screen reader meets and in
@@ -253,6 +254,21 @@ describe("the guide's first row, by device", () => {
     expect(sentence.textContent).toBe("Installed. Open Tuckaway from your home screen, then share to it from any app.");
     expect(document.activeElement).toBe(sentence);
     expect(within(shareRow()).queryAllByRole("button")).toEqual([]);
+  });
+
+  // USE-251: the button goes with the task that says so, and focus is on the line by the end of it.
+  it("just installed, from Chrome's own menu with focus on Install Tuckaway: focus never rests on the page", async () => {
+    const { install } = await drawGuide("home");
+    install.watchInstallEvents(window);
+    act(() => {
+      window.dispatchEvent(Object.assign(new Event("beforeinstallprompt"), { prompt: async () => {}, userChoice: Promise.resolve({ outcome: "accepted" as const }) }));
+    });
+    const button = within(shareRow()).getByRole("button", { name: "Install Tuckaway" });
+    button.focus();
+    const focused = await focusWhenGone(button, () => window.dispatchEvent(new Event("appinstalled")));
+    expect(focused).toBe(within(shareRow()).getByRole("status"));
+    expect(focused?.textContent).toMatch(/^Installed\. /);
+    expect(document.activeElement).toBe(focused);
   });
 
   it("on Android, open from the home screen: how to share, and no action", async () => {

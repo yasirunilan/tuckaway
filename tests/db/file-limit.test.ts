@@ -11,7 +11,7 @@ import { createQueue } from "@/lib/worker/queue";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { differentImages, expectOneStored, holdUploads, mixedImages, repeatWhileStoring, type SentImage } from "./held-uploads";
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, PNG, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, createUserWithData, deleteUser, parkQueuedJobs, PNG, waiterOf, type TestUser } from "./helpers";
 import { SEALED_SHAPE } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, SEALED_OVERHEAD, sealImage } from "./sealed-files";
 
@@ -555,51 +555,47 @@ describe("a write into another account's folder (USE-217)", () => {
   // lock. With the owner's lock held elsewhere, the write is answered at once;
   // the owner's own write, held the same way, waits, so the lock is taken.
   it("by A's session and by a caller who isn't signed in, is answered without waiting on B's lock, while A's own write waits for A's", async () => {
-    /** Holds `owner`'s file-limit lock in a transaction of its own until the returned function is called. */
+    /** Holds `owner`'s file-limit lock in a transaction of its own, whose process id is `pid`, until `free` is called. */
     const holdLock = async (owner: string) => {
       let release!: () => void;
-      let ready!: () => void;
+      let ready!: (pid: number) => void;
       const released = new Promise<void>((resolve) => (release = resolve));
-      const held = new Promise<void>((resolve) => (ready = resolve));
+      const held = new Promise<number>((resolve) => (ready = resolve));
       const done = sql.begin(async (tx) => {
-        await tx`select pg_catalog.pg_advisory_xact_lock(private.file_limit_lock_key(${owner}::uuid))`;
-        ready();
+        const [{ pid }] = await tx`select pg_backend_pid() as pid, pg_catalog.pg_advisory_xact_lock(private.file_limit_lock_key(${owner}::uuid))`;
+        ready(pid);
         await released;
       });
-      await held;
-      return async () => {
-        release();
-        await done;
+      return {
+        pid: await held,
+        free: async () => {
+          release();
+          await done;
+        },
       };
     };
-    /** `{ done: true, value }` if `work` settles within `ms`, else `{ done: false }`; the work goes on either way. */
-    const within = <T,>(work: Promise<T>, ms: number) =>
-      Promise.race([work.then((value) => ({ done: true as const, value })), new Promise<{ done: false }>((resolve) => setTimeout(() => resolve({ done: false }), ms))]);
 
     const id = randomUUID();
     const names = [`${b.id}/${id}.jpg`, `${b.id}/${id}.png`];
-    const freeB = await holdLock(b.id);
+    const heldB = await holdLock(b.id);
     const answers = [];
     try {
-      for (const [index, [, bearer]] of writers.entries()) answers.push(await within(writeAs(await bearer(), names[index], 100, "plain"), 4000));
+      for (const [index, [, bearer]] of writers.entries()) answers.push(await answerWithoutWaitingFor(sql, heldB.pid, writeAs(await bearer(), names[index], 100, "plain"), "the write"));
     } finally {
       // Always released, so a failure never leaves storage waiting.
-      await freeB();
+      await heldB.free();
     }
-    for (const answer of answers) expect(answer.done && statusInBody(answer.value.body) === "403").toBe(true);
+    for (const answer of answers) expect(statusInBody(answer.body)).toBe("403");
     expect(await storedOf(names)).toEqual([]);
 
-    const freeA = await holdLock(a.id);
+    const heldA = await holdLock(a.id);
     const own = directUpload(a, 100, `${a.id}/${id}.png`);
-    let ownEarly;
     try {
-      ownEarly = await within(own, 2000);
+      await waiterOf(sql, heldA.pid, own, "supabase_storage_admin");
     } finally {
-      await freeA();
+      await heldA.free();
     }
-    expect(ownEarly.done).toBe(false);
-    const ownLater = await within(own, 10_000);
-    expect(ownLater.done && ownLater.value.error).toBeNull();
+    expect((await own).error).toBeNull();
     expect(await rowExists(`${a.id}/${id}.png`)).toBe(true);
   }, 60_000);
 

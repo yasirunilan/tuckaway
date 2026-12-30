@@ -254,6 +254,7 @@ describe("revoking a token", () => {
     const { id } = await issue(a);
     await withJar(a.jar, () => revokeToken(a.id, id));
     const first = (await tokenRow(id)).revoked_at;
+    // Only a margin: the revokes are separate transactions and the time is kept to the microsecond, so a second one that wrote its own time would show anyway.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await withJar(a.jar, () => revokeToken(a.id, id))).toEqual({ ok: true });
     expect(await withJar(a.jar, () => revokeToken(a.id, id.toUpperCase()))).toEqual({ ok: true });
@@ -459,8 +460,8 @@ describe("cross-account", () => {
     await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("user_id", b.id);
-    await a.client.from("capture_tokens").delete().eq("id", theirs.id);
-    await a.client.from("capture_tokens").delete().neq("id", randomUUID());
+    expect((await a.client.from("capture_tokens").delete().eq("id", theirs.id)).error?.code).toBe("42501");
+    expect((await a.client.from("capture_tokens").delete().neq("id", randomUUID())).error?.code).toBe("42501");
 
     expect(JSON.stringify(await tokenRows(b))).toBe(before);
   });

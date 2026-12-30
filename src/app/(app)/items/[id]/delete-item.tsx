@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { BUSY_DELETE_ITEM_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import type { ItemDetail } from "@/lib/items/detail";
@@ -14,7 +16,7 @@ import type { SheetItem } from "@/lib/items/row-delete";
 import { BusyLine } from "../../busy-line";
 import { WORDS_AFTER_MS, usePageShown, whenSheetMayOpen } from "../../page-shown";
 import { useLeavingSheet } from "../../sheet-leaving";
-import { SHEET_BODY, SheetClose, SheetHandle } from "../../sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "../../sheet-parts";
 
 // "Delete item" at the end of the item page, and its one confirmation
 // (USE-45, docs/DESIGN.md "Delete an item"). No undo and no toast. A row's
@@ -60,9 +62,26 @@ const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
+  );
+}
+
+/** Why the last press deleted nothing. */
+function ProblemWords({ problem }: { problem: NonNullable<Problem> }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_DELETE_ITEM_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
+    </>
   );
 }
 
@@ -186,9 +205,11 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
 
   // Whether the sheet is open follows `open` and nothing else. Focus starts
   // on "Cancel", and goes where the opener says when the sheet closes, also
-  // when the browser closed the dialog before `open` turned false.
+  // when the browser closed the dialog before `open` turned false. In the
+  // task that draws the change: a sheet that closes is inert from then on, and
+  // a page shown again has focus nowhere (USE-399).
   const showing = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) {
@@ -319,7 +340,7 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
         {shown ? (
           <div className={SHEET_BODY}>
             <SheetHandle closes={!shown.busy} />
-            <div className="flex items-center justify-between gap-3">
+            <div className={`${SHEET_HEADER} gap-3`}>
               <h2 id={ids.heading} className="font-serif text-heading font-medium">
                 Delete this item?
               </h2>
@@ -334,32 +355,26 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
             </p>
             {shown.item.status === "pending" ? (
               <p id={ids.pending} className="mt-2 flex items-start gap-2 text-meta text-muted">
-                <ClockIcon className="mt-px" />
+                <BesideLine>
+                  <ClockIcon />
+                </BesideLine>
                 <span>{DELETE_PENDING_LINE}</span>
               </p>
             ) : null}
             {shown.item.skipAi ? null : (
               <p id={ids.provider} className="mt-2 flex items-start gap-2 text-meta text-muted">
-                <InfoIcon className="mt-px" />
+                <BesideLine>
+                  <InfoIcon />
+                </BesideLine>
                 <span>{DELETE_PROVIDER_LINE}</span>
               </p>
             )}
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : shown.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>You&apos;ve been signed out, so this item wasn&apos;t deleted. Sign in again to continue.</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : shown.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_DELETE_ITEM_TEXT}</BusyLine>
-                ) : shown.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={shown.busy} shown={quiet ? null : shown.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={shown.busy || undefined} className={BUSY}>
                 {shown.busy ? "Deleting…" : "Delete"}

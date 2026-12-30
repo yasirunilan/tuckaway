@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
@@ -167,7 +168,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       const storage = browserCaches();
       if (!storage || !isShareId(shareId)) return setPhase({ name: "failed", cause: "expired", held: false });
       const now = Date.now();
-      await pruneInbox(storage, now);
+      await pruneInbox(storage);
       const entry = await readEntry(storage, shareId);
       if (!entry) return setPhase({ name: "failed", cause: "expired", held: false });
 
@@ -202,8 +203,9 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Every new state starts at its heading, for a screen reader too.
-  useEffect(() => {
+  // Every new state starts at its heading, for a screen reader too. In the
+  // task that draws it: "Discard" has gone by then (USE-399).
+  useLayoutEffect(() => {
     if (phase.name !== "loading") heading.current?.focus();
   }, [phase.name]);
 
@@ -491,14 +493,18 @@ export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | 
     <p className="mt-4 flex items-start gap-2 text-meta text-muted">
       {skipAiByDefault === true ? (
         <>
-          <EyeOffIcon className="mt-px" />
+          <BesideLine>
+            <EyeOffIcon />
+          </BesideLine>
           <span>
             It won&apos;t be analyzed, as set in <SettingsLink />.
           </span>
         </>
       ) : (
         <>
-          <InfoIcon className="mt-px" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>If you save it, it will be sent to an AI provider to describe it for search.</span>
         </>
       )}
@@ -515,7 +521,9 @@ export function PrivacyBefore({ skipAiByDefault }: { skipAiByDefault: boolean | 
 export function AllowanceLine({ resetsAt, now }: { resetsAt: string; now: number }) {
   return (
     <p data-fade-in className="mt-2 flex items-start gap-2 text-meta text-muted">
-      <PauseCircleIcon className="mt-px text-pending" />
+      <BesideLine>
+        <PauseCircleIcon className="text-pending" />
+      </BesideLine>
       <span>{shareLine(allowanceTime(resetsAt, now))}</span>
     </p>
   );
@@ -531,14 +539,18 @@ export function PrivacyAfter({ skipAi }: { skipAi: boolean | null }) {
     <p className="mt-4 flex items-start gap-2 text-meta text-muted">
       {skipAi ? (
         <>
-          <EyeOffIcon className="mt-px" />
+          <BesideLine>
+            <EyeOffIcon />
+          </BesideLine>
           <span>
             Not analyzed, as set in <SettingsLink />. It was not sent to an AI provider.
           </span>
         </>
       ) : (
         <>
-          <InfoIcon className="mt-px" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>
             It will be sent to an AI provider to describe it for search. To stop this for new items, use <SettingsLink />.
           </span>

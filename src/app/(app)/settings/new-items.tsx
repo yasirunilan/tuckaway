@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useReducer, useRef } from "react";
+import { useReducer, useRef } from "react";
 
 import { Button } from "@/components/button";
 import { Switch, SwitchBlockLoading } from "@/components/switch";
@@ -11,8 +11,9 @@ import { changeFailedMessage, initialSkipAiSection, shownSkipAi, skipAiReducer, 
 import { callServer } from "@/lib/tokens/call";
 
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useSave } from "../save-provider";
-import { ErrorLine, SignedOut } from "./messages";
+import { ErrorLine, SignedOut, SignedOutLine, SignInAgain } from "./messages";
 
 // The "What's sent to an AI provider" section: the owner's "Don't analyze new
 // items" setting, on a block of its own (USE-322). Its ids and its fragment
@@ -23,6 +24,7 @@ import { ErrorLine, SignedOut } from "./messages";
 // depends on this page.
 
 const SWITCH_ID = "setting-skip-ai";
+const HEADING_ID = "new-items-heading";
 const LABEL = "Don't analyze new items";
 const HELPER = "New items are never sent to an AI provider, and search finds them only by their link and your note.";
 // Shown on and off alike, so it is read before the switch is pressed (USE-54).
@@ -39,11 +41,12 @@ const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 /**
  * The section heading: the same style as every other on the page, and the same
  * words as the guide's AI note. Focused, without an outline, after that note's
- * "Don't analyze new items" link (USE-107).
+ * "Don't analyze new items" link (USE-107), and while "Try again" reads the
+ * setting (USE-250).
  */
 export function NewItemsHeading({ className }: { className: string }) {
   return (
-    <h2 id="new-items-heading" tabIndex={-1} className={`outline-none ${className}`}>
+    <h2 id={HEADING_ID} tabIndex={-1} className={`outline-none ${className}`}>
       {AI_NOTE_HEADING}
     </h2>
   );
@@ -74,14 +77,9 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
   const [section, act] = useReducer(skipAiReducer, state ?? initialSkipAiSection(initial));
   const shown = shownSkipAi(section);
   const saving = section.pending !== null;
-  const focusSwitch = useRef(false);
-
-  // Once the switch is drawn after a successful "Try again".
-  useEffect(() => {
-    if (!focusSwitch.current || shown === null) return;
-    focusSwitch.current = false;
-    document.getElementById(SWITCH_ID)?.focus();
-  }, [shown]);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(section);
 
   /** A refusal that is not this section's to show: the whole screen goes. */
   function changed(error: string): boolean {
@@ -106,13 +104,15 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
 
   async function reload() {
     if (section.load.busy) return;
+    const heading = document.getElementById(HEADING_ID);
+    // The empty block that takes the place of "Try again" can't have focus: the heading keeps it until the answer.
+    const waits = handOver(tryAgain.current, () => heading?.focus({ preventScroll: true }));
     act({ type: "load_start" });
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
+    if (waits) handOver(heading, () => (document.getElementById(SWITCH_ID) ?? tryAgain.current ?? signInAgain.current)?.focus());
     if (result.ok) {
       act({ type: "loaded", value: result.value });
       tell({ type: "setting", owner, skipAiByDefault: result.value, updatedAt: result.updatedAt });
-      // "Try again" is gone: focus goes to the switch that replaced it.
-      focusSwitch.current = true;
       return;
     }
     if (changed(result.error)) return;
@@ -120,7 +120,7 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
   }
 
   return (
-    <section aria-labelledby="new-items-heading" className="mt-6">
+    <section aria-labelledby={HEADING_ID} className="mt-6">
       <NewItemsHeading className={headingClassName} />
       {shown === null ? (
         section.load.busy ? (
@@ -129,15 +129,17 @@ export function NewItems({ owner, initial, searchSendsQueries, headingClassName,
           <div className="mt-4 px-4 md:px-0">
             <div role="alert">
               {section.load.error === "signed_out" ? (
-                <SignedOut />
+                <SignedOutLine />
               ) : section.load.error === "session_busy" ? (
                 <BusyLine>{BUSY_SETTING_LOAD_TEXT}</BusyLine>
               ) : (
                 <ErrorLine>Couldn&apos;t load this setting. Check your connection and try again.</ErrorLine>
               )}
             </div>
-            {section.load.error === "signed_out" ? null : (
-              <Button variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
+            {section.load.error === "signed_out" ? (
+              <SignInAgain ref={signInAgain} />
+            ) : (
+              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} className="mt-3 w-auto!">
                 Try again
                 {/* Another "Try again" on this page reloads the tokens. */}
                 <span className="sr-only"> loading this setting</span>

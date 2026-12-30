@@ -2,8 +2,10 @@
 
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CopyIcon, WarningIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { TextField } from "@/components/text-field";
 import { BUSY_TOKEN_CREATE_TEXT, BUSY_TOKEN_REVOKE_TEXT } from "@/lib/auth/busy-words";
 import { isLabelProblem, type CreateError, type Focus, type LabelProblem, type Sheet, type TokenScreenAction } from "@/lib/tokens/screen";
@@ -11,7 +13,7 @@ import type { TokenSummary } from "@/lib/tokens/types";
 
 import { BusyLine } from "../busy-line";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
 
 import { ErrorLine, InfoLine, SignedOut } from "./messages";
 
@@ -156,7 +158,7 @@ export function TokenSheet({ ref, sheet, focus, tokens, act, isHidden, onCreate,
 
 function Header({ title, onClose, busy = false }: { title: string; onClose(): void; busy?: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className={`${SHEET_HEADER} gap-3`}>
       <h2 id="token-sheet-heading" tabIndex={-1} className={HEADING}>
         {title}
       </h2>
@@ -188,6 +190,7 @@ function CreateStep({ sheet, focus, act, onCreate }: { sheet: Extract<Sheet, { s
           helper="A name for the device that will use it, so you can tell your tokens apart."
           error={labelError}
           answer={focus}
+          waiting={sheet.busy}
           value={sheet.label}
           onChange={(event) => act({ type: "label", label: event.target.value })}
           readOnly={sheet.busy}
@@ -197,15 +200,19 @@ function CreateStep({ sheet, focus, act, onCreate }: { sheet: Extract<Sheet, { s
       <div className="mt-6">
         {/* Always present, so a screen reader announces an error when it appears. */}
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? (
-            <SignedOut />
-          ) : sheet.error === "review_account" ? (
-            <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
-          ) : sheet.error === "session_busy" ? (
-            <BusyLine>{BUSY_TOKEN_CREATE_TEXT}</BusyLine>
-          ) : sheet.error && !isLabelProblem(sheet.error) ? (
-            <ErrorLine>{CREATE_ERRORS[sheet.error]}</ErrorLine>
-          ) : null}
+          <KeptMessage waiting={sheet.busy} shown={isLabelProblem(sheet.error) ? null : sheet.error}>
+            {(error) =>
+              error === "signed_out" ? (
+                <SignedOut />
+              ) : error === "review_account" ? (
+                <InfoLine>{REVIEW_TOKENS_TEXT}</InfoLine>
+              ) : error === "session_busy" ? (
+                <BusyLine>{BUSY_TOKEN_CREATE_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>{CREATE_ERRORS[error]}</ErrorLine>
+              )
+            }
+          </KeptMessage>
         </div>
         <Button type="submit" variant="primary" aria-disabled={sheet.busy || undefined} className={BUSY}>
           {sheet.busy ? "Creating…" : "Create token"}
@@ -225,7 +232,9 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
     <>
       <Header title="Copy your token" onClose={() => act({ type: "done" })} />
       <p id="token-warning" className="mt-4 flex items-start gap-2 text-body-sm font-medium">
-        <WarningIcon size={20} className="mt-px" />
+        <BesideLine>
+          <WarningIcon size={20} />
+        </BesideLine>
         <span>This is the only time you will see this token. Copy it now.</span>
       </p>
       {/* A text element, not a field: nothing offers to save it, and it is not translated or spell-checked. A tap selects all of it. */}
@@ -243,7 +252,9 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
         <p role="status" className="empty:hidden">
           {sheet.copy === "copied" ? (
             <span data-fade-in className="flex items-start gap-2">
-              <CheckIcon className="mt-0.5" />
+              <BesideLine>
+                <CheckIcon />
+              </BesideLine>
               <span>Copied. Paste it into your device now.{again}</span>
             </span>
           ) : null}
@@ -293,13 +304,17 @@ function RevokeStep({ sheet, label, act, onRevoke }: RevokeStepProps) {
       </p>
       <div className="mt-6">
         <div role="alert" className="mb-3 empty:hidden">
-          {sheet.error === "signed_out" ? (
-            <SignedOut />
-          ) : sheet.error === "session_busy" ? (
-            <BusyLine>{BUSY_TOKEN_REVOKE_TEXT}</BusyLine>
-          ) : sheet.error === "failed" ? (
-            <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine>
-          ) : null}
+          <KeptMessage waiting={busy} shown={sheet.error}>
+            {(error) =>
+              error === "signed_out" ? (
+                <SignedOut />
+              ) : error === "session_busy" ? (
+                <BusyLine>{BUSY_TOKEN_REVOKE_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t revoke the token. It is still active. Check your connection and try again.</ErrorLine>
+              )
+            }
+          </KeptMessage>
         </div>
         <button
           type="button"

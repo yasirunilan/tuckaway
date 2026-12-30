@@ -1,10 +1,12 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { KeptMessage, KeptSize } from "@/components/kept-message";
 import { Switch } from "@/components/switch";
 import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
@@ -23,11 +25,12 @@ import { callServer } from "@/lib/tokens/call";
 
 import { usePauseClock } from "../budget-notice";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { useRegion } from "../live-region";
 import { usePageShown } from "../page-shown";
 import { ReloadOrHome } from "../reload-or-home";
 import { useSave } from "../save-provider";
-import { SignedOut } from "../settings/messages";
+import { SignedOut, SignedOutLine, SignInAgain } from "../settings/messages";
 import { BatchView, type GoneWhy, type Started } from "./batch-view";
 import { AnalyzeNote, BUTTON_WIDTH, BUTTONS, Confirm, Counts, ErrorLine, Heading, Note, Page, ProgressBar, START_NOTE_ID, StartNoteLine, StatusLine, type ImportNote } from "./parts";
 
@@ -122,11 +125,11 @@ export function SpaceNoteLine({ note }: { note: NonNullable<FitNow["space"]> }) 
 
 /** The note before starting when not every image fits (docs/DESIGN.md, "Limits", section 4). Exported for tests. */
 export function FitNoteLine({ note }: { note: NonNullable<FitNow["note"]> }) {
-  const icon = note.icon === "pause" ? <PauseCircleIcon className={note.blocking ? "mt-0.5 text-pending" : "text-pending"} /> : <InfoIcon className={note.blocking ? "mt-0.5" : undefined} />;
+  const icon = note.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : <InfoIcon />;
   if (note.blocking) {
     return (
       <p id={FIT_NOTE_ID} className="flex items-start gap-2 text-label text-foreground">
-        {icon}
+        <BesideLine>{icon}</BesideLine>
         <span>{note.text}</span>
       </p>
     );
@@ -200,7 +203,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const { dispatch: tell } = useSave();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
-  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null }>({ busy: false, error: null });
+  // `answers` counts the answers to "Try again".
+  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null; answers: number }>({ busy: false, error: null, answers: 0 });
+  // Where focus goes from the setting's "Try again" (USE-250).
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(settingLoad);
   // The switch starts at the owner's setting; turning it off here never changes the setting.
   const [skipAi, setSkipAi] = useState(skipAiByDefault ?? false);
   const [withExtras, setWithExtras] = useState(false);
@@ -291,6 +299,14 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
   });
 
+  // Shown again, the page has focus on its heading from the task that shows it
+  // (USE-251), unless it loads first, as on arrival. The batch's own heading
+  // takes focus in BatchView.
+  const loading = useEffectEvent(() => view.kind === "loading");
+  useLayoutEffect(() => {
+    if (readFor.current === owner && !loading()) heading.current?.focus({ preventScroll: true });
+  }, [owner]);
+
   // The device's record: another account's goes (threat 106), and this
   // account's unfinished import, if any, is offered. On arrival, after
   // "Import more", when the page gives way, and each time the page is shown
@@ -300,8 +316,6 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // arrival.
   useEffect(() => {
     const kept = readFor.current === owner ? shownAgain() : null;
-    // As on arrival. The batch's own heading takes focus in BatchView.
-    if (kept) heading.current?.focus({ preventScroll: true });
     if (kept === "keep") return;
     const own = kept === "check" ? carrying() : null;
     const keepUnreadable = kept === "check" && showsSummary();
@@ -362,14 +376,17 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     over.current = false;
     declined.current.clear();
     after.current = gave;
+    // The button that was pressed goes as the page loads.
+    focusNext.current = "heading";
     setView({ kind: "loading" });
     setArrivals((count) => count + 1);
   }
 
-  // Focus moves after the page it belongs to is drawn.
-  useEffect(() => {
+  // Focus moves in the task that draws the page it belongs to (USE-251). On
+  // arrival that is once the device's record has said which one it is.
+  useLayoutEffect(() => {
     const target = focusNext.current;
-    if (!target || view.kind === "loading" || view.kind === "batch") return;
+    if (!target || view.kind === "batch" || (view.kind === "loading" && readFor.current === null)) return;
     focusNext.current = null;
     (target === "summary" ? summary.current : heading.current)?.focus({ preventScroll: target === "heading" });
   }, [view]);
@@ -526,12 +543,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   async function reloadSetting() {
     if (settingLoad.busy) return;
-    setSettingLoad({ busy: true, error: null });
+    // The line above the button is still true while it loads, so it stays as it is (USE-241).
+    setSettingLoad((now) => ({ ...now, busy: true }));
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
+    // Another failure leaves "Try again" there, with focus on it.
+    handOver(tryAgain.current, () => (document.getElementById(SWITCH_ID) ?? signInAgain.current)?.focus());
     if (result.ok) {
       setSetting(result.value);
       setSkipAi(result.value);
-      setSettingLoad({ busy: false, error: null });
+      setSettingLoad((now) => ({ busy: false, error: null, answers: now.answers + 1 }));
       return;
     }
     if (result.error === "account_changed") {
@@ -539,7 +559,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       tell({ type: "account_changed" });
       return setView({ kind: "account_changed" });
     }
-    setSettingLoad({ busy: false, error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
+    const error = result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed";
+    setSettingLoad((now) => ({ busy: false, error, answers: now.answers + 1 }));
   }
 
   if (view.kind === "batch") {
@@ -694,16 +715,21 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : (
         <div className="mt-6">
           <div role="alert">
-            {settingLoad.error === "signed_out" ? (
-              <SignedOut />
-            ) : settingLoad.error === "session_busy" ? (
-              <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
-            ) : (
-              <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
-            )}
+            {/* Each answer's line is a new one, so it is said even when its words are the same. */}
+            <Fragment key={settingLoad.answers}>
+              {settingLoad.error === "signed_out" ? (
+                <SignedOutLine />
+              ) : settingLoad.error === "session_busy" ? (
+                <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
+              )}
+            </Fragment>
           </div>
-          {settingLoad.error === "signed_out" ? null : (
-            <Button variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
+          {settingLoad.error === "signed_out" ? (
+            <SignInAgain ref={signInAgain} />
+          ) : (
+            <Button ref={tryAgain} variant="outlined" onClick={() => void reloadSetting()} aria-disabled={settingLoad.busy || undefined} className={`mt-3 w-auto! aria-disabled:text-muted ${BUTTON_WIDTH}`}>
               {settingLoad.busy ? "Loading…" : "Try again"}
             </Button>
           )}
@@ -744,7 +770,9 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 function GaveWayNote({ line }: { line: GaveWayLine }) {
   return (
     <p data-fade-in className="mt-4 flex items-start gap-2 text-label text-foreground">
-      <InfoIcon className="mt-0.5" />
+      <BesideLine>
+        <InfoIcon />
+      </BesideLine>
       <span>{gaveWayText(line)}</span>
     </p>
   );
@@ -948,13 +976,19 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
       ) : null}
       {/* Always present, so a failure is announced when it appears. */}
       <div role="alert" className="mt-3 empty:hidden">
-        {error === "signed_out" ? (
-          <SignedOut />
-        ) : error === "session_busy" ? (
-          <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
-        ) : error ? (
-          <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
-        ) : null}
+        <KeptMessage waiting={starting} shown={error}>
+          {(said) =>
+            said === "signed_out" ? (
+              <SignedOut />
+            ) : said === "session_busy" ? (
+              <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
+            ) : said === "import_limit" ? (
+              <ErrorLine>Couldn&apos;t start the import. Too many were started in the last 8 days. Try again in about a week.</ErrorLine>
+            ) : (
+              <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
+            )
+          }
+        </KeptMessage>
       </div>
       <div className={BUTTONS}>
         {choice.kind === "ok" && !blocked ? (
@@ -967,7 +1001,7 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
               aria-describedby={buttonNotes || undefined}
               className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}
             >
-              {starting ? "Starting…" : `Import ${images(usable)}`}
+              <KeptSize waiting={starting}>{starting ? "Starting…" : `Import ${images(usable)}`}</KeptSize>
             </Button>
             <Button variant="outlined" onClick={onChooseAgain} className={BUTTON_WIDTH}>
               Choose again

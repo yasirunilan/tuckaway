@@ -1,9 +1,11 @@
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { AccountKeyError, ContentKeyError, sealList, sealText, type AccountKey, type SealedHex } from "@/lib/crypto";
 import { sessionAccountKey } from "@/lib/keys/session";
 import { headWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { mergeOwnerTags, parseCorrection, type Correction } from "./corrections";
@@ -90,11 +92,12 @@ function correctedItem(key: AccountKey, stored: StoredItem, item: ReadableItem, 
   };
 }
 
-/** The function's answer, or null when there was none that can be used. Never throws. */
+/** The function's answer, `write_pace` when the account's large writes are over their pace (USE-398), or null when there was none that can be used. Never throws. */
 async function askDatabase(supabase: Who["supabase"], args: CorrectItemArgs, timeoutMs: number): Promise<string | null> {
   try {
     const { data, error } = await supabase.rpc("correct_item", args).abortSignal(AbortSignal.timeout(timeoutMs));
     // The error is dropped, not passed on: it can quote a value.
+    if (isWritePaceRefusal(error)) return "write_pace";
     if (error || typeof data !== "string") return null;
     return data;
   } catch {
@@ -189,6 +192,11 @@ async function correct(request: Request, id: unknown, deps: ItemEditDeps): Promi
       // The app and the database disagree about a rule: a bug, not the owner's doing.
       log("invalid_in_database", item.id, item.kind);
       return refuse(400, "invalid_correction");
+    }
+    if (answer === "write_pace") {
+      // Nothing was saved. The page keeps what was typed, and the same save works after a minute.
+      log("write_pace", item.id, item.kind);
+      return sessionBusyResponse();
     }
     if (answer !== "saved") {
       // Any other word the function is not known to say is a fault, not an answer.

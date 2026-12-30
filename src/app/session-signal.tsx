@@ -3,12 +3,15 @@
 import { useEffect } from "react";
 
 import { takeSignInNotice } from "@/lib/auth/ended-marker";
+import { overIsHere, removeMarkers } from "@/lib/auth/marker-cookies";
 import { announceSessionChange } from "@/lib/auth/session-watch";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { clearPicturesIfMarked } from "@/lib/security/picture-cache";
 import { browserCaches, clearInbox } from "@/lib/share/inbox";
 import { leadsToShare } from "@/lib/share/sign-in";
+import { clearThisDevice } from "@/lib/share/sign-in-settle";
+import { emptyKept } from "@/lib/share/sign-out";
 
 /**
  * Tells the browser's other tabs that the session may have changed, once,
@@ -29,7 +32,16 @@ import { leadsToShare } from "@/lib/share/sign-in";
  * keeps its record, so an interrupted import can still be carried on. So do
  * they after "Sign out", on the sign-out route's marker (USE-162): Settings
  * clears them before it leaves, but a plain form post can unload the page
- * before that clear is done, and the busy page has no script to do it.
+ * before that clear is done, and the busy page has no script to do it. And
+ * after the account was deleted, on that marker, for the same reason.
+ *
+ * On any of these markers it also empties what this phone keeps for the
+ * account to be saved later (USE-389). The page was drawn for no one, so the
+ * account is the one this phone remembers. The markers are deleted only once
+ * both are done. Whether the session is over for certain is read from the
+ * cookies now, not from the notice, which this document keeps: a page change
+ * can bring the same person back here for "Sign in again", with the marker long
+ * gone.
  *
  * And when this browser may hold pictures of the site, it empties the
  * browser's cache of them in the background, so the next person on a shared
@@ -42,13 +54,16 @@ export function SessionSignal() {
     void clearPicturesIfMarked();
     announceSessionChange();
     const taken = takeSignInNotice();
-    if (taken.ended || taken.signedOut) {
+    if (taken.ended || taken.signedOut || taken.deleted) {
       // The marker first, so a tab that is importing writes no record back after the clear.
       markSignedOut(Date.now());
-      void clearAllImportRecords();
+      clearThisDevice(async () => {
+        await Promise.all([clearAllImportRecords(), emptyKept(null, overIsHere())]);
+        removeMarkers();
+      });
     }
     const storage = browserCaches();
-    if (storage && !leadsToShare(new URLSearchParams(window.location.search).get("next"))) void clearInbox(storage);
+    if (storage && !leadsToShare(new URLSearchParams(window.location.search).get("next"))) void clearInbox(storage, Date.now());
   }, []);
   return null;
 }

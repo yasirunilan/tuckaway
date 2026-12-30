@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Activity, createElement, type ActivityProps, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -7,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { CheckIcon, ClockIcon, ErrorIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { FakeCacheStorage } from "@/lib/share/fake-caches";
-import { fileKey, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
+import { fileKey, MAX_AGE_MS, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveInput, ShareSaveResult } from "@/lib/share/save";
 
 import { defaultLocale } from "../../../../tests/default-locale";
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 
 import { ShareScreen } from "./share-screen";
 
@@ -209,6 +210,19 @@ describe("the share page's saved image while the image allowance is reached", ()
 
 // USE-162: a save that meets "Tuckaway is busy" stays Saving with its own
 // line, keeps the share, and sends the same save again after each wait.
+// USE-399, docs/DESIGN.md, Accessibility checks: "Discard" goes once the share
+// has been let go, after the press is done with.
+describe("the share page, Discard", () => {
+  it("has focus on the heading from the task that takes the button away", async () => {
+    await drawn();
+    const discard = screen.getByRole("button", { name: "Discard" });
+    act(() => discard.focus());
+    const focused = await focusWhenGone(discard, () => discard.click());
+    expect(focused).toBe(screen.getByRole("heading", { level: 1, name: "Discarded" }));
+    expect(document.activeElement).toBe(focused);
+  });
+});
+
 describe("the share page while Tuckaway is busy", () => {
   const busy: ShareSaveResult = { outcome: "session_busy", retryAfter: 60 };
   const status = () => document.querySelector("p[role=status]")?.textContent;
@@ -246,6 +260,18 @@ describe("the share page while Tuckaway is busy", () => {
   });
 });
 
+describe("a share past its ten minutes", () => {
+  it("isn't offered when its page opens, and is gone from the device with its picture", async () => {
+    const storage = await shared();
+    vi.stubGlobal("caches", storage.asCacheStorage());
+    vi.setSystemTime(NOW - 1000 + MAX_AGE_MS + 1);
+    render(page("visible"));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Nothing to save" }) !== null);
+    expect(screen.queryByRole("heading", { level: 1 })?.textContent).toBe("Nothing to save");
+    expect((await storage.open(SHARE_CACHE)).paths()).toEqual([]);
+  });
+});
+
 // USE-212 (threats 98 and 194, decision 187): the page saves without asking
 // only for a share made in the installed app on Android, whose page load
 // followed the worker's 303 to this share's address. A page the app opened
@@ -255,11 +281,11 @@ describe("saving without asking, by how the share page was reached", () => {
   const MAC = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
   /** An installed app's window (`standalone`) on this device, whose page load followed `redirectCount` redirects to this share's address. */
-  function installedWindow(agent: string, redirectCount: number) {
+  function installedWindow(agent: string, redirectCount: number, type = "navigate") {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
     vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(agent === ANDROID ? 5 : 0);
     vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(display-mode: standalone)", media: query, addEventListener() {}, removeEventListener() {} }));
-    const entry = { type: "navigate", redirectCount, name: `${location.origin}/share?id=${SHARE}` };
+    const entry = { type, redirectCount, name: `${location.origin}/share?id=${SHARE}` };
     vi.spyOn(window.performance, "getEntriesByType").mockImplementation((type: string) => (type === "navigation" ? [entry] : []) as unknown as PerformanceEntryList);
   }
 
@@ -278,6 +304,37 @@ describe("saving without asking, by how the share page was reached", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await until(() => saving.answers.length === 1);
     expect(heading("Saving to Tuckaway")).not.toBeNull();
+  });
+
+  // A page of a new version can tidy while an old worker, which stores the file first, is still in charge.
+  it("never saves the words that came with a picture as a note when its file isn't there, and leaves its description, as the file may be on its way (USE-400)", async () => {
+    installedWindow(ANDROID, 1);
+    const storage = await shared();
+    const cache = await storage.open(SHARE_CACHE);
+    await cache.delete(fileKey(SHARE));
+    const described = { ...(await (await cache.match(metaKey(SHARE)))!.json()), text: "shot.png" };
+    await cache.put(metaKey(SHARE), Response.json(described));
+    vi.stubGlobal("caches", storage.asCacheStorage());
+    render(page("visible"));
+    await until(() => heading("Nothing to save") !== null);
+    expect(heading("Nothing to save")).not.toBeNull();
+    await settle(5_000);
+    expect(saving.answers).toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(cache.paths()).toEqual([metaKey(SHARE)]);
+    expect(await (await cache.match(metaKey(SHARE)))!.json()).toEqual(described);
+
+    // The file comes after all: loading the page again offers the picture, and saves it as one.
+    cleanup();
+    expect(made).toEqual([]);
+    await cache.put(fileKey(SHARE), new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" })));
+    installedWindow(ANDROID, 1, "reload");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await drawn();
+    expect((createAddress.mock.calls[0][0] as Blob).size).toBe(4);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(saving.inputs[0]).toMatchObject({ id: SHARE, what: { kind: "image" } });
   });
 
   it("saves at once in the same window when the page followed the share's redirect", async () => {

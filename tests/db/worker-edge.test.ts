@@ -105,6 +105,10 @@ function watched(queue: Queue): { queue: Queue; quiet: () => Promise<void> } {
       }
     };
   };
+  // Five looks in a row, 100 ms apart. A slow machine can't end them too early:
+  // between the model's answer and the run's next call to the queue, and
+  // between two such calls, only this process works, and it runs these timers
+  // too. A call that is on its way at a look, however slow, starts the five again.
   const quiet = async () => {
     for (let still = 0; still < 5; still = onTheWay === 0 ? still + 1 : 0) await sleep(100);
   };

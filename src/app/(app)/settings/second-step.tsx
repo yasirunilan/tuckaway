@@ -2,9 +2,11 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK, Button, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { TextField } from "@/components/text-field";
 import { BUSY_SECOND_STEP_TEXT, BUSY_SETUP_KEY_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -46,10 +48,11 @@ import { explainFailure } from "@/lib/tokens/call";
 
 import { LostAuthenticatorApp } from "../../sign-in/app-code/lost-app";
 import { BusyLine } from "../busy-line";
+import { useFocusHandOver } from "../focus-hand-over";
 import { ReviewAccountLine } from "../review-account-line";
 import { useLeavingSheet } from "../sheet-leaving";
-import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SheetClose, SheetHandle } from "../sheet-parts";
-import { ErrorLine, InfoLine, SignedOut } from "./messages";
+import { SHEET_BODY, SHEET_BODY_NO_HANDLE, SHEET_HEADER, SheetClose, SheetHandle } from "../sheet-parts";
+import { ErrorLine, InfoLine, SignedOutLine, SignInAgain } from "./messages";
 import { SECTION } from "./section-styles";
 import { copyText } from "./token-sheet";
 
@@ -191,6 +194,10 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const dialog = useRef<HTMLDialogElement>(null);
   const hidden = useRef(false);
   const requests = useRef(0);
+  const sectionHeading = useRef<HTMLHeadingElement>(null);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const signInAgain = useRef<HTMLAnchorElement>(null);
+  const handOver = useFocusHandOver(screen);
   // The setup request the sheet waits for, as the value last drawn says.
   const pending = useRef(screen.pending);
   useEffect(() => {
@@ -239,17 +246,20 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
   }, []);
 
-  // Whether the sheet is open follows the value and nothing else.
-  useEffect(() => {
+  // Whether the sheet is open follows the value and nothing else. In a layout
+  // effect, as the focus below is, which needs the dialog open or closed.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) element.showModal();
     else if (!open && element.open) element.close();
   }, [open]);
 
-  // Focus goes where the design says after each change, once the dialog has opened or closed.
+  // Focus goes where the design says after each change, once the dialog has
+  // opened or closed, in the task that draws the change: what had focus went
+  // with the view it was in, or with the sheet (USE-251).
   const focus = screen.focus;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus) return;
     if (focus.target === "tokens") return onSeeTokens();
     document.getElementById(FOCUS_IDS[focus.target])?.focus();
@@ -394,6 +404,13 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
     if (screen.section.kind !== "unknown" || screen.section.busy) return;
     act({ type: "reload_start" });
     const result = await call(() => readSecondStep(owner));
+    // Another failure leaves "Try again" there, with focus on it (USE-250).
+    handOver(tryAgain.current, () => {
+      const next = result.ok ? document.getElementById(FOCUS_IDS.opener) : signInAgain.current;
+      if (next) next.focus();
+      // The review account has no "Turn on".
+      else if (result.ok) sectionHeading.current?.focus({ preventScroll: true });
+    });
     if (result.ok) return act({ type: "reloaded", status: result.status });
     if (result.error === "account_changed") return changed(null);
     act({ type: "reload_failed", signedOut: result.error === "signed_out", ...(result.error === "session_busy" ? { sessionBusy: true as const } : {}) });
@@ -407,8 +424,8 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
   const alert = sheet.step === "confirm" || sheet.step === "ended";
   return (
     <section aria-labelledby="sign-in-heading" className={SECTION}>
-      {/* Focused, without an outline, after "Sign in again" brings the owner back here. */}
-      <h2 id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
+      {/* Focused, without an outline, after "Sign in again" brings the owner back here, and on the review account after "Try again" (USE-250). */}
+      <h2 ref={sectionHeading} id="sign-in-heading" tabIndex={-1} className={`outline-none ${headingClassName}`}>
         Sign-in
       </h2>
       <div className="px-4 md:px-0">
@@ -417,15 +434,17 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
           <div className="mt-1">
             <div role="alert">
               {section.signedOut ? (
-                <SignedOut />
+                <SignedOutLine />
               ) : section.sessionBusy ? (
                 <BusyLine>{BUSY_SECOND_STEP_TEXT}</BusyLine>
               ) : (
                 <ErrorLine>Couldn&apos;t check whether the authenticator app is on. Check your connection and try again.</ErrorLine>
               )}
             </div>
-            {section.signedOut ? null : (
-              <Button variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
+            {section.signedOut ? (
+              <SignInAgain ref={signInAgain} />
+            ) : (
+              <Button ref={tryAgain} variant="outlined" onClick={() => void reload()} aria-disabled={section.busy || undefined} className="mt-3 w-auto! aria-disabled:text-muted">
                 Try again<span className="sr-only"> to check the authenticator app</span>
               </Button>
             )}
@@ -434,7 +453,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
           <>
             {section.kind === "on" ? (
               <p className="mt-1 flex items-start gap-2 text-meta">
-                <PadlockIcon className="mt-px" />
+                <BesideLine>
+                  <PadlockIcon />
+                </BesideLine>
                 <span>{section.since ? <>On since <time dateTime={section.since}>{savedAt(section.since, timeZone)?.date ?? ""}</time></> : "On"}</span>
               </p>
             ) : (
@@ -548,10 +569,11 @@ function describedBy(sheet: Sheet, importOnDevice: boolean): string {
 function Header({ title, onClose, disabled = false }: { title: string; onClose(): void; disabled?: boolean }) {
   return (
     // The close button keeps the design's 48px, and its gap 12px, at every text
-    // size: at 200% text and 320px the heading then has room for "Tuckaway".
+    // size, except below 360px: there the gap shrinks at large text, to 6px at
+    // 200%, so that the heading has room for "Tuckaway" (USE-387).
     // A word still too long for the line breaks at a syllable (HEADING), so
     // the button stays inside the sheet.
-    <div className="flex items-start justify-between gap-[12px]">
+    <div className={`${SHEET_HEADER} gap-[12px] max-[360px]:gap-[clamp(6px,38px_-_1rem,12px)]`}>
       <h2 id={FOCUS_IDS.heading} tabIndex={-1} className={HEADING}>
         {title}
       </h2>
@@ -588,7 +610,7 @@ function SignInAgainButton() {
 function Line({ id, icon, children }: { id?: string; icon: ReactNode; children: ReactNode }) {
   return (
     <div id={id} className="flex items-start gap-2">
-      {icon}
+      <BesideLine>{icon}</BesideLine>
       <div>{children}</div>
     </div>
   );
@@ -612,10 +634,10 @@ function ConfirmView({ sheet, activeTokens, importOnDevice, act, onContinue }: C
         Once it&apos;s on, signing in needs the code from your email and then a 6-digit code from an authenticator app on your phone.
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
-        <Line id="second-step-when" icon={<ClockIcon className="mt-px" />}>
+        <Line id="second-step-when" icon={<ClockIcon />}>
           When you turn it on, your other devices are signed out the next time they load anything, and each needs both codes to get back in. An import running on one of them stops, and what it already saved stays.
         </Line>
-        <Line icon={<KeyIcon className="mt-px" />}>
+        <Line icon={<KeyIcon />}>
           <p id="second-step-tokens">{tokens.text}</p>
           {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. Not part of the description. */}
           {tokens.link ? (
@@ -628,12 +650,16 @@ function ConfirmView({ sheet, activeTokens, importOnDevice, act, onContinue }: C
       {sheet.old ? (
         <>
           <p id="second-step-sign-in" className="mt-4 flex items-start gap-2 text-body-sm">
-            <InfoIcon className="mt-1" />
+            <BesideLine>
+              <InfoIcon />
+            </BesideLine>
             <span>Turning it on needs a recent sign-in. You&apos;ll sign in again with a code from your email first, then come back here.</span>
           </p>
           {importOnDevice ? (
             <p id="second-step-import" className="mt-2 flex items-start gap-2 text-meta text-muted">
-              <UploadIcon className="mt-px" />
+              <BesideLine>
+                <UploadIcon />
+              </BesideLine>
               <span>{IMPORT_LINE}</span>
             </p>
           ) : null}
@@ -678,7 +704,9 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
       </p>
       {setup?.replacedUnfinished ? (
         <p data-fade-in className="mt-4 flex items-start gap-2 text-body-sm">
-          <InfoIcon className="mt-1" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>If your app already has a Tuckaway entry from a setup you didn&apos;t finish, delete it. This is a new key, so that entry&apos;s codes won&apos;t work.</span>
         </p>
       ) : null}
@@ -766,7 +794,9 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
       <div className="mt-2 min-h-5 text-label">
         {sheet.copy === "copied" ? (
           <p data-fade-in className="flex items-start gap-2">
-            <CheckIcon className="mt-0.5" />
+            <BesideLine>
+              <CheckIcon />
+            </BesideLine>
             <span>Copied. Paste it into your authenticator app.</span>
           </p>
         ) : null}
@@ -775,7 +805,9 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
         </div>
       </div>
       <p className="mt-4 flex items-start gap-2 text-body-sm">
-        <InfoIcon className="mt-1" />
+        <BesideLine>
+          <InfoIcon />
+        </BesideLine>
         <span>Keep a backup: add the same key to a second device or a password manager too. Then losing your phone won&apos;t lock you out.</span>
       </p>
       {leadWithLink ? (
@@ -835,6 +867,7 @@ function AppCodeField({ value, field, answer, wrongs, againMessage, busy, select
         if (selectOnFocus) event.currentTarget.select();
       }}
       readOnly={busy}
+      waiting={busy}
       inputMode="numeric"
       autoComplete="one-time-code"
       autoCapitalize="none"
@@ -844,18 +877,24 @@ function AppCodeField({ value, field, answer, wrongs, againMessage, busy, select
   );
 }
 
-/** The error area above the primary button: empty until a request fails. */
-function ProblemArea({ problem, words }: { problem: CodeProblem | null; words: Record<CodeProblem, string> }) {
+/** The error area above the primary button: empty until a request fails. While the button waits, `busy`, a problem's space stays. */
+function ProblemArea({ problem, busy, words }: { problem: CodeProblem | null; busy: boolean; words: Record<CodeProblem, string> }) {
   return (
     // Always present, so a screen reader announces a problem when it appears.
     <div role="alert" className="mb-3 empty:hidden">
-      {problem ? <ErrorLine>{words[problem]}</ErrorLine> : null}
-      {problem === "signed_out" ? (
-        // A plain link, so the sign-in page loads as a new document.
-        <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-          Sign in again
-        </a>
-      ) : null}
+      <KeptMessage waiting={busy} shown={problem}>
+        {(said) => (
+          <>
+            <ErrorLine>{words[said]}</ErrorLine>
+            {said === "signed_out" ? (
+              // A plain link, so the sign-in page loads as a new document.
+              <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+                Sign in again
+              </a>
+            ) : null}
+          </>
+        )}
+      </KeptMessage>
     </div>
   );
 }
@@ -889,7 +928,7 @@ function CodeView({ sheet, focus, act, onSubmit, onGiveUp }: CodeProps) {
         />
       </div>
       <div className="mt-6">
-        <ProblemArea problem={sheet.problem} words={TURN_ON_PROBLEMS} />
+        <ProblemArea problem={sheet.problem} busy={busy} words={TURN_ON_PROBLEMS} />
         <Button id={FOCUS_IDS.primary} type="submit" variant="primary" aria-disabled={busy || undefined} className={BUSY}>
           {busy ? "Turning on…" : "Turn on"}
         </Button>
@@ -923,12 +962,16 @@ function EndedView({ sheet, importOnDevice, act, onStartAgain }: EndedProps) {
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
         <p id="second-step-delete" className="flex items-start gap-2">
-          <InfoIcon className="mt-px" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>{late ? "Delete the Tuckaway entry you just added to your app. The next setup gives you a new key." : "Delete the Tuckaway entry you added for it. The next setup gives you a new key."}</span>
         </p>
         {late && importOnDevice ? (
           <p id="second-step-import" className="flex items-start gap-2">
-            <UploadIcon className="mt-px" />
+            <BesideLine>
+              <UploadIcon />
+            </BesideLine>
             <span>{IMPORT_LINE}</span>
           </p>
         ) : null}
@@ -970,11 +1013,11 @@ function OffView({ sheet, focus, activeTokens, act, onSubmit }: OffProps) {
         Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Turning it off signs out your other devices.
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
-        <Line id="second-step-when" icon={<ClockIcon className="mt-px" />}>
+        <Line id="second-step-when" icon={<ClockIcon />}>
           When you turn it off, your other devices are signed out the next time they load anything, and each needs a new code from your email to get back in. An import running on one of them stops, and what it already saved stays.
         </Line>
         {/* The token line without its link, as the design says. */}
-        <Line icon={<KeyIcon className="mt-px" />}>
+        <Line icon={<KeyIcon />}>
           <p id="second-step-tokens">{tokens.text}</p>
         </Line>
       </div>
@@ -991,7 +1034,7 @@ function OffView({ sheet, focus, activeTokens, act, onSubmit }: OffProps) {
         />
       </div>
       <div className="mt-6">
-        <ProblemArea problem={sheet.problem} words={TURN_OFF_PROBLEMS} />
+        <ProblemArea problem={sheet.problem} busy={busy} words={TURN_OFF_PROBLEMS} />
         <Button id={FOCUS_IDS.primary} type="submit" variant="primary" aria-disabled={busy || undefined} className={BUSY}>
           {busy ? "Turning off…" : "Turn off"}
         </Button>
@@ -1020,7 +1063,9 @@ function DoneLineView({ done, activeTokens, onSeeTokens }: { done: keyof typeof 
     <div className="mt-3">
       {/* Focus comes here after a change: the button that was pressed is now the other one. */}
       <div id={FOCUS_IDS.done} tabIndex={-1} className="flex items-start gap-2 outline-none">
-        <Icon className="mt-0.5" />
+        <BesideLine text="label">
+          <Icon />
+        </BesideLine>
         <div>
           <p className="text-label font-medium">{first}</p>
           <p className="text-meta text-muted">{second}</p>
@@ -1028,7 +1073,9 @@ function DoneLineView({ done, activeTokens, onSeeTokens }: { done: keyof typeof 
       </div>
       {done === "turned_on" || done === "turned_off" ? (
         <div className="mt-2 flex items-start gap-2 text-meta text-muted">
-          <KeyIcon className="mt-px" />
+          <BesideLine>
+            <KeyIcon />
+          </BesideLine>
           <div>
             <p>{tokens.text}</p>
             {tokens.link ? (

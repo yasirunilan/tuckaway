@@ -438,11 +438,12 @@ export type ChromeTab = {
    * second more. With `watchLate`, which only the page check passes, it
    * watches the page for a violation instead, until the first one or a
    * deadline (`afterLoad`). `then` (an expression) is run in the page once
-   * it is ready, before that: the check's own test causes a late violation
-   * with it. Also where the tab is then (`pathname`, `origin`), and what
-   * answered the load itself (`answer`).
+   * it is ready, before its requests have settled; `onceSettled` (another)
+   * once they have, just before that last wait: the check's own test causes
+   * a late violation with it (USE-259). Also where the tab is then
+   * (`pathname`, `origin`), and what answered the load itself (`answer`).
    */
-  open: (url: string, options?: { until?: string; then?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string; origin: string; answer: DocumentAnswer | null }>;
+  open: (url: string, options?: { until?: string; then?: string; onceSettled?: string; watchLate?: boolean }) => Promise<PageReport & { pathname: string; origin: string; answer: DocumentAnswer | null }>;
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
   /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
@@ -469,8 +470,12 @@ export type ChromeTab = {
   requests: () => SentRequest[];
   /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
   actAsAndroidApp: () => Promise<void>;
-  /** A new tab in this tab's browsing context: the same cookies, storage and service worker, as a second tab is in one browser. */
-  besideIt: () => Promise<ChromeTab>;
+  /**
+   * A new tab in this tab's browsing context: the same cookies, storage and
+   * service worker, as a second tab is in one browser. `behind`: opened
+   * behind the tab in front and never shown, as by a command-click.
+   */
+  besideIt: (options?: { behind?: boolean }) => Promise<ChromeTab>;
   /** Puts this tab in front, as the one a person is using. A page in a tab behind it is hidden, and the share page draws nothing while hidden. */
   bringToFront: () => Promise<void>;
   /** The tab that a page in this tab's browsing context opened, such as for a form with `target="_blank"`, once it appears. */
@@ -482,6 +487,14 @@ export type ChromeTab = {
    * the worker first, from the page, which must be the app's.
    */
   setWorkerOffline: (offline: boolean) => Promise<void>;
+  /**
+   * Stops every service worker of this tab's browsing context, as Chrome does
+   * when one has been idle for a while, and returns once none runs. The next
+   * event for a worker starts it again.
+   */
+  stopWorkers: () => Promise<void>;
+  /** Whether a service worker of this tab's browsing context runs now. Asking starts none. */
+  workerRuns: () => Promise<boolean>;
   /**
    * Sends one DevTools protocol command to this tab, for what the methods
    * above don't cover. The Play listing's screenshots use it for the phone's
@@ -704,8 +717,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
     return tabIn(browserContextId);
   }
 
-  async function tabIn(browserContextId: string): Promise<ChromeTab> {
-    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+  async function tabIn(browserContextId: string, background = false): Promise<ChromeTab> {
+    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId, background });
     return attach(targetId, browserContextId);
   }
 
@@ -735,6 +748,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
       }
       return reply.result?.value;
     }
+
+    const workerRuns = async () => (await targets()).some((target) => target.type === "service_worker" && target.browserContextId === browserContextId);
 
     /** A violation as this tab's page reports it, through its listener. */
     const reportedByPage = (message: Message) => message.sessionId === sessionId && message.method === "Runtime.bindingCalled" && message.params?.name === BINDING;
@@ -844,6 +859,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         if (options.then) await evaluate(options.then);
         // Network idle is a bound on the wait, not a condition of the page.
         await pipe.waitFor(`network idle for ${url}`, ofThisLoad("networkIdle"), since, IDLE_MS).catch(() => {});
+        if (options.onceSettled) await evaluate(options.onceSettled);
         // The page check watches until the first violation or the deadline:
         // a fixed half second could miss a later one, a false pass (USE-200).
         const wait = afterLoad(options);
@@ -937,7 +953,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         await send("Page.addScriptToEvaluateOnNewDocument", { source: APP_WINDOW });
       },
 
-      besideIt: () => tabIn(browserContextId),
+      besideIt: ({ behind = false } = {}) => tabIn(browserContextId, behind),
 
       async bringToFront() {
         await send("Page.bringToFront");
@@ -948,6 +964,18 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         // target="_blank" opens it without one.
         const tab = await targetWhen("tab opened from this one", (target) => target.type === "page" && target.browserContextId === browserContextId && !attached.has(target.targetId));
         return attach(tab.targetId, browserContextId);
+      },
+
+      workerRuns,
+
+      async stopWorkers() {
+        await send("ServiceWorker.enable");
+        await send("ServiceWorker.stopAllWorkers");
+        const deadline = Date.now() + TARGET_MS;
+        while (await workerRuns()) {
+          if (Date.now() > deadline) throw new Error(`A service worker still ran ${TARGET_MS / 1000} seconds after Chrome was asked to stop them all.`);
+          await sleep(POLL_MS);
+        }
       },
 
       async setWorkerOffline(offline) {

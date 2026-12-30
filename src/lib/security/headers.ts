@@ -3,7 +3,7 @@
 // directive is written. It imports nothing from the app, because
 // `next.config.ts` loads it by relative path before the app is built.
 //
-// Two callers:
+// Two callers send the app's policy:
 // - `src/proxy.ts` sends the policy with a fresh nonce on every reply it
 //   handles, and puts the same value on the request so that Next.js stamps
 //   the nonce on every script it renders for that page.
@@ -181,6 +181,18 @@ export const IMAGE_REPLY_HEADERS: Readonly<Record<string, string>> = {
  */
 export function busyPagePolicy(styleHash: string): string {
   return `default-src 'none'; style-src 'sha256-${styleHash}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
+}
+
+/**
+ * The policy of the share worker's offline page (USE-22;
+ * src/lib/share/worker/offline-page.ts), which the worker builds on the
+ * device and the server never sends: nothing loads, no script runs, there is
+ * no form, and the page's one style block is allowed by its hash.
+ * `styleHash` is that block's SHA-256, base64; src/lib/share/sw.test.ts
+ * checks it.
+ */
+export function offlinePagePolicy(styleHash: string): string {
+  return `default-src 'none'; style-src 'sha256-${styleHash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 }
 
 /**

@@ -1,11 +1,16 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 
-import { generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
-import { describe, expect, it } from "vitest";
+import { Decrypter, generateHybridIdentity, generateX25519Identity, identityToRecipient } from "age-encryption";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { readBackupConfig } from "@/lib/worker/backup/config";
-import { isAgeRecipient } from "@/lib/worker/backup/crypt";
+import { isAgeRecipient, sealSnapshot } from "@/lib/worker/backup/crypt";
+
+import { readAgeIdentities } from "../scripts/backup-restore.mjs";
 
 // The README's steps that make the backup's age key (USE-335): each makes a
 // key the daily backup takes, and its paper copy is the one line that holds
@@ -152,5 +157,72 @@ describe("the README's steps that make the backup's age key", () => {
     expect(README.split(from)).toHaveLength(2);
     const changed = README.replace(from, () => to);
     expect([...useProblems(changed), ...paperProblems(changed)].some((problem) => why.test(problem))).toBe(true);
+  });
+});
+
+// USE-337: before a restore by hand, the paper copy's line goes into a file by
+// the README's own line, run here as it stands (a restore with the tool asks
+// for it instead, USE-410). That the line shows the key
+// nowhere is tests/readme-shell-secrets.test.ts's part.
+describe("the README's line that makes the age key file from the paper copy", () => {
+  const FILE = "tuckaway-backup-age-key.txt";
+  const start = README.indexOf("**The age key file.** `age -d -i` reads the key from a file.");
+  const item = README.slice(start, README.indexOf("\n1. ", start));
+  const line = /\n```sh\n(.+)\n```\n/.exec(item)?.[1] ?? "";
+  // zsh is macOS's own shell; CI's Linux has bash alone.
+  const shells = [
+    ["bash", ["--noprofile", "--norc", "-c"]],
+    ["zsh", ["-f", "-c"]],
+  ].filter((shell): shell is [string, string[]] => spawnSync(shell[0] as string, ["-c", "exit 0"]).status === 0);
+  const kinds: [string, () => Promise<string>][] = [
+    ["post-quantum", generateHybridIdentity],
+    ["classic", generateX25519Identity],
+  ];
+  const runs = shells.flatMap(([shell, args]) => kinds.map(([kind, make]) => [shell, kind, args, make] as const));
+
+  let folder = "";
+  beforeEach(() => {
+    folder = mkdtempSync(path.join(tmpdir(), "tuckaway-age-key-file-"));
+  });
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  /** Runs the line with the key typed at its read, then says whether the shell still holds it. */
+  const run = (shell: string, args: readonly string[], identity: string) =>
+    spawnSync(shell, [...args, `umask 022; ${line}; echo "left: \${L-nothing}, umask $(umask)"`], { cwd: folder, input: `${identity}\n`, encoding: "utf8", timeout: 10_000 });
+
+  it("is there, runs in bash at least, and the README checks its file as setup does", () => {
+    expect(line).toContain(`> ${FILE})`);
+    expect(shells.map(([shell]) => shell)).toContain("bash");
+    expect(item.slice(item.indexOf(line))).toContain(`\`age-keygen -y ${FILE}\` must print the backup's public key, which starts \`age1\`. A typing mistake makes it print an error and no key instead, such as \`invalid checksum\``);
+  });
+
+  it.each(runs)("in %s, puts a %s key in a file its owner alone can read, which the restore tool opens a backup with", async (shell, _kind, args, make) => {
+    const identity = await make();
+    const ran = run(shell, args, identity);
+
+    expect(ran.stdout).toMatch(/^left: nothing, umask 0?022\n$/);
+    expect(ran.stderr).toBe("");
+    const file = path.join(folder, FILE);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const identities = await readAgeIdentities(readFileSync(file), async () => "unused");
+    expect(identities).toEqual([identity]);
+    const snapshot = await sealSnapshot(await identityToRecipient(identity), Buffer.from("a made-up snapshot"));
+    const decrypter = new Decrypter();
+    for (const each of identities) decrypter.addIdentity(each);
+    expect(gunzipSync(await decrypter.decrypt(snapshot)).toString("utf8")).toBe("a made-up snapshot");
+  });
+
+  it.each(shells)("in %s, leaves a file that is already there as it was, and says so without the key", async (shell, args) => {
+    const file = path.join(folder, FILE);
+    writeFileSync(file, "another file\n", { mode: 0o644 });
+    const identity = await generateHybridIdentity();
+    const ran = run(shell, args, identity);
+
+    expect(readFileSync(file, "utf8")).toBe("another file\n");
+    expect(ran.stderr).toContain(FILE);
+    expect(ran.stdout).toMatch(/^left: nothing, umask 0?022\n$/);
+    expect(ran.stdout + ran.stderr).not.toContain(identity.slice(0, 30));
   });
 });

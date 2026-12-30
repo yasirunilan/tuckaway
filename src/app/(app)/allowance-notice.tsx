@@ -2,6 +2,7 @@
 
 import { createContext } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { PauseCircleIcon } from "@/components/icons";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import { allowanceTime, homeNotice } from "@/lib/limits/data-budget-words";
@@ -35,7 +36,9 @@ export function AllowanceNotice({ dataBudget, now, inBrowser, className = "" }: 
   const text = homeNotice(dataBudget.budgetBytes, inBrowser ? allowanceTime(dataBudget.resetsAt, now) : null);
   return (
     <div data-fade-in className={`flex items-start gap-2 ${className}`}>
-      <PauseCircleIcon size={20} className="text-pending" />
+      <BesideLine text="label">
+        <PauseCircleIcon size={20} className="text-pending" />
+      </BesideLine>
       <div className="min-w-0">
         <p className="text-label font-medium text-pending">{text.line1}</p>
         <p className="mt-1 text-meta text-muted">{text.line2}</p>

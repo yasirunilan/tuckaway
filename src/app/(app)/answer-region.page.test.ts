@@ -504,6 +504,61 @@ describe("the add sheet's live region", () => {
       expect(page.lines()).toEqual([]);
     });
 
+    // USE-369: the add sheet comes back to copy first, and nobody pressed anything.
+    it("never holds an earlier Saved. that still waited when the add sheet came back by itself", async () => {
+      const page = sheet();
+      page.add(A);
+      page.add(B);
+      page.saved(A);
+      await wait(100);
+      expect(page.text()).toBe("Saving…");
+      page.step({ type: "fail", id: B, error: "signed_out", announce: "" });
+      expect(page.text()).toBe("");
+      await wait(5_000);
+      page.texts.length = 0;
+      close(page);
+      await settle();
+      expect(page.lines()).toEqual([]);
+    });
+
+    // USE-369: only a "Not saved." that may have been cut off is said again.
+    it.each([
+      ["a row's Delete sheet closed", (page: ReturnType<typeof sheet>) => page.rowSheet(true), (page: ReturnType<typeof sheet>) => page.rowSheet(false)],
+      ["home was left and shown again", (page: ReturnType<typeof sheet>) => page.show("hidden"), (page: ReturnType<typeof sheet>) => page.show("visible")],
+      ["home was left and drawn afresh", (page: ReturnType<typeof sheet>) => page.show("hidden"), (page: ReturnType<typeof sheet>) => page.showAfresh()],
+    ])("holds Saved. no second time after %s", async (_what, leave, back) => {
+      const page = sheet();
+      page.add(A);
+      page.saved(A);
+      await wait(LANDING_MS);
+      expect(page.text()).toBe("Saved.");
+      await wait(1_000);
+      leave(page);
+      await wait(5_000);
+      page.texts.length = 0;
+      back(page);
+      expect(page.text()).toBe("");
+      await settle();
+      expect(page.lines()).toEqual([]);
+    });
+
+    // USE-369: what was saved is no longer this page's to speak of.
+    it.each([
+      ["removes a Saved. that is being said", LANDING_MS, "Saved."],
+      ["drops a Saved. that still waited", 100, "Saving…"],
+    ])("%s when the page goes out of date", async (_what, ms, held) => {
+      const page = sheet();
+      page.add(A);
+      page.saved(A);
+      await wait(ms);
+      expect(page.text()).toBe(held);
+      page.texts.length = 0;
+      page.step({ type: "account_changed" });
+      expect(page.text()).toBe("");
+      await settle();
+      expect(page.lines()).toEqual([]);
+    });
+
     it("never holds a Saved. that came while the add sheet was open, and still holds the failure that came with it", async () => {
       const page = sheet();
       page.add(A);

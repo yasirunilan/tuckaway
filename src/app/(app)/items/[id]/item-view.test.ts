@@ -785,7 +785,7 @@ describe("an item whose reading failed (USE-207)", () => {
       const html = drawn(failed({ kind, readFailure }), retryPaused);
       // The status line and the paragraph in one element focusable from script only, then nothing.
       expect(html).toContain(
-        `<section class="mt-5"><div tabindex="-1" class="outline-none"><p class="flex items-start gap-1.5 text-label font-medium text-foreground"><svg`,
+        `<section class="mt-5"><div tabindex="-1" class="outline-none"><p class="flex items-start gap-1.5 text-label font-medium text-foreground"><span class="flex min-h-[1lh] shrink-0 items-center"><svg`,
       );
       expect(block(html)).toContain(`<span>${STATUS_WORDS[kind]}</span></p><p class="mt-2 text-body-sm text-muted">${paragraph}</p></div></section>`);
       expect(html).not.toMatch(/>Try again<|to read this|Open Settings/);
@@ -846,10 +846,10 @@ describe("an item whose reading failed (USE-207)", () => {
   it("restyles the answers to a press about the item itself: calm, never red; a failed press stays red", () => {
     const source = readFileSync(fileURLToPath(new URL("./item-view.tsx", import.meta.url)), "utf8");
     expect(source).toContain(
-      '<p className="flex items-start gap-2 text-body-sm text-muted">\n            <InfoIcon className="mt-1" />\n            <span>{CANNOT_RETRY}</span>',
+      '<p className="flex items-start gap-2 text-body-sm text-muted">\n            <BesideLine>\n              <InfoIcon />\n            </BesideLine>\n            <span>{CANNOT_RETRY}</span>',
     );
     expect(source).toContain(
-      '<p className="flex items-start gap-2 text-label text-foreground">\n                <PauseCircleIcon className="mt-0.5 text-pending" />\n                <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>',
+      '<p className="flex items-start gap-2 text-label text-foreground">\n                <BesideLine>\n                  <PauseCircleIcon className="text-pending" />\n                </BesideLine>\n                <span>This has been tried as often as allowed for now. Try again in 24 hours.</span>',
     );
     expect(source).not.toContain("<ErrorLine>{CANNOT_RETRY}</ErrorLine>");
     expect(source).not.toContain("<ErrorLine>This has been tried as often as allowed for now.");
@@ -893,7 +893,7 @@ describe("Try again while \"Don't analyze new items\" is on", () => {
     // No button at all, greyed out or otherwise.
     expect(html).not.toContain(">Try again<");
     expect(html).toMatch(
-      /be read\. There is no summary[^<]*<\/p><\/div><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\s\S]*?<\/svg><div><p class="text-body-sm text-muted">Trying again is paused/,
+      /be read\. There is no summary[^<]*<\/p><\/div><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><span class="flex min-h-\[1lh\] shrink-0 items-center text-body-sm"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\s\S]*?<\/svg><\/span><div><p class="text-body-sm text-muted">Trying again is paused/,
     );
     // The sentence and the link share one column after the icon, so the link lines up with the text at any size.
     expect(html).toContain(`<div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings"`);
@@ -984,7 +984,7 @@ describe("Analyze this", () => {
     expect(html).not.toContain("Analyzing sends");
     expect(html).toMatch(
       new RegExp(
-        `<p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\\s\\S]*?</svg><div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings" class="mt-1 underline underline-offset-2 [^"]*">Open Settings</a></div></div></section>`,
+        `<p class="text-body-sm text-muted">Not analyzed\\. [^<]*</p><div tabindex="-1" class="mt-4 flex items-start gap-2 outline-none"><span class="flex min-h-\\[1lh\\] shrink-0 items-center text-body-sm"><svg[^>]*class="[^"]*text-muted[^"]*"[^>]*>[\\s\\S]*?</svg></span><div><p class="text-body-sm text-muted">${PAUSED}</p><a href="/settings" class="mt-1 underline underline-offset-2 [^"]*">Open Settings</a></div></div></section>`,
       ),
     );
     expect(html).not.toContain("Not started.");
@@ -1144,7 +1144,7 @@ describe("an item whose saved content can't be read", () => {
     const html = render(unreadable({ kind }));
     // Focusable from script only, with no outline, for a reply that turns the open item into this state.
     expect(html).toContain(`<h1 tabindex="-1" class="font-serif text-heading font-medium outline-none"><span class="sr-only">${word}: </span>This item can&#x27;t be shown</h1>`);
-    expect(html).toContain(`</svg>${word}</span>`);
+    expect(html).toContain(`</svg></span>${word}</span>`);
     expect(html).toContain('<time dateTime="2026-11-12T14:05:09.000000Z">12 Nov 2026 at 14:05</time>');
     // 20px below the metadata, where a status block would be, then the hairline and Delete.
     expect(html).toContain(`</header><p class="mt-5 text-body-sm text-muted">${PARAGRAPH[kind]}</p><section class="mt-5 border-t border-border pt-5">`);

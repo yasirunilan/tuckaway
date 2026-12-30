@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { BesideLine } from "@/components/beside-line";
 import { ErrorIcon } from "@/components/icons";
 import type { SignInNotice } from "@/lib/auth/ended-marker";
 
@@ -92,7 +93,7 @@ describe("the sign-in page's line after Google", () => {
       '<p class="text-meta text-muted">It works only with a Gmail or Google Workspace address that already has a Tuckaway account. Try again, or sign in with an email code.</p>',
     );
     expect(html).toBe(renderToStaticMarkup(createElement(SignInNoticeLine, { notice: "failed" })));
-    expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+    expect(html).toContain(renderToStaticMarkup(createElement(BesideLine, { text: "label" }, createElement(ErrorIcon))));
   });
 
   // USE-116, docs/DESIGN.md "Limits", section 8. Since USE-265 also the line
@@ -103,7 +104,7 @@ describe("the sign-in page's line after Google", () => {
     expect(html).toContain('<div data-fade-in="true" class="mt-6 flex items-start gap-2 text-danger">');
     expect(html).toContain('<p class="text-label font-medium">This account can&#x27;t sign in.</p>');
     expect(html).toContain('<p class="text-meta text-muted">If you think this is a mistake, ask whoever runs this Tuckaway.</p>');
-    expect(html).toContain(renderToStaticMarkup(createElement(ErrorIcon, { className: "mt-0.5" })));
+    expect(html).toContain(renderToStaticMarkup(createElement(BesideLine, { text: "label" }, createElement(ErrorIcon))));
   });
 
   // USE-106: as the email code step says it, and no error.

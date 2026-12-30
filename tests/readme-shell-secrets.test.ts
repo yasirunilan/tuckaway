@@ -3,6 +3,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { QUESTIONS } from "../scripts/restore-values.mjs";
+
 // USE-302 and USE-305 (decision 233, threat 293): the shell saves each command
 // line as it was typed, and macOS lists every running program's arguments to
 // every user of the computer. So a README step that gives the hosted secret
@@ -19,6 +21,10 @@ import { describe, expect, it } from "vitest";
 // command is given holds a password, but a local stack's own; the tool and
 // psql are given an address written out; and no line follows, in its block,
 // one that reads from the terminal, which a block pasted at once would answer.
+//
+// USE-337: one line, held word for word, puts the age key's paper copy in a
+// file for a restore by hand: printf inside `(set -C; umask 077; …)`, so the file is
+// new and its owner's alone, and neither setting outlives the line.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
 
@@ -41,6 +47,8 @@ const CLEANUP_WINDOWS = "close every other terminal window, open one new window"
 const DRILL_SECRET = "a made-up `CRON_SECRET`, never the live one";
 // The check of the age key's paper copy (USE-335), word for word.
 const AGE_KEY_CHECK = `read -rs L; printf '%s\\n' "$L" | age-keygen -y; unset L`;
+// The line that puts the paper copy in a file before a restore by hand (USE-337), word for word.
+const AGE_KEY_FILE = `read -rs L; (set -C; umask 077; printf '%s\\n' "$L" > tuckaway-backup-age-key.txt); unset L`;
 // Prose that names a secret or a header without giving one to a command.
 const PROSE = ["Authorization: Bearer <token>", "Authorization: Bearer <CRON_SECRET>", 'CRON_SECRET="…"'];
 // Settings' values the README shows, each with its address's password in it,
@@ -65,6 +73,8 @@ const CONTAINED_FENCE = /^[ \t]*(?:(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+(?:`
 const QUOTE = /^(?:[ \t]*>[ \t]?)+/;
 const HEADING = /^[ \t]*#{1,6}([ \t]|$)/;
 const THEMATIC_BREAK = /^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// A line that holds list markers and nothing else, such as `-`, `2.` or `- *`; `- - -` is a thematic break.
+const MARKERS_ALONE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))+$/;
 const SETEXT_UNDERLINE = /^[ \t]*(?:=+|-+)[ \t]*$/;
 const TABLE_DELIMITER = /^[ \t]*\|?(?:[ \t]*:?-+:?[ \t]*\|)+(?:[ \t]*:?-+:?[ \t]*)?$/;
 
@@ -74,6 +84,9 @@ function columns(lead: string): number {
   for (const c of lead) column = c === "\t" ? column + 4 - (column % 4) : column + 1;
   return column;
 }
+
+/** Whether a line is an empty list item, or could be read as one: this test refuses it, with or without a block under it (USE-355). */
+const emptyItem = (raw: string) => MARKERS_ALONE.test(raw) && !THEMATIC_BREAK.test(raw);
 
 /**
  * Follows the list items a run of Markdown lines is in, to tell an indented
@@ -101,14 +114,16 @@ function indentation() {
       // A line that goes on with no paragraph is outside the list items it isn't indented into.
       if (!paragraph || kind !== "text" || item) while (items.length && indent < (items.at(-1) ?? 0)) items.pop();
       if (!paragraph && indent >= (items.at(-1) ?? 0) + 4) return true;
+      const empty = kind === "text" && emptyItem(raw);
       if (item) {
-        const gap = columns(item[3]);
+        const gap = empty ? 1 : columns(item[3]);
         items.push(indent + item[2].length + (gap === 0 || gap > 4 ? 1 : gap));
       }
       // A heading, a thematic break, a setext heading's underline and a table's rows end a paragraph.
       if (kind !== "text") table = false;
       else if (paragraph && TABLE_DELIMITER.test(raw)) table = true;
-      const ends = HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
+      // Nothing of an empty list item goes on either: a block straight under it is code (USE-355).
+      const ends = empty || HEADING.test(raw) || rule || (paragraph && SETEXT_UNDERLINE.test(raw)) || table;
       paragraph = kind === "quote" ? quoteGoesOn : kind === "text" && !ends;
       return false;
     },
@@ -125,8 +140,9 @@ function indentation() {
  * A README's commands: each logical line of a code block of any kind (a line
  * ending in `\` joined to the next), and each inline code span outside the
  * blocks. Also the lines of any code block this can't read: a fence of four or
- * more backticks or tildes, a fence on a quote's or a list item's line, and an
- * indented code block. Lines are 1-based. Each fenced block it reads is also
+ * more backticks or tildes, a fence on a quote's or a list item's line, an
+ * indented code block, and a list marker alone on its line, under which such a
+ * block is easy to miss. Lines are 1-based. Each fenced block it reads is also
  * given as its logical lines, in order.
  */
 function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: Command[][] } {
@@ -164,7 +180,9 @@ function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: C
     if (CONTAINED_FENCE.test(raw)) refused.push({ line, why: "a fence on a quote's or a list item's line" });
     const quote = QUOTE.exec(raw);
     if (quote) {
-      if (quoted.code(raw.slice(quote[0].length), "text")) refused.push({ line, why: "an indented code block in a quote" });
+      const text = raw.slice(quote[0].length);
+      if (quoted.code(text, "text")) refused.push({ line, why: "an indented code block in a quote" });
+      else if (emptyItem(text)) refused.push({ line, why: "a list marker alone on its line in a quote" });
       outer.code(raw, "quote", quoted.paragraph);
     } else {
       quoted = indentation();
@@ -174,6 +192,7 @@ function scan(readme: string): { found: Command[]; refused: Refusal[]; blocks: C
         refused.push({ line, why: "an indented code block" });
         return;
       }
+      if (emptyItem(raw)) refused.push({ line, why: "a list marker alone on its line" });
       if (open && opens) {
         if (open[2].length > 3) refused.push({ line, why: "a fence of four or more backticks or tildes" });
         else blocks.push([]);
@@ -365,6 +384,7 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
 
   // Rule 1: a secret variable reaches a program only in its environment or
   // from a piped printf, between its read -rs and its unset on the same line.
+  // The one line that puts a secret in a file is AGE_KEY_FILE, as it is.
   type Mark = { name: string; at: number };
   const readsOf: Mark[] = [];
   const unsetsOf: Mark[] = [];
@@ -400,7 +420,8 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
         if (!secret.has(name)) continue;
         const inEnvironment = (assignments.includes(word) || (program?.text === "export" && args.includes(word))) && new RegExp(`^[A-Za-z_][A-Za-z0-9_]*="\\$${name}"$`).test(word.text);
         const onStandardInput = pipedPrintf(part) && args.includes(word) && word.text === `"$${name}"`;
-        if (!inEnvironment && !onStandardInput) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
+        const inKeyFile = text === AGE_KEY_FILE && program?.text === "printf";
+        if (!inEnvironment && !onStandardInput && !inKeyFile) found.push(`$${name} reaches ${program ? program.text : "the line"} other than in its environment or from a piped printf: ${word.text}`);
         needs.push({ name, at: word.at });
       }
     }
@@ -470,6 +491,8 @@ function problems(command: Pick<Command, "text">, names: Set<string> = README_NA
     if (/secret|service[ _-]?(role|key)|cron/i.test(match[1])) found.push(`a placeholder for a secret is typed into the line: ${match[0]}`);
   }
   if (/sb_secret_/.test(text)) found.push("a secret key is typed into the line");
+  // The README names the age key's line by how it starts; what follows that start is the key.
+  if (/AGE-SECRET-KEY-[A-Z0-9]/i.test(text)) found.push("the age key's private line is typed into the line");
 
   // An authorization header holds no placeholder or command output, and the
   // cron secret reaches its routes only from a piped printf.
@@ -596,18 +619,14 @@ describe("the README's steps that give a secret to a command", () => {
       "apikey: to storage/v1/object/sign/items",
       "authorization: Bearer to api/backup/run",
     ]);
-    expect([...README_NAMES].sort()).toEqual(["B", "C", "I", "K", "L", "S", "TOKEN"]);
+    expect([...README_NAMES].sort()).toEqual(["C", "K", "L", "S", "TOKEN"]);
     // USE-335: the age key's paper copy is checked by one line in a block of its own.
     expect(scan(README).blocks.filter((block) => block.some((command) => command.text.includes("age-keygen -y;")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_CHECK, inline: false }]]);
+    // USE-337: and one line, in a block of its own, puts it in a file for a restore by hand.
+    expect(scan(README).blocks.filter((block) => block.some((command) => /tuckaway-backup-age-key\.txt/.test(command.text) && !command.text.startsWith("age-keygen ")))).toEqual([[{ line: expect.any(Number), text: AGE_KEY_FILE, inline: false }]]);
     // The worker check, found by its route: one line, and it sends only the first 16 characters.
     expect(ALL.filter((command) => workerCheck(command.text)).map((command) => /printf 'authorization: Bearer %\.16s\\n'/.test(command.text))).toEqual([true]);
-    // USE-306: the restore tool's two steps read their values with read -rs, its --list first, and restoring by
-    // hand gives psql the new project's address with no password and the certificate check.
-    const restores = ALL.filter((command) => command.text.includes("pnpm backup:restore") && command.text.startsWith("read -rs "));
-    expect(restores.map((command) => [command.inline, command.text.includes("--list"), command.text.includes("--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'")])).toEqual([
-      [false, true, false],
-      [false, false, true],
-    ]);
+    // USE-306: restoring by hand gives psql the new project's address with no password and the certificate check.
     const byHand = ALL.filter((command) => command.text.startsWith("psql ") && command.text.includes("--single-transaction"));
     expect(byHand.map((command) => command.text.split(" --single-transaction")[0])).toEqual([
       'psql "postgresql://postgres.<new project ref>@<pooler host>:5432/postgres?sslmode=verify-full&sslrootcert=<new project certificate file>"',
@@ -647,6 +666,61 @@ describe("the README's steps that give a secret to a command", () => {
     const added = '; curl -s https://<project ref>.supabase.co/rest/v1/ -H "apikey: <publishable key>"';
     expect(exemption({ line: 0, text: DRILL_KEY + added, inline: false })).toBeNull();
     expect(exemption({ line: 0, text: DRILL_ROUTE + added, inline: true })).toBeNull();
+  });
+});
+
+// USE-410: a restore and the restore drill ask for each value, so their steps
+// hold no key, address or file name, and no line long enough to break in two
+// when it is pasted. "Restoring by hand" is for when the tool can't run, and
+// keeps its longer lines.
+describe("the README's steps for a restore and for the restore drill (USE-410)", () => {
+  const LONGEST = 80;
+  /** A part of the README, from the line that starts it to the line that starts the next. */
+  const part = (readme: string, from: string, to: string) => {
+    const start = readme.indexOf(from);
+    const end = readme.indexOf(to, start);
+    return start === -1 || end === -1 ? "" : readme.slice(start, end);
+  };
+  const restoring = (readme: string) => part(readme, "#### Restoring from a backup\n", "\n#### Restoring by hand\n");
+  const drilling = (readme: string) => part(readme, "\n42. **The restore drill, with the real backup**", "\n43. **");
+  /** Everything to paste there: each line of a code block, and each inline span with a blank in it that isn't an answer of the tool's. */
+  const toPaste = (text: string) => scan(text).found.filter((command) => !command.inline || /^(?:[A-Z_]+=\S* )*(?:pnpm|docker|read|psql|b2|age|age-keygen|curl|openssl|node|supabase)\b/.test(command.text));
+  const tooLong = (readme: string) => [restoring(readme), drilling(readme)].flatMap((text) => toPaste(text).filter((command) => command.text.length > LONGEST).map((command) => command.text));
+
+  it("start each with one short command, and give none a flag that names a key, an address or a file", () => {
+    const restores = (text: string) => toPaste(text).filter((command) => command.text.includes("backup:restore")).map((command) => [command.inline, command.text]);
+
+    expect(restores(restoring(README))).toEqual([
+      [false, "pnpm backup:restore"],
+      [true, "pnpm backup:restore --help"],
+    ]);
+    expect(restores(drilling(README))).toEqual([[true, "pnpm backup:restore --drill"]]);
+    for (const text of [restoring(README), drilling(README)]) expect(text).not.toMatch(/--(?:age-key|main-key|db|db-ca|api|at|deletions-from)\b|read -rs|SUPABASE_SECRET_KEY=|BACKUP_B2_KEY=/);
+  });
+
+  it(`hold nothing to paste longer than ${LONGEST} characters`, () => {
+    // Positive cases, so the test can't pass on parts it didn't find.
+    expect(toPaste(restoring(README)).length).toBeGreaterThanOrEqual(2);
+    expect(toPaste(drilling(README)).length).toBeGreaterThanOrEqual(8);
+    expect(tooLong(README)).toEqual([]);
+  });
+
+  it("would fail with a longer one, in a block or in a sentence", () => {
+    const long = `pnpm backup:restore --from-dir ${"x".repeat(60)}`;
+    expect(tooLong(README.replace("   pnpm backup:restore\n", () => `   ${long}\n`))).toEqual([long]);
+    expect(tooLong(README.replace("`pnpm backup:restore --drill`", () => `\`${long}\``))).toEqual([long]);
+  });
+
+  it("names each value as the tool's questions do, with how it starts", () => {
+    const rows = restoring(README).split("\n").filter((line) => line.startsWith("| ")).slice(1).map((line) => line.split(" | "));
+    const asks = (question: { asks: string[] | ((id: string) => string[]) }) => (question.asks as string[]).join(" ");
+    const { address, certificate, password, secretKey, ageKey, mainKey, restoreKeyId, restoreKey } = QUESTIONS;
+
+    expect(rows.map(([name]) => name.replace(/^\| /, "").split(",")[0])).toEqual([address, certificate, password, secretKey, ageKey, mainKey, restoreKeyId, restoreKey].map((question) => (question.asks as string[])[0]));
+    const starts: [{ asks: string[] | ((id: string) => string[]) }, string][] = [[address, "postgresql://"], [certificate, "-----BEGIN CERTIFICATE-----"], [password, "anything"], [secretKey, "sb_secret_"], [ageKey, "AGE-SECRET-KEY-"], [mainKey, "CONTENT_KEY=k"], [restoreKeyId, "00"], [restoreKey, "K00"]];
+    starts.forEach(([question, start], at) => {
+      expect([start, asks(question).includes(start), rows[at][2].includes(start)]).toEqual([start, true, true]);
+    });
   });
 });
 
@@ -732,6 +806,11 @@ describe("the check itself", () => {
     ["the paper copy typed into the printf", "printf '%s\\n' 'AGE-SECRET-KEY-PQ-1' | age-keygen -y"],
     ["the paper copy fed to tee", "read -rs L; printf '%s\\n' \"$L\" | tee key.txt; unset L"],
     ["the paper copy fed to age-keygen writing a file", "read -rs L; printf '%s\\n' \"$L\" | age-keygen -y -o public.txt; unset L"],
+    ["the paper copy put in a file others may read", `read -rs L; printf '%s\\n' "$L" > tuckaway-backup-age-key.txt; unset L`],
+    ["the paper copy's file with a program in its line", AGE_KEY_FILE.replace("printf", "/usr/bin/printf")],
+    ["the paper copy's file under another key's name", AGE_KEY_FILE.replaceAll("L", "K")],
+    ["the paper copy's file with a command after it", `${AGE_KEY_FILE}; cat tuckaway-backup-age-key.txt`],
+    ["the paper copy typed into a line that makes the file", "(set -C; umask 077; printf '%s\\n' AGE-SECRET-KEY-PQ-1MADEUP > tuckaway-backup-age-key.txt)"],
     ["printenv into xargs after a bare export", 'read -rs K; export K; printenv K | xargs -I{} curl -s -H "authorization: Bearer {}" https://<project ref>.supabase.co/rest/v1/; unset K'],
     ["printenv given by its path, into xargs", 'read -rs K; export K; /usr/bin/printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
     ["printenv after command, into xargs", 'read -rs K; export K; command printenv K | xargs -I{} curl -s -H "x-key: {}" https://<app>/; unset K'],
@@ -757,6 +836,7 @@ describe("the check itself", () => {
     ["read -rs K; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @- -H \"content-type: application/json\" -d '{\"expiresIn\": 60}'; unset K"],
     ['read -rs TOKEN; printf %s "$TOKEN" | pnpm hosted:auth <project ref>; unset TOKEN'],
     [AGE_KEY_CHECK],
+    [AGE_KEY_FILE],
     ["while read -r f p; do echo \"$f\"; done < uploads.txt"],
     ["read -rs 'K?Key: '; printf 'apikey: %s\\n' \"$K\" | curl -s -X POST \"https://<project ref>.supabase.co/storage/v1/object/sign/items/$IMAGE_PATH\" -H @-; unset K"],
     ["read -r -s S; printf 'secret=%s' \"$S\" | curl -s https://challenges.cloudflare.com/turnstile/v0/siteverify --data-binary @- -d response=XXXX.DUMMY.TOKEN.XXXX; unset S"],
@@ -796,8 +876,18 @@ describe("the check itself", () => {
     ["an indented block after a thematic break", ["Text.", "", "* * *", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block after a setext heading", ["Heading", "=======", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block after a setext heading of dashes", ["Heading", "---", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
-    ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [3]],
-    ["an indented block in an empty bullet after a list step", ["1. Step", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [3]],
+    ["an indented block after a setext heading of one dash", ["Heading", "-", "    SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet after a list step", ["1. Step", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ...["-", "*", "+", "1.", "2."].map((marker): [string, string[], number[]] => [`an indented block under \`${marker}\` alone`, ["Text.", "", marker, "       SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]]),
+    ["an indented block under a marker and spaces", ["Text.", "", "-   ", "      SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]],
+    ["an indented block under a marker and a tab", ["Text.", "", "-\t", "      SUPABASE_SECRET_KEY=x pnpm a"], [3, 4]],
+    ["an indented block in an empty bullet that starts the text", ["-", "      SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in an empty bullet after a heading", ["## Heading", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet after a thematic break", ["* * *", "-", "      SUPABASE_SECRET_KEY=x pnpm a"], [2, 3]],
+    ["an indented block in an empty bullet inside a bullet", ["- -", "        SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in an empty bullet in a quote", ["> -", ">       SUPABASE_SECRET_KEY=x pnpm a"], [1, 2]],
+    ["an indented block in the last of three empty bullets", [" -", "   -", "        1. - a", " -", "              SUPABASE_SECRET_KEY=x pnpm a"], [1, 2, 4, 5]],
+    ["a list marker alone, with nothing of code under it", ["Text.", "", "-", "    `pnpm a`"], [3]],
     ["an indented block after a table's last row", ["| a | b |", "| --- | --- |", "| 1 | 2 |", "    SUPABASE_SECRET_KEY=x pnpm a"], [4]],
     ["an indented block in a list item", ["1. Step.", "", "       SUPABASE_SECRET_KEY=x pnpm a"], [3]],
     ["an indented block in a quote", [">", ">     SUPABASE_SECRET_KEY=x pnpm a"], [2]],
@@ -808,7 +898,7 @@ describe("the check itself", () => {
     expect(scan(lines.join("\n")).refused.map((refusal) => refusal.line)).toEqual(at);
   });
 
-  it("refuses none of a list item's own indented lines, its fences, a table, an empty list item's line, a quoted list or a paragraph's next line", () => {
+  it("refuses none of a list item's own indented lines, its fences, a table, a quoted list or a paragraph's next line", () => {
     const { found, refused } = scan(
       [
         "1. Step one.",
@@ -835,9 +925,6 @@ describe("the check itself", () => {
         "",
         "    After the table.",
         "",
-        "-",
-        "    An empty list item's own line, and `pnpm e`.",
-        "",
         "> Quoted, with a list:",
         "> 1. One.",
         "",
@@ -846,7 +933,7 @@ describe("the check itself", () => {
       ].join("\n"),
     );
     expect(refused).toEqual([]);
-    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d", "pnpm e"]);
+    expect(found.map((command) => command.text)).toEqual(["pnpm a", "pnpm b", "pnpm c", "pnpm d"]);
   });
 });
 
@@ -894,30 +981,41 @@ describe("the check on a database address and on a block (USE-306)", () => {
     ]);
   });
 
+  // A restore's own step, whose one line holds no value (USE-410): several changes below put back what stood there.
+  const RESTORE = "   pnpm backup:restore\n   ```";
   // Each change to the README the check must catch, applied to the README itself.
   const mutations: [string, string, string, RegExp][] = [
     [
       "the restore step's block before USE-306",
-      STEP_3.replace("  --db", " \\\n     --db").replace(/^/, "   "),
+      RESTORE,
       [
         "   read -rs BACKUP_B2_KEY_ID; read -rs BACKUP_B2_KEY; read -rs SUPABASE_SECRET_KEY; read -rs TARGET_DB",
         "   export BACKUP_B2_KEY_ID BACKUP_B2_KEY SUPABASE_SECRET_KEY BACKUP_B2_BUCKET=<your-backup-bucket>",
         "   pnpm backup:restore --age-key <age key file> --main-key <main key file> \\",
         '     --db "$TARGET_DB" --db-ca <new project certificate file> --api https://<new project ref>.supabase.co',
+        "   ```",
       ].join("\n"),
       /--db is given "\$TARGET_DB"/,
     ],
-    ["the restore's --db as a variable", "--db 'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'", '--db "$TARGET_DB"', /--db is given "\$TARGET_DB", not a database address written out/],
+    ["the restore's --db as a variable", RESTORE, `   ${STEP_3.replace("'postgresql://postgres.<new project ref>@<pooler host>:5432/postgres'", '"$TARGET_DB"')}\n   \`\`\``, /--db is given "\$TARGET_DB", not a database address written out/],
     ["restoring by hand's psql given a placeholder", BY_HAND.split(" --single-transaction")[0], "psql '<new project address>'", /psql is given '<new project address>'/],
-    ["a password put back into the restore step's address", "--db 'postgresql://postgres.<new project ref>@", "--db 'postgresql://postgres.<new project ref>:<database password>@", /holds a password: <database password>/],
+    ["a password put back into the restore step's address", RESTORE, `   ${STEP_3.replace("<new project ref>@", "<new project ref>:<database password>@")}\n   \`\`\``, /holds a password: <database password>/],
     ["a password put into restoring by hand's address", 'psql "postgresql://postgres.<new project ref>@', 'psql "postgresql://postgres.<new project ref>:<database password>@', /holds a password: <database password>/],
-    ["a second line under the restore step's line", "supabase.co; unset I B K\n   ```", "supabase.co; unset I B K\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
+    ["a second line under the restore step's line", RESTORE, "   pnpm backup:restore\n   echo done\n   ```", /follows, in its block, line \d+, which reads from the terminal/],
     ["the age key's check given the key in its arguments", AGE_KEY_CHECK, 'read -rs L; age-keygen -y "$L"; unset L', /\$L reaches age-keygen other than in its environment or from a piped printf/],
     ["the age key's check without unset", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("; unset L", ""), /L is read with read -rs but not unset later on the line/],
     ["the age key's check reading the key where it shows", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("read -rs L", "read -r L"), /age-keygen -y is sent something other than a variable read with read -rs/],
     ["a second line under the age key's check", `${AGE_KEY_CHECK}\n   \`\`\``, `${AGE_KEY_CHECK}\n   echo done\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
     ["the age key's check feeding another program", AGE_KEY_CHECK, AGE_KEY_CHECK.replace("age-keygen -y", "tee key.txt"), /a piped printf feeds tee/],
-    ["the --list step split over two lines", "read -rs I; read -rs B; BACKUP_B2_KEY_ID", "read -rs I; read -rs B\n   BACKUP_B2_KEY_ID", /follows, in its block, line \d+, which reads from the terminal/],
+    ["the age key file's line reading the key where it shows", AGE_KEY_FILE, AGE_KEY_FILE.replace("read -rs L", "read -r L"), /\$L has no read -rs L before it on the line/],
+    ["the age key file's line without unset", AGE_KEY_FILE, AGE_KEY_FILE.replace("; unset L", ""), /L is read with read -rs but not unset later on the line/],
+    ["the age key file's line unsetting the key inside the brackets alone", AGE_KEY_FILE, AGE_KEY_FILE.replace("); unset L", "; unset L)"), /L is read with read -rs but not unset later on the line/],
+    ["the age key file's line giving the key in a command's arguments", AGE_KEY_FILE, AGE_KEY_FILE.replace("printf '%s\\n'", "/bin/echo"), /\$L reaches \/bin\/echo other than in its environment or from a piped printf/],
+    ["the age key file's line without umask", AGE_KEY_FILE, AGE_KEY_FILE.replace("umask 077; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
+    ["the age key file's line writing over a file that is there", AGE_KEY_FILE, AGE_KEY_FILE.replace("set -C; ", ""), /\$L reaches printf other than in its environment or from a piped printf/],
+    ["the age key file's line with the key typed into it", AGE_KEY_FILE, "(set -C; umask 077; printf '%s\\n' 'AGE-SECRET-KEY-PQ-1MADEUP' > tuckaway-backup-age-key.txt)", /the age key's private line is typed into the line/],
+    ["a second line under the age key file's line", `${AGE_KEY_FILE}\n\`\`\``, `${AGE_KEY_FILE}\necho done\n\`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
+    ["a --list step, split over two lines", RESTORE, `   ${LIST.replace("read -rs B; ", "read -rs B\n   ")}\n   \`\`\``, /follows, in its block, line \d+, which reads from the terminal/],
   ];
 
   it("passes on the README as it is", () => {

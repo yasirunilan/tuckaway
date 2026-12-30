@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, ErrorIcon, EyeOffIcon, GlobeIcon, ImageIcon, InfoIcon, LinkIcon, NoteIcon, PauseCircleIcon, SearchIcon, SpinnerIcon } from "@/components/icons";
 import { canAnimate, MOTION_SAVED_MS, PICTURE_FADE } from "@/components/motion";
@@ -17,6 +18,7 @@ import {
   noticeShown,
   pictureShapeFor,
   replacementPath,
+  scrolledWhenLeft,
   seenFor,
   takeReturnFocus,
   watchSeen,
@@ -134,12 +136,17 @@ function focusInPlaceOf(href: string, rows: readonly { id: string }[]) {
  * a link in its guide is not on screen yet: focus waits on home's heading,
  * and goes to that link once the guide is back, unless the person has moved
  * it meanwhile. If the answer brings rows instead, it stays on the heading.
+ * The skeleton is shorter than the guide, so the browser can't put the page
+ * back where it was: it goes back there with that focus, and from there just
+ * as far as keeps the link clear of the floating Save button (USE-397). With
+ * the line that home was turned away above the guide, only the second
+ * (USE-303). `guide` says which of the two is drawn, if any.
  *
  * Home left with a row's delete out says itself where focus goes as it is
  * shown again: to the confirmation, or to the row in the deleted one's place
  * (USE-351, `useRowHoldsFocus`).
  */
-export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false) {
+export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], answers = 0, skeleton = false, guide: "alone" | "under a line" | null = null) {
   const deleted = useDeleted(owner);
   const drawn = useRef({ rows, answers, skeleton, deleted });
   // What has focus on home, outside the add sheet. Only home is on screen while this listens.
@@ -154,7 +161,13 @@ export function useReturnFocus(owner: string, rows: readonly ListItem[] = [], an
     const href = awaited.current;
     if (href !== null && !skeleton) {
       awaited.current = null;
-      if (document.activeElement === onScreen(`main [${HOME_HEADING}]`) && !focusOn(linkTo(href))) focusInPlaceOf(href, rows);
+      if (document.activeElement !== onScreen(`main [${HOME_HEADING}]`)) return;
+      const link = linkTo(href);
+      if (!focusOn(link)) return focusInPlaceOf(href, rows);
+      if (guide === null) return;
+      const scrolled = guide === "alone" ? scrolledWhenLeft() : null;
+      if (scrolled !== null) window.scrollTo({ top: scrolled, behavior: "instant" });
+      link?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
       return;
     }
     const lost = focused.current;
@@ -227,12 +240,13 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
   // Leaving home clears it (`useClearDeletedOnLeave`).
 
   const mode = notice?.mode ?? null;
+  // Focused in the task that shows home (USE-251). Noted as focused later: a
+  // state set in a layout effect would cut the change between pages short.
+  useLayoutEffect(() => {
+    if (mode === "focus") line.current?.focus({ preventScroll: true });
+  }, [mode]);
   useEffect(() => {
-    if (mode === "focus") {
-      line.current?.focus({ preventScroll: true });
-      noticeShown(owner);
-      return;
-    }
+    if (mode === "focus") return noticeShown(owner);
     if (mode !== "announce") return;
     // Filled a moment after the region is in the page, so it is read out.
     const timer = setTimeout(() => noticeShown(owner), 100);
@@ -246,7 +260,9 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
       </p>
       {notice ? (
         <p ref={line} tabIndex={-1} data-fade-in className={`flex items-start gap-2 text-label font-medium text-foreground outline-none ${className}`}>
-          <CheckCircleIcon className="mt-0.5" />
+          <BesideLine>
+            <CheckCircleIcon />
+          </BesideLine>
           <span>Item deleted.</span>
         </p>
       ) : null}
@@ -366,15 +382,16 @@ const PICTURE_ARRIVAL = { drawn: "", waiting: "opacity-0", arriving: PICTURE_FAD
  * One part of the metadata line. Each part carries the " · " that comes
  * before it inside its own left padding, and the line is pulled left by the
  * same amount and clipped. So the dot of whichever part starts a line falls
- * outside the line, and no line can start or end with a separator. `top`:
- * its icon and dot sit on its first line when its words wrap.
+ * outside the line, and no line can start or end with a separator. Its icon
+ * and dot stay on its first line when its words wrap.
  */
-export function MetaPart({ className = "", top = false, children }: { className?: string; top?: boolean; children: ReactNode }) {
+export function MetaPart({ icon, className = "", children }: { icon?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <span className={`relative flex max-w-full min-w-0 ${top ? "items-start" : "items-center"} gap-1.5 pl-4 ${className}`}>
+    <span className={`relative flex max-w-full min-w-0 items-start gap-1.5 pl-4 ${className}`}>
       <span aria-hidden="true" className="absolute left-0 w-4 text-center text-muted">
         ·
       </span>
+      {icon ? <BesideLine>{icon}</BesideLine> : null}
       {children}
     </span>
   );
@@ -545,7 +562,8 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
     <SwipeRow
       item={item}
       link={href !== null}
-      className={`${ROW_SHAPE} ${tone === "not_saved" ? "items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
+      // The grid's rows are for a very narrow row alone, which is a grid (src/app/globals.css): the picture's is then no taller than the picture.
+      className={`${ROW_SHAPE} ${tone === "not_saved" ? "grid-rows-[auto_1fr] items-start" : "items-center"} ${ROW_FOCUS} ${tintClass}`}
       attach={rowRef}
       tabIndex={stored && !hasFocus ? undefined : -1}
       onFocus={(event) => {
@@ -577,14 +595,12 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
           </p>
           <p className="mt-1 overflow-hidden text-meta text-muted">
             <span className="-ml-4 flex flex-wrap items-center">
-              <MetaPart>
-                <Icon />
+              <MetaPart icon={<Icon />}>
                 <bdi className="truncate">{view.source}</bdi>
               </MetaPart>
               {tone === "saving" ? (
                 // No time: nothing is saved yet.
-                <MetaPart className="text-pending">
-                  <SavingIcon />
+                <MetaPart icon={<SavingIcon />} className="text-pending">
                   {view.status?.text}
                 </MetaPart>
               ) : saidSaved ? (
@@ -606,22 +622,15 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
                 </MetaPart>
               ) : null}
               {tone === "pending" ? (
-                <MetaPart className="text-pending">
-                  {imageHeld ? <ClockIcon /> : <WaitingIcon />}
+                <MetaPart icon={imageHeld ? <ClockIcon /> : <WaitingIcon />} className="text-pending">
                   {view.status?.text}
                 </MetaPart>
               ) : null}
               {tone === "calm" ? (
-                <MetaPart top>
-                  <InfoIcon className="mt-px" />
-                  <span>{view.status?.text}</span>
-                </MetaPart>
+                <MetaPart icon={<InfoIcon />}>{view.status?.text}</MetaPart>
               ) : null}
               {item.notAnalyzed ? (
-                <MetaPart>
-                  <EyeOffIcon />
-                  Not analyzed
-                </MetaPart>
+                <MetaPart icon={<EyeOffIcon />}>Not analyzed</MetaPart>
               ) : null}
             </span>
           </p>
@@ -632,7 +641,9 @@ export function ItemRow({ item, now, timeZone, reason, arrived = false, firstFra
               screen reader. */}
           {reason ? (
             <p className="relative mt-1 pl-[calc(16px_+_0.375rem)] text-meta wrap-anywhere text-muted">
-              <SearchIcon className="absolute top-[calc((1lh_-_16px)/2)] left-0" />
+              <BesideLine className="absolute top-0 left-0">
+                <SearchIcon />
+              </BesideLine>
               {reason}
             </p>
           ) : null}
@@ -695,9 +706,11 @@ function NotSaved({ item, now, timeZone, row }: Pick<ItemRowProps, "item" | "now
       </p>
       {/* Fades in as the row turns, as a message does; the title doesn't (look A's moment 14). */}
       <div data-fade-in>
-        <p className={`mt-1 flex items-center gap-1.5 text-meta font-medium ${why.icon === "error" ? "text-danger" : "text-foreground"}`}>
-          {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : why.icon === "clock" ? <ClockIcon className="text-pending" /> : <InfoIcon />}
-          Not saved
+        <p className={`mt-1 flex items-start gap-1.5 text-meta font-medium ${why.icon === "error" ? "text-danger" : "text-foreground"}`}>
+          <BesideLine>
+            {why.icon === "error" ? <ErrorIcon /> : why.icon === "pause" ? <PauseCircleIcon className="text-pending" /> : why.icon === "clock" ? <ClockIcon className="text-pending" /> : <InfoIcon />}
+          </BesideLine>
+          <span>Not saved</span>
         </p>
         <p className="mt-0.5 text-meta text-foreground">{why.reason}</p>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -757,10 +770,7 @@ function unreadableText({ item, page, now, timeZone, opens }: Pick<ItemRowProps,
       </p>
       <p className="mt-1 overflow-hidden text-meta text-muted">
         <span className="-ml-4 flex flex-wrap items-center">
-          <MetaPart>
-            <Icon />
-            {kindLabel}
-          </MetaPart>
+          <MetaPart icon={<Icon />}>{kindLabel}</MetaPart>
           {time ? (
             <MetaPart>
               <time dateTime={item.createdAt}>{time}</time>

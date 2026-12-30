@@ -171,10 +171,15 @@ export const ITEM_OBJECT_TABLES = {
 };
 
 export class Refused extends Error {
-  /** @param {string} code @param {string} message */
-  constructor(code, message) {
+  /**
+   * `facts` says the same as the message, for a caller that acts on it: which
+   * key a snapshot needs, which snapshot passes.
+   * @param {string} code @param {string} message @param {Record<string, unknown>} [facts]
+   */
+  constructor(code, message, facts = {}) {
     super(message);
     this.code = code;
+    this.facts = facts;
   }
 }
 
@@ -227,7 +232,7 @@ export async function readAgeIdentities(bytes, askPassphrase) {
       const sealed = text.trimStart().startsWith("-----BEGIN") ? armor.decode(text) : new Uint8Array(bytes);
       text = await decrypter.decrypt(sealed, "text");
     } catch {
-      throw new Refused("age_key_unreadable", "The age key file did not open with that passphrase.");
+      throw new Refused("age_key_unreadable", "The age key file did not open with that passphrase.", { passphrase: true });
     }
   }
   const identities = text
@@ -439,7 +444,10 @@ const b2Url = (value, hosts) => {
   return url;
 };
 
-/** The bucket, through B2's native API, with the restore key: list and download only. */
+/**
+ * The bucket, through B2's native API, with the restore key: list and download
+ * only. Without a bucket's name it is the one bucket B2 says the key reaches.
+ */
 export function createB2Reader({ keyId, key, bucket }, fetchImpl = fetch) {
   let session = null;
   const send = async (url, init) => {
@@ -453,13 +461,17 @@ export function createB2Reader({ keyId, key, bucket }, fetchImpl = fetch) {
     const response = await send(new URL("https://api.backblazeb2.com/b2api/v4/b2_authorize_account"), {
       headers: { authorization: `Basic ${Buffer.from(`${keyId}:${key}`).toString("base64")}` },
     });
-    if (!response.ok) throw new Refused("store_auth", "B2 refused the restore key (BACKUP_B2_KEY_ID, BACKUP_B2_KEY).");
+    if (!response.ok) throw new Refused("store_auth", "B2 refused the restore key (BACKUP_B2_KEY_ID, BACKUP_B2_KEY).", { why: "key" });
     const body = await response.json().catch(() => null);
     const storage = body?.apiInfo?.storageApi;
     const allowed = storage?.allowed;
-    const found = (allowed?.buckets ?? []).find((entry) => entry?.name === bucket);
-    if (typeof body?.authorizationToken !== "string" || !found || !Array.isArray(allowed.capabilities) || !["listFiles", "readFiles"].every((need) => allowed.capabilities.includes(need))) {
-      throw new Refused("store_auth", "The restore key must reach BACKUP_B2_BUCKET with listFiles and readFiles.");
+    const buckets = allowed?.buckets ?? [];
+    const found = bucket === undefined ? (buckets.length === 1 ? buckets[0] : undefined) : buckets.find((entry) => entry?.name === bucket);
+    const can = (capability) => Array.isArray(allowed?.capabilities) && allowed.capabilities.includes(capability);
+    if (typeof body?.authorizationToken !== "string" || !found || !can("listFiles") || !can("readFiles")) {
+      // The writer key is the one that lists and can't read (README, "The keys, and where each one lives").
+      const why = !can("listFiles") ? "capabilities" : !can("readFiles") ? "writer" : bucket === undefined && buckets.length > 1 ? "bucket" : "reach";
+      throw new Refused("store_auth", "The restore key must reach BACKUP_B2_BUCKET with listFiles and readFiles.", { why });
     }
     return { token: body.authorizationToken, apiUrl: b2Url(storage.apiUrl, [".backblazeb2.com"]), downloadUrl: b2Url(storage.downloadUrl, [".backblazeb2.com"]), bucketId: found.id };
   }
@@ -661,6 +673,9 @@ export async function checkSnapshotVersion({ reader, identities, mainKeys, entry
 
 const failedLine = ({ entry, version, reason }) => `  ${entry.name}, uploaded ${when(version.uploadedAt)}, version ${version.fileId}: ${reason}`;
 
+/** What a refusal about snapshots carries beside its text: each version that failed, and the newest snapshot that passes. */
+const snapshotFacts = (passedOver, passes = null) => ({ failed: passedOver.map((one) => ({ stamp: one.entry.stamp, reason: one.reason, line: failedLine(one) })), passes });
+
 /**
  * The first of `candidates` with a proven version (decision 162), and every
  * failed version of those before it. Within a snapshot the versions are tried
@@ -687,7 +702,7 @@ async function firstProven({ candidates, reader, identities, mainKeys, limits })
 }
 
 /** The newest snapshots had no proven version: each one's failed versions, then what to run instead. */
-const newerFailed = (passedOver, instead) =>
+const newerFailed = (passedOver, passes, instead) =>
   new Refused(
     "newer_snapshots_failed",
     [
@@ -696,6 +711,7 @@ const newerFailed = (passedOver, instead) =>
       instead,
       'needs_main_key or not_decryptable: give the key it needs, and run this again. proof_fails, malformed or too_large: someone else uploaded it, so replace the writer key (README, "Replacing a backup key").',
     ].join("\n"),
+    snapshotFacts(passedOver, passes),
   );
 
 /**
@@ -715,11 +731,12 @@ export async function openSnapshot({ reader, identities, mainKeys, at, limits = 
   if (found.index === 0) return { stamp: found.stamp, snapshot: found.snapshot, failed: found.failed, snapshots };
   if (found.index > 0) {
     // Its deletions too, or the newer snapshots that failed would stop it again.
-    throw newerFailed(found.passedOver, `The newest snapshot that passes is ${found.stamp}. To restore it, losing what is newer, run this again with --at ${found.stamp} --deletions-from ${found.stamp}.`);
+    throw newerFailed(found.passedOver, found.stamp, `The newest snapshot that passes is ${found.stamp}. To restore it, losing what is newer, run this again with --at ${found.stamp} --deletions-from ${found.stamp}.`);
   }
   throw new Refused(
     "snapshot_unverified",
     [`snapshot_unverified: no version of ${at ? `snapshot ${at}` : "any snapshot"} passed its checks, so nothing was loaded:`, ...found.passedOver.map(failedLine)].join("\n"),
+    snapshotFacts(found.passedOver),
   );
 }
 
@@ -762,6 +779,7 @@ export async function openDeletions({ reader, identities, mainKeys, snapshots, r
       throw new Refused(
         "snapshot_unverified",
         [`snapshot_unverified: no version of snapshot ${from}, which --deletions-from names, passed its checks, so nothing was loaded:`, ...found.passedOver.map(failedLine)].join("\n"),
+        snapshotFacts(found.passedOver),
       );
     }
   } else {
@@ -770,7 +788,7 @@ export async function openDeletions({ reader, identities, mainKeys, snapshots, r
     found = await firstProven({ candidates: newer, reader, identities, mainKeys, limits });
     if (found.index !== 0) {
       const passes = found.index > 0 ? found.stamp : restored.stamp;
-      throw newerFailed(found.passedOver, `The newest snapshot that passes is ${passes}. To restore ${restored.stamp} taking deletions from ${passes}, run this again with --deletions-from ${passes}.`);
+      throw newerFailed(found.passedOver, passes, `The newest snapshot that passes is ${passes}. To restore ${restored.stamp} taking deletions from ${passes}, run this again with --deletions-from ${passes}.`);
     }
   }
   return { stamp: found.stamp, createdAt: found.snapshot.createdAt, failed: found.failed, ...namedIn(found.snapshot) };
@@ -986,7 +1004,10 @@ export async function prepare({ reader, identities, snapshot, mainKeys, deletion
     for (const key of rowsOf(account.blocks.find((block) => block.table === "public.account_keys"))) {
       const bytes = byteaFromText(key.get("wrapped"));
       if (!bytes || key.get("user_id") !== account.user || !unwrapsAccountKey(mainKeys, key.get("kek_id"), account.user, bytes)) {
-        throw new Refused("main_key_check_failed", "main_key_check_failed: an account's key does not unwrap with the main key given. Nothing was loaded.");
+        // The id only when it is one, and names a key that wasn't given: with it, the restore can go on.
+        const kekId = key.get("kek_id") ?? "";
+        const facts = KEK_ID.test(kekId) && !mainKeys.has(kekId) ? { mainKey: kekId } : {};
+        throw new Refused("main_key_check_failed", "main_key_check_failed: an account's key does not unwrap with the main key given. Nothing was loaded.", facts);
       }
     }
   }
@@ -1003,7 +1024,7 @@ export async function prepare({ reader, identities, snapshot, mainKeys, deletion
 // The target
 // ---------------------------------------------------------------------------
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+export const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const quote = (name) => `"${name.replace(/"/g, '""')}"`;
 
 const NOT_POSTGRES = "--db is not a Postgres address.";
@@ -1068,6 +1089,10 @@ export function openTarget(address, caText, password) {
 export function postgresTarget(address, caText, password) {
   const sql = openTarget(address, caText, password);
   return {
+    /** Whether it can be reached, and logged in to, at all. */
+    reach: async () => {
+      await sql`select 1`;
+    },
     check: (snapshot) => checkTarget(sql, snapshot),
     fits: async (prepared, columns) => checkColumns(prepared, columns),
     load: (prepared, columns) => loadRows(sql, prepared, columns),
@@ -1281,7 +1306,7 @@ export async function uploadImages({ reader, identities, prepared, upload, concu
   return { restored, bad, wanted: work.length };
 }
 
-function storageUploader(api, secretKey) {
+export function storageUploader(api, secretKey) {
   const supabase = createClient(api, secretKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   return async (target, bytes) => {
     const { error } = await supabase.storage.from("items").upload(target, bytes, { contentType: "application/octet-stream", upsert: false });
@@ -1289,7 +1314,22 @@ function storageUploader(api, secretKey) {
   };
 }
 
-function checkApi(value) {
+/**
+ * Whether the secret key given reads the settings of the project's `items`
+ * bucket, which it needs for the images. With a wrong one every row would load
+ * and every image fail. "missing": the key works, and the project has no such
+ * bucket, so its migrations aren't there yet.
+ * @returns {Promise<"ok" | "refused" | "missing" | "unreachable">}
+ */
+export async function readsItemsBucket(api, secretKey, fetchImpl = fetch) {
+  const supabase = createClient(api, secretKey, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, global: { fetch: fetchImpl } });
+  const { error } = await supabase.storage.getBucket("items");
+  if (!error) return "ok";
+  if (String(error.statusCode) === "404") return "missing";
+  return error.status >= 400 && error.status < 500 ? "refused" : "unreachable";
+}
+
+export function checkApi(value) {
   let url;
   try {
     url = new URL(value);
@@ -1307,6 +1347,11 @@ const warning = (stamp, failed) =>
     ...failed.map(failedLine),
     'Someone else may have uploaded them with the writer key: replace it (README, "Replacing a backup key").',
   ].join("\n");
+
+/** What is said when a restore stops on an error of its own: a database's or a library's message can hold row data, so it is never printed. */
+export const UNEXPECTED = "The restore stopped on an unexpected error. Nothing was loaded.";
+export const UNEXPECTED_LOADING =
+  "The restore stopped on an unexpected error while loading. The rows' transaction was rolled back if it had not finished; check the target before trying again.";
 
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
@@ -1370,6 +1415,60 @@ async function askHidden(question, notTerminal, input, output) {
   });
 }
 
+/**
+ * A restore in three steps (USE-410), which a restore with flags and one that
+ * asks for each value both go through. This is the first, steps 1 and 2's
+ * snapshots: the one restored, and the one deletions are taken from. Every
+ * line it logs is a stamp, a count or a fixed word.
+ */
+export async function openBackup({ reader, identities, mainKeys, at, deletionsFrom: from, limits = SNAPSHOT_LIMITS, log }) {
+  const { stamp, snapshot, failed, snapshots } = await openSnapshot({ reader, identities, mainKeys, at, limits });
+  log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
+  if (failed.length > 0) log(warning(stamp, failed));
+  const deletionsFrom = await openDeletions({ reader, identities, mainKeys, snapshots, restored: { stamp, snapshot }, from, limits });
+  // Said whenever it can change what is loaded: from a later snapshot, or the one the owner named.
+  const named = deletionsFrom.stamp !== stamp || from !== undefined;
+  if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
+  if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
+  return { stamp, snapshot, snapshots, deletionsFrom, named };
+}
+
+/** The second step: the target's checks, and steps 3 to 5, all before anything is loaded. */
+export async function makeReady({ reader, identities, mainKeys, backup, target, log }) {
+  const columns = await target.check(backup.snapshot);
+  const prepared = await prepare({ reader, identities, snapshot: backup.snapshot, mainKeys, deletionsFrom: backup.deletionsFrom });
+  log("Main-key check passed. Row checks passed.");
+  await target.fits(prepared, columns);
+  return { columns, prepared };
+}
+
+/** What --check prints instead of the third step. Answers the exit code. */
+export function reportCheck({ backup, prepared, log }) {
+  log(countsLine("Would load", prepared, backup.snapshot, backup.named));
+  if (prepared.bad.length > 0) log(`Missing or bad objects (${prepared.bad.length}):\n${prepared.bad.join("\n")}`);
+  log("Check only: nothing was loaded, and the images were not checked.");
+  return prepared.bad.length > 0 ? 2 : 0;
+}
+
+/** The third step, the only one that writes: steps 6 to 9. Answers the exit code. */
+export async function loadBackup({ reader, identities, backup, columns, prepared, target, openUpload, log }) {
+  const after = await target.load(prepared, columns);
+  log(countsLine("Loaded", prepared, backup.snapshot, backup.named));
+  log(`Capture tokens revoked: ${after.tokens}. Jobs put back in the queue: ${after.jobs}. Clean-ups put back: ${after.cleanups}.`);
+
+  const images = await uploadImages({ reader, identities, prepared, upload: openUpload() });
+  log(`Images: ${images.restored} of ${images.wanted} restored.`);
+
+  const bad = [...prepared.bad, ...images.bad];
+  if (bad.length > 0) {
+    log(`Missing or bad objects (${bad.length}):\n${bad.join("\n")}`);
+    log("Result: incomplete.");
+    return 2;
+  }
+  log("Result: complete.");
+  return 0;
+}
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const {
     env = process.env,
@@ -1422,46 +1521,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     const mainKeys = readMainKeys(options.mainKeys.map((file) => readFileSync(file, "utf8")));
     const identities = await readAgeIdentities(readFileSync(options.ageKey), askPassphrase);
 
-    const { stamp, snapshot, failed, snapshots } = await openSnapshot({ reader, identities, mainKeys, at: options.at, limits });
-    log(`Snapshot ${stamp}, made ${snapshot.createdAt}, at migration ${snapshot.migration}, its proof checked: accounts ${snapshot.counts.accounts}, items ${snapshot.counts.items}, images ${snapshot.counts.files}.`);
-    if (failed.length > 0) log(warning(stamp, failed));
-    const deletionsFrom = await openDeletions({ reader, identities, mainKeys, snapshots, restored: { stamp, snapshot }, from: options.deletionsFrom, limits });
-    // Said whenever it can change what is loaded: from a later snapshot, or the one the owner named.
-    const named = deletionsFrom.stamp !== stamp || options.deletionsFrom !== undefined;
-    if (named) log(`Deletions taken from snapshot ${deletionsFrom.stamp}.`);
-    if (deletionsFrom.failed.length > 0) log(warning(deletionsFrom.stamp, deletionsFrom.failed));
+    const backup = await openBackup({ reader, identities, mainKeys, at: options.at, deletionsFrom: options.deletionsFrom, limits, log });
     opened = target(options.db, options.dbCa ? readFileSync(options.dbCa, "utf8") : null, password);
-    const columns = await opened.check(snapshot);
-
-    const prepared = await prepare({ reader, identities, snapshot, mainKeys, deletionsFrom });
-    log("Main-key check passed. Row checks passed.");
-    await opened.fits(prepared, columns);
-    if (options.check) {
-      log(countsLine("Would load", prepared, snapshot, named));
-      if (prepared.bad.length > 0) log(`Missing or bad objects (${prepared.bad.length}):\n${prepared.bad.join("\n")}`);
-      log("Check only: nothing was loaded, and the images were not checked.");
-      return prepared.bad.length > 0 ? 2 : 0;
-    }
+    const { columns, prepared } = await makeReady({ reader, identities, mainKeys, backup, target: opened, log });
+    if (options.check) return reportCheck({ backup, prepared, log });
     loading = true;
-    const after = await opened.load(prepared, columns);
-    log(countsLine("Loaded", prepared, snapshot, named));
-    log(`Capture tokens revoked: ${after.tokens}. Jobs put back in the queue: ${after.jobs}. Clean-ups put back: ${after.cleanups}.`);
-
-    const images = await uploadImages({ reader, identities, prepared, upload: uploader(api, secretKey) });
-    log(`Images: ${images.restored} of ${images.wanted} restored.`);
-
-    const bad = [...prepared.bad, ...images.bad];
-    if (bad.length > 0) {
-      log(`Missing or bad objects (${bad.length}):\n${bad.join("\n")}`);
-      log("Result: incomplete.");
-      return 2;
-    }
-    log("Result: complete.");
-    return 0;
+    return await loadBackup({ reader, identities, backup, columns, prepared, target: opened, openUpload: () => uploader(api, secretKey), log });
   } catch (caught) {
     if (caught instanceof Refused) error(caught.message);
-    // A database's or library's message can hold row data: never printed.
-    else error(loading ? "The restore stopped on an unexpected error while loading. The rows' transaction was rolled back if it had not finished; check the target before trying again." : "The restore stopped on an unexpected error. Nothing was loaded.");
+    else error(loading ? UNEXPECTED_LOADING : UNEXPECTED);
     return 1;
   } finally {
     await opened?.end().catch(() => {});

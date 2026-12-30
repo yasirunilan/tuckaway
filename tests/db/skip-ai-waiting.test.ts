@@ -14,7 +14,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, sealedFor, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, createUserWithData, deleteUser, sealedFor, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { completeArgs } from "./queue-helpers";
 import { openStoredImage, SEALED_LABEL, sealImage } from "./sealed-files";
 
@@ -216,7 +216,8 @@ const stillHeld: (() => Promise<unknown>)[] = [];
 
 /**
  * Open a transaction on the other connection, run `lock` in it, and keep it
- * open until `commit` is called. Resolves once `lock` has run.
+ * open until `commit` is called. Resolves once `lock` has run, with the
+ * transaction's process id.
  */
 async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   let commit!: () => void;
@@ -227,7 +228,9 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   });
   let held!: (value: T) => void;
   const ready = new Promise<T>((resolve) => (held = resolve));
+  let pid = 0;
   const done = other.begin(async (tx) => {
+    [{ pid }] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
     const value = await lock(tx);
     held(value);
     await gate;
@@ -236,6 +239,7 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   const value = await ready;
   return {
     value,
+    pid,
     commit: async () => {
       commit();
       return done;
@@ -252,17 +256,6 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
 async function asSession(tx: postgres.TransactionSql, user: TestUser) {
   const [session] = await tx`select id from auth.sessions where user_id = ${user.id} order by created_at desc limit 1`;
   return tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: user.id, role: "authenticated", session_id: session.id, aal: "aal1" })}, true)`;
-}
-
-/** Whether the promise settles within `ms`. */
-async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let settled = false;
-  void promise.then(
-    () => (settled = true),
-    () => (settled = true),
-  );
-  await new Promise((resolve) => setTimeout(resolve, ms));
-  return settled;
 }
 
 const okDescribe: AiAdapter["describe"] = async (_input, options) => {
@@ -607,7 +600,7 @@ describe("races with a second connection (threat 125)", () => {
       await tx`insert into public.items (id, kind, user_note_sealed) values (${id}, 'note', ${note})`;
     });
     const turning = setSetting(a, true);
-    expect(await settlesWithin(turning, 500)).toBe(false);
+    await waiterOf(sql, save.pid, turning, "authenticator");
     await save.commit();
     await turning;
     await expectStopped(id);
@@ -621,7 +614,7 @@ describe("races with a second connection (threat 125)", () => {
     const row = await sessionRow(a.id, { id, kind: "note", user_note: "saved during the change" });
     // Sent once: each `then` of a query builder sends it again.
     const saving = Promise.resolve(a.client.from("items").insert(row));
-    expect(await settlesWithin(saving, 500)).toBe(false);
+    await waiterOf(sql, change.pid, saving, "authenticator");
     await change.commit();
     expect((await saving).error).toBeNull();
     expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: true });
@@ -637,7 +630,7 @@ describe("races with a second connection (threat 125)", () => {
       await tx`insert into public.imports (id) values (${batch})`;
     });
     const turning = setSetting(a, true);
-    expect(await settlesWithin(turning, 500)).toBe(false);
+    await waiterOf(sql, starting.pid, turning, "authenticator");
     await starting.commit();
     await turning;
     expect((await sql`select skip_ai from public.imports where id = ${batch}`)[0].skip_ai).toBe(true);
@@ -653,7 +646,7 @@ describe("races with a second connection (threat 125)", () => {
     });
     const batch = randomUUID();
     const starting = Promise.resolve(a.client.from("imports").insert({ id: batch }).select("skip_ai").single());
-    expect(await settlesWithin(starting, 500)).toBe(false);
+    await waiterOf(sql, change.pid, starting, "authenticator");
     await change.commit();
     expect((await starting).data).toEqual({ skip_ai: true });
   });
@@ -667,7 +660,7 @@ describe("races with a second connection (threat 125)", () => {
     });
     expect(retrying.value).toBe("queued");
     const turning = setSetting(a, true);
-    expect(await settlesWithin(turning, 500)).toBe(false);
+    await waiterOf(sql, retrying.pid, turning, "authenticator");
     await retrying.commit();
     await turning;
     expect(await itemRow(failed)).toMatchObject({ status: "ready", skip_ai: true });
@@ -680,7 +673,7 @@ describe("races with a second connection (threat 125)", () => {
       await tx`insert into public.user_settings (user_id, skip_ai_by_default) values (${a.id}, true) on conflict (user_id) do update set skip_ai_by_default = true`;
     });
     const retrying = Promise.resolve(a.client.rpc("retry_item", { p_item_id: failed }));
-    expect(await settlesWithin(retrying, 500)).toBe(false);
+    await waiterOf(sql, change.pid, retrying, "authenticator");
     await change.commit();
     expect((await retrying).data).toBe("setting_on");
     expect(await itemRow(failed)).toMatchObject({ status: "failed" });
@@ -780,12 +773,12 @@ describe("cross-account (threat 126)", () => {
     try {
       const saving = Promise.resolve(b.client.from("items").insert(theirs));
       const retrying = Promise.resolve(b.client.rpc("retry_item", { p_item_id: failed }));
-      expect(await settlesWithin(Promise.all([saving, retrying]), 3000)).toBe(true);
+      await answerWithoutWaitingFor(sql, change.pid, Promise.all([saving, retrying]), "B's save or B's retry");
       expect((await saving).error).toBeNull();
       expect((await retrying).data).toBe("queued");
       // Positive case: A's own save does wait.
       const mine = Promise.resolve(a.client.from("items").insert(ours));
-      expect(await settlesWithin(mine, 500)).toBe(false);
+      await waiterOf(sql, change.pid, mine, "authenticator");
       await change.commit();
       expect((await mine).error).toBeNull();
     } finally {

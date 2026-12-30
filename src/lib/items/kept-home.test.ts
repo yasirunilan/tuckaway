@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { keptSearch, startSearch, type KeptSearch } from "@/lib/search/state";
+import type { KeptShares } from "@/lib/share/kept";
 
-import { forgetHome, keepHome, keptHome, noteHomeSearch, type Around } from "./kept-home";
+import { forgetHome, homeShares, keepHome, keptHome, noteHomeLeft, noteHomeSearch, noteHomeShares, type Around } from "./kept-home";
 import { startList, type ListState } from "./list-state";
 import { resetOpened, type SeenRow } from "./opened";
 import { toListItem } from "./summary";
@@ -59,6 +60,36 @@ describe("home's kept copy", () => {
     expect(keptHome(ALICE)).toBeNull();
   });
 
+  // USE-402.
+  describe("of the shares that wait on this phone", () => {
+    const SHARES: KeptShares = { waiting: 2, ended: [] };
+
+    it("is handed back to its account, with or without a list, and to no other", () => {
+      expect(homeShares(ALICE)).toBeNull();
+      noteHomeShares(ALICE, SHARES);
+      expect(homeShares(ALICE)).toBe(SHARES);
+      expect(homeShares(BOB)).toBeNull();
+      expect(keptHome(ALICE)).toBeNull();
+      keepHome(ALICE, listOf(ALICE, 1), SEEN, around(ALICE));
+      noteHomeSearch(ALICE, search("cats"));
+      expect(homeShares(ALICE)).toBe(SHARES);
+      noteHomeShares(ALICE, { waiting: 1, ended: [] });
+      expect(keptHome(ALICE)?.list.loaded.map((item) => item.title)).toEqual(["Item 1"]);
+      expect(keptHome(ALICE)?.search).toEqual(search("cats"));
+    });
+
+    it.each([
+      ["another account's list", () => keepHome(BOB, listOf(BOB, 9), new Map(), around(BOB))],
+      ["another account's search", () => noteHomeSearch(BOB, search("dogs"))],
+      ["another account's shares", () => noteHomeShares(BOB, { waiting: 1, ended: [] })],
+      ["the page going out of date", () => forgetHome()],
+    ])("is let go of by %s", (_what, happens) => {
+      noteHomeShares(ALICE, SHARES);
+      happens();
+      expect(homeShares(ALICE)).toBeNull();
+    });
+  });
+
   // USE-249.
   describe("with its search", () => {
     it("keeps the search with the list of its account", () => {
@@ -99,6 +130,23 @@ describe("home's kept copy", () => {
       keepHome(BOB, listOf(BOB, 9), new Map(), around(BOB));
       expect(keptHome(BOB)?.list.loaded.map((item) => item.title)).toEqual(["Item 9"]);
       expect(keptHome(BOB)?.search).toEqual(search("dogs"));
+    });
+
+    it("says when home was left with it, until home is shown again (USE-326)", () => {
+      keepHome(ALICE, listOf(ALICE, 1), SEEN, around(ALICE));
+      noteHomeLeft(ALICE, 5);
+      expect(keptHome(ALICE)?.search).toBeNull();
+      noteHomeSearch(ALICE, search("cats"));
+      noteHomeLeft(BOB, 6);
+      expect(keptHome(ALICE)?.search?.leftAt).toBeUndefined();
+      noteHomeLeft(ALICE, 7);
+      expect(keptHome(ALICE)?.search).toEqual({ ...search("cats"), leftAt: 7 });
+      noteHomeSearch(ALICE, search("cats"));
+      expect(keptHome(ALICE)?.search?.leftAt).toBeUndefined();
+      // Home that goes as the page is out of date brings nothing back.
+      forgetHome();
+      noteHomeLeft(ALICE, 8);
+      expect(keptHome(ALICE)).toBeNull();
     });
 
     it("is dropped by forgetHome", () => {

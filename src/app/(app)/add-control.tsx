@@ -2,8 +2,10 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
@@ -38,7 +40,7 @@ import { useDialogClosed } from "./dialog-closed";
 import { saveButton, shownSaveButton } from "./save-buttons";
 import { useSave } from "./save-provider";
 import { useSheetOverHome } from "./sheet-over-home";
-import { SHEET_BODY, SheetClose, SheetHandle } from "./sheet-parts";
+import { SHEET_BODY, SHEET_HEADER, SheetClose, SheetHandle } from "./sheet-parts";
 import { focusStaleNotice } from "./stale-notice";
 
 // Why a save did not happen, in words, in a sheet that came back with what
@@ -339,6 +341,51 @@ export function AddControl() {
   );
 }
 
+/** What stands above "Save": the icon and colour it is drawn with, its words, and the way out offered with them. */
+type SheetMessage = { look: "error" | "limit" | "pause"; text: string; way: SaveError | null } | { look: "busy"; way: SaveError | null };
+
+function SheetMessageLines({ message }: { message: SheetMessage }) {
+  return (
+    <>
+      {message.look === "busy" ? (
+        <p data-fade-in className="flex items-start gap-2 text-label text-pending">
+          <BesideLine>
+            <ClockIcon />
+          </BesideLine>
+          {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
+          <span>
+            Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
+            <span className="max-md:hidden">{BUSY_SHEET_TEXT.tab}</span>
+          </span>
+        </p>
+      ) : message.look === "error" ? (
+        <p data-fade-in className="flex items-start gap-2 text-label text-danger">
+          <BesideLine>
+            <ErrorIcon />
+          </BesideLine>
+          <span>{message.text}</span>
+        </p>
+      ) : (
+        <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
+          <BesideLine>{message.look === "pause" ? <PauseCircleIcon className="text-pending" /> : <InfoIcon />}</BesideLine>
+          <span>{message.text}</span>
+        </p>
+      )}
+      {message.way === "signed_out" ? (
+        // A plain link, so the sign-in page loads as a new document.
+        <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+          Sign in again
+        </a>
+      ) : null}
+      {message.way === "account_changed" ? (
+        <Button variant="text" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 type AddFormProps = {
   initial: Draft;
   /** The owner's "Don't analyze new items", or null when not known. */
@@ -404,6 +451,9 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
   // The way out that goes with the message, only in the last sheet that
   // comes back: it loses whatever hasn't been shown yet.
   const way = imageError || !last ? null : error;
+  // One value for all that is drawn above "Save", so that its space stays as it was while the save waits (USE-241).
+  const message: SheetMessage | null =
+    shownError !== null ? { look: "error", text: shownError, way } : busyLine ? { look: "busy", way } : limit ? { look: limit.icon === "pause" ? "pause" : "limit", text: limit.text, way } : null;
 
   useEffect(() => {
     onDraft({ id: attemptId, text, image, skipAiChoice });
@@ -449,7 +499,7 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
     <form onSubmit={submit} noValidate className={SHEET_BODY}>
       {/* Always: this sheet can be closed while it saves. */}
       <SheetHandle />
-      <div className="flex items-center justify-between gap-[12px]">
+      <div className={`${SHEET_HEADER} gap-[12px]`}>
         <h2 id="save-heading" className="font-serif text-heading font-medium">
           Save something
         </h2>
@@ -473,27 +523,34 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
         />
       </div>
 
-      <div className="mt-4">
+      <div className="@container mt-4">
         {image ? (
-          <div className="flex items-center gap-3">
+          // "Remove" goes under the two lines when their longest word can't fit
+          // beside it (USE-252): the group wraps, and nothing in it gets narrower
+          // than that word. The preview then lines up with the first line. That
+          // width is the preview, two gaps, "removed" and "Remove": work it out
+          // again if one of them changes.
+          <div className="flex items-center gap-3 @max-[calc(64px+8.02rem)]:items-start">
             {/* A local preview of the file about to be uploaded; nothing is fetched. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={image.previewUrl} alt="" className="size-[64px] shrink-0 rounded-control bg-sunken object-cover" />
-            <div className="min-w-0 flex-1">
-              <p className="text-body-sm">1 image chosen</p>
-              <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="min-w-min flex-1 basis-0">
+                <p className="text-body-sm">1 image chosen</p>
+                <p className="text-meta text-muted">Made smaller and location removed before upload.</p>
+              </div>
+              <Button
+                ref={removeButton}
+                variant="text"
+                onClick={() => {
+                  if (!busy) removeImage();
+                }}
+                aria-disabled={busy || undefined}
+                className="shrink-0 aria-disabled:text-muted"
+              >
+                Remove
+              </Button>
             </div>
-            <Button
-              ref={removeButton}
-              variant="text"
-              onClick={() => {
-                if (!busy) removeImage();
-              }}
-              aria-disabled={busy || undefined}
-              className="aria-disabled:text-muted"
-            >
-              Remove
-            </Button>
           </div>
         ) : (
           <>
@@ -547,39 +604,9 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
 
       {/* Always present, so a screen reader announces an error when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
-        {shownError ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-            <ErrorIcon className="mt-0.5" />
-            <span>{shownError}</span>
-          </p>
-        ) : null}
-        {busyLine ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-            <ClockIcon className="mt-0.5" />
-            {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
-            <span>
-              Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
-              <span className="max-md:hidden">{BUSY_SHEET_TEXT.tab}</span>
-            </span>
-          </p>
-        ) : null}
-        {limit ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-            {limit.icon === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
-            <span>{limit.text}</span>
-          </p>
-        ) : null}
-        {way === "signed_out" ? (
-          // A plain link, so the sign-in page loads as a new document.
-          <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-            Sign in again
-          </a>
-        ) : null}
-        {way === "account_changed" ? (
-          <Button variant="text" onClick={() => window.location.reload()}>
-            Reload
-          </Button>
-        ) : null}
+        <KeptMessage waiting={busy} shown={message}>
+          {(said) => <SheetMessageLines message={said} />}
+        </KeptMessage>
       </div>
 
       {/* The sheet closes at the press, so Save waits only in a sheet that came back to copy first.

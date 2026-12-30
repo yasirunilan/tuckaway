@@ -29,7 +29,25 @@ export function focusWhenClosed(dialog: HTMLDialogElement, change: () => void): 
   return whenSeen(() => !dialog.open, { attributes: true, attributeFilter: ["open"], subtree: true }, "The dialog never closed.", change, () => document.activeElement);
 }
 
-async function whenSeen<Seen>(done: () => boolean, watch: MutationObserverInit, never: string, change: () => void, read: () => Seen): Promise<Seen> {
+/**
+ * Runs `change` outside `act` and gives back the element that had focus once
+ * `drawn` held (USE-251). For a change that is known by what it puts up, such
+ * as a page shown again, whose lost control is on the page that was left.
+ */
+export function focusWhenDrawn(drawn: () => boolean, change: () => void): Promise<Element | null> {
+  return whenDrawn(drawn, change, () => document.activeElement);
+}
+
+/**
+ * Runs `change` outside `act` and gives back what `read` gives once `drawn`
+ * held. `read` may also do something at that moment, such as press a button
+ * the instant its answer shows, before any passive effect has run (USE-256).
+ */
+export function whenDrawn<Seen>(drawn: () => boolean, change: () => void, read: () => Seen | Promise<Seen>): Promise<Seen> {
+  return whenSeen(drawn, { attributes: true, characterData: true, childList: true, subtree: true }, "The change was never drawn.", change, read);
+}
+
+async function whenSeen<Seen>(done: () => boolean, watch: MutationObserverInit, never: string, change: () => void, read: () => Seen | Promise<Seen>): Promise<Seen> {
   const globals = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
   const before = globals.IS_REACT_ACT_ENVIRONMENT;
   // Updates outside `act` are expected here: React is told not to warn.
@@ -38,7 +56,10 @@ async function whenSeen<Seen>(done: () => boolean, watch: MutationObserverInit, 
   try {
     const gone = new Promise<Seen>((resolve, reject) => {
       observer = new MutationObserver(() => {
-        if (done()) resolve(read());
+        if (!done()) return;
+        // Once: what `read` does may change the page again.
+        observer?.disconnect();
+        resolve(read());
       });
       observer.observe(document, watch);
       realSetTimeout(() => reject(new Error(never)), 2000);

@@ -10,7 +10,7 @@ import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { linkGoogle, returnAccount, returnIdentity, returnReads, returnSteps, serviceRole, startGoogle, WORKSPACE, type GoogleAccount } from "./google-return";
-import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
 import { codeIn, mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
 
@@ -874,33 +874,10 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
 
   /** The database's count of deadlocks, read once the statistics have settled, as tests/db/delete-account.test.ts reads it. */
   async function settledDeadlocks(): Promise<number> {
+    // An idle backend reports its count within 10 s, a time of Postgres's own, so a slow machine needs no longer.
     await new Promise((resolve) => setTimeout(resolve, 11_000));
     const [row] = await sql`select deadlocks::int as n from pg_stat_database where datname = current_database()`;
     return row.n as number;
-  }
-
-  /**
-   * The answer of a call that must never wait for the backend `holder`:
-   * resolves with it, and fails the moment the backend `pid` waits for a
-   * lock `holder` holds. Asked every 25 ms on `sql`. The answer alone can't
-   * tell: a removal that waited for the identity would still answer false
-   * once startOn's lock_timeout (20 s) raised the same lock_not_available
-   * the block catches (QA, comment c0ea3b08 on USE-245). Whether it waited
-   * is read from the database, not from a clock, so a slow machine can't
-   * fail it and a wait of any length can't pass.
-   */
-  async function answerWithoutWaitingFor(pid: number, holder: number, answer: Promise<string>): Promise<string> {
-    let settled: string | undefined;
-    void answer.then((value) => (settled = value));
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      if (settled !== undefined) return settled;
-      const [row] = await sql`select ${holder}::int = any(pg_blocking_pids(${pid}::int)) as blocked`;
-      if (row.blocked) throw new Error("the removal waited for a lock the return holds");
-      if (settled !== undefined) return settled;
-      if (Date.now() > deadline) throw new Error("the removal neither answered nor waited for the return");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
   }
 
   it("H1. keeps a sign-up whose identity a Google sign-in's return (stand-in) holds after its identity's update: false at once, nothing changed, and the return then finishes; the next run removes it", async () => {
@@ -913,7 +890,7 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
     try {
       // Answered while the return still holds the identity, and never waiting for it on the way.
       const sweeping = await startSweep(a);
-      expect(await answerWithoutWaitingFor(sweeping.pid, r.pid, sweeping.answer)).toBe("false");
+      expect(await answerWithoutWaitingFor(sql, r.pid, sweeping.answer, "the removal")).toBe("false");
       expect(await rowsOf(a)).toEqual(before);
       expect(await r.finish()).toBe("committed");
     } finally {
@@ -1001,7 +978,7 @@ describe("removing a sign-up nobody claimed while a Google sign-in comes back fo
     );
     try {
       const sweeping = await startSweep(a);
-      expect(await answerWithoutWaitingFor(sweeping.pid, r.pid, sweeping.answer)).toBe("true");
+      expect(await answerWithoutWaitingFor(sql, r.pid, sweeping.answer, "the removal")).toBe("true");
       expect(await r.finish()).toBe("error:23503");
     } finally {
       await r.finish();

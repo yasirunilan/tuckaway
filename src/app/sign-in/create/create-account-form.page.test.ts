@@ -8,6 +8,7 @@ import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_FAILED_MESSAGE, REQUE
 import { AGREE_LABEL, CLOSED_HEADING, CLOSED_PARAGRAPH, FULL_HEADING, fullParagraph, MUST_AGREE_MESSAGE, PRIVACY_LINE, SIGN_UP_CODE_MESSAGE, SIGN_UP_SPAM_LINE } from "@/lib/auth/sign-up-state";
 
 import { installFakeTurnstile } from "../../../../tests/fake-turnstile";
+import { focusWhenGone } from "../../../../tests/focus-when-gone";
 import { clickTwiceAtOnce, enterTwiceAtOnce, holdReplies, keyTwiceAtOnce } from "../../../../tests/quick-second-press";
 import { wholeText } from "../../../../tests/whole-text";
 
@@ -204,6 +205,25 @@ describe("the create-account step, Send code", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(document.body.textContent).not.toContain(EMAIL);
     expect(auth.requestCode).not.toHaveBeenCalled();
+  });
+
+  // USE-399, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+  // draws the change. "Send code" goes with the form.
+  it.each([
+    ["closed", { step: "refused", reason: "closed" }, CLOSED_HEADING],
+    ["full", { step: "refused", reason: "full_day", resetsAt: "not a time" }, FULL_HEADING],
+  ])("has focus on the heading of the %s view from the task that draws it", async (_view, refusal, name) => {
+    let reply: (value: unknown) => void = () => {};
+    auth.startSignUp.mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+    const user = draw();
+    await user.type(emailField(), EMAIL);
+    await user.click(box());
+    const button = screen.getByRole("button", { name: "Send code" });
+    await user.click(button);
+    expect(document.activeElement).toBe(button);
+    const focused = await focusWhenGone(button, () => reply(refusal));
+    expect(focused).toBe(screen.getByRole("heading", { level: 1, name }));
+    expect(document.activeElement).toBe(focused);
   });
 
   it.each([
@@ -450,6 +470,35 @@ describe("the create-account step, a quick second press on Send code", () => {
     expect(auth.startSignUp).toHaveBeenCalledTimes(1);
     expect(auth.requestCode).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("textbox", { name: "10-digit code" })).toBeTruthy();
+  });
+});
+
+// USE-399, docs/DESIGN.md, Accessibility checks: focus moves in the task that
+// draws the change. The page is back on the email step, and the pressed button
+// went with the code step.
+describe("the create-account step, Send a new code that doesn't get through", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("has focus in the email field from the task that draws it", async () => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    auth.startSignUp.mockResolvedValue({ step: "code", email: EMAIL });
+    const user = draw();
+    await user.type(emailField(), EMAIL);
+    await user.click(box());
+    await user.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "10-digit code" });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    let reply: (value: unknown) => void = () => {};
+    auth.requestCode.mockImplementation(() => new Promise((resolve) => (reply = resolve)));
+    await user.click(resend);
+    expect(resend.textContent).toBe("Sending…");
+    expect(document.activeElement).toBe(resend);
+
+    const focused = await focusWhenGone(resend, () => reply({ step: "email", error: REQUEST_FAILED_MESSAGE }));
+    expect(focused).toBe(screen.getByRole("textbox", { name: "Email" }));
+    expect(document.activeElement).toBe(focused);
+    expect(screen.getByText(REQUEST_FAILED_MESSAGE)).toBeTruthy();
   });
 });
 

@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { Checkbox } from "@/components/checkbox";
 import { InfoIcon, PadlockIcon } from "@/components/icons";
@@ -165,8 +166,11 @@ export function CreateAccountForm({
   const signIn = signInPathFor(safeNextPath(next));
 
   // An error moves focus to what it is about: the field first, when both are
-  // wrong. A refusal is no verdict on either: focus stays on "Send code".
-  useEffect(() => {
+  // wrong. A refusal is no verdict on either: focus stays on "Send code". In
+  // the task that draws the answer: the closed and full views take the form's
+  // button with them, and so does the code step's going when "Send a new code"
+  // doesn't get through (USE-399).
+  useLayoutEffect(() => {
     if (state.view === "form" && state.emailError) emailField.current?.focus();
     else if (state.view === "form" && state.agreeError) agreeBox.current?.focus();
     else if (state.view === "closed" || state.view === "full") closedHeading.current?.focus();
@@ -196,7 +200,9 @@ export function CreateAccountForm({
           message={SIGN_UP_CODE_MESSAGE}
           spamLine={
             <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-              <InfoIcon className="mt-px" />
+              <BesideLine>
+                <InfoIcon />
+              </BesideLine>
               <span>{SIGN_UP_SPAM_LINE}</span>
             </p>
           }
@@ -246,6 +252,7 @@ export function CreateAccountForm({
             notice={answer?.kind === "notice" ? answer.text : undefined}
             info={answer?.kind === "info" ? answer.text : undefined}
             refusal={answer?.kind === "refusal" ? answer.text : undefined}
+            waiting={sending}
             value={email}
             onChange={(event) => {
               setEmail(event.target.value);
@@ -296,7 +303,9 @@ export function CreateAccountForm({
         </Button>
         <AccountLine words="Already have an account?" link="Sign in" href={signIn} />
         <p className="mt-8 flex items-start gap-2 text-meta text-muted">
-          <PadlockIcon className="mt-px" />
+          <BesideLine>
+            <PadlockIcon />
+          </BesideLine>
           <span>{PRIVACY_LINE}</span>
         </p>
       </div>
