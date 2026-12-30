@@ -144,9 +144,11 @@ describe("home, with shares kept on this phone", () => {
   });
 
   it("says which day it was shared, where the phone found only after a week that it couldn't be saved", async () => {
-    await keepRecord(cache, 1, FIRST, NOW - 9 * 24 * HOUR, { until: NOW + 6 * 24 * HOUR });
+    const sharedAt = NOW - 9 * 24 * HOUR;
+    await keepRecord(cache, 1, FIRST, sharedAt, { until: NOW + 6 * 24 * HOUR });
     await draw();
-    expect(lines().map((line) => line.textContent)).toEqual(["A link shared on 21 Dec wasn't saved"]);
+    // The phone's own day: 20, 21 or 22 December, by its time zone.
+    expect(lines().map((line) => line.textContent)).toEqual([`A link shared on ${new Date(sharedAt).getDate()} Dec wasn't saved`]);
   });
 
   it("says it for one share", async () => {
@@ -563,6 +565,36 @@ describe("home shown again", () => {
     view.rerender(home());
     await settle();
     expect(atOnce()).toEqual(["2 shares kept on this phone aren't saved yet"]);
+  });
+
+  it("by the browser itself, with its whole document, reads the phone with the list and draws both at once", async () => {
+    for (const n of [1, 2]) await keepShare(cache, n, FIRST, NOW);
+    await draw();
+    const heard = listen();
+    const shown = async (persisted: boolean) => {
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+      await settle();
+    };
+    // As it is loaded, nothing more is asked.
+    await shown(false);
+    expect(asked).toEqual([]);
+    // Saved while the document was put away: no word of it reached this page.
+    await saveKept(cache, 1, FIRST, NOW);
+    answers.push(firstPage([item(3, shareId(1)), item(2), item(1)]));
+    held = true;
+    await shown(true);
+    expect(atOnce()).toEqual(["2 shares kept on this phone aren't saved yet"]);
+    expect(titles()).toEqual(["Item 2", "Item 1"]);
+    const drawings: [string | undefined, number][] = [];
+    const watch = new MutationObserver(() => drawings.push([count()?.textContent, titles().length]));
+    watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+    waiting.shift()!();
+    await settle(5000);
+    watch.disconnect();
+    expect(drawings[0]).toEqual(["1 share kept on this phone isn't saved yet", 3]);
+    expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+    expect(asked).toEqual(["/api/items"]);
+    expect(heard).toEqual([]);
   });
 });
 

@@ -105,4 +105,14 @@ describe("Settings, with shares kept on this phone", () => {
       else expect(line()).toBeNull();
     }
   });
+
+  it("counts again when the browser itself brings the page back, with its whole document", async () => {
+    for (const n of [1, 2]) await keepShare(cache, n, FIRST, NOW);
+    await draw();
+    // Saved while the document was put away: no word of it reached this page.
+    await saveKept(cache, 1, FIRST, NOW);
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await settle();
+    expect(line()!.textContent).toBe("1 share kept on this phone isn't saved yet. Signing out removes it.");
+  });
 });

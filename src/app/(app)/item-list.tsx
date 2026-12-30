@@ -198,9 +198,10 @@ export function ItemList(props: ItemListProps) {
 /**
  * Reads home's list again and resolves once that is over. What `withAnswer`
  * gives back is called as the answer is taken, or as there is none, so that
- * both are drawn at once; not once home is left.
+ * both are drawn at once; not once home is left. `broughtBack`: the browser
+ * itself has just brought home back, with its whole document.
  */
-type ReadList = (withAnswer: () => Promise<() => void>) => Promise<void>;
+type ReadList = (withAnswer: () => Promise<() => void>, broughtBack?: boolean) => Promise<void>;
 
 /**
  * Asks the server for what is saved now when home is shown again with
@@ -213,7 +214,8 @@ type ReadList = (withAnswer: () => Promise<() => void>) => Promise<void>;
  * before (`newToHome`): it starts from the list it held (USE-193), and asks
  * too. A link to home brings a newer page with it (`serverNow`), and then
  * nothing is asked. A home that the browser
- * itself kept, with its whole document, asks too. With no answer, when
+ * itself kept, with its whole document, asks too, once `readList` tells
+ * that it is back (`useHomeShares`). With no answer, when
  * Tuckaway is busy or when signed out, home stays as it is; `onTurnedAway`
  * hears a refusal for the account's request limits (USE-303). `onPage` is handed the rows saved in this
  * visit as they were when home asked: the server had those that it had
@@ -223,9 +225,9 @@ type ReadList = (withAnswer: () => Promise<() => void>) => Promise<void>;
  * comes, or null when none was taken: home's asks about its waiting rows wait
  * for it (USE-336).
  *
- * `readList` asks once more while home is shown, for shares that the share
- * worker has saved (USE-402), after an ask that is still out: the answer to
- * that one can be from before the save, and must not come last. It is no
+ * `readList` also asks once more while home is shown, for shares that the
+ * share worker has saved (USE-402), after an ask that is still out: the answer
+ * to that one can be from before the save, and must not come last. It is no
  * answer that home waits for: `asking` stays as it is.
  */
 function useFirstPageAgain(
@@ -247,8 +249,8 @@ function useFirstPageAgain(
   const again = useRef<ReadList | null>(null);
   useLayoutEffect(() => {
     let current = true;
-    async function ask(withAnswer?: Parameters<ReadList>[0]) {
-      if (!withAnswer) setAsking(true);
+    async function ask(asShown: boolean, withAnswer?: Parameters<ReadList>[0]) {
+      if (asShown) setAsking(true);
       latest.current.onRead.started();
       const saved = latest.current.added;
       // The answer is newer than what the item page has seen so far, but not
@@ -267,7 +269,7 @@ function useFirstPageAgain(
       const drawWith = withAnswer ? await withAnswer() : null;
       // Home was left meanwhile, or a newer page came: the next showing asks again.
       if (!current) return;
-      if (!withAnswer) setAsking(false);
+      if (asShown) setAsking(false);
       drawWith?.();
       const taken = page !== null && typeof page === "object" && "items" in page ? page : null;
       // The page is taken down for another account: nothing more is asked.
@@ -278,33 +280,31 @@ function useFirstPageAgain(
     }
     // The asks that are out.
     let out: Promise<unknown> = Promise.resolve();
-    const askAsShown = () => {
-      out = Promise.allSettled([out, ask()]);
+    const askAsShown = (withAnswer?: Parameters<ReadList>[0]) => {
+      const next = ask(true, withAnswer);
+      out = Promise.allSettled([out, next]);
+      return next;
     };
-    again.current = async (withAnswer) => {
-      const next = out.then(() => (current ? ask(withAnswer) : undefined));
+    again.current = async (withAnswer, broughtBack = false) => {
+      if (broughtBack) return askAsShown(withAnswer);
+      const next = out.then(() => (current ? ask(false, withAnswer) : undefined));
       out = next.catch(() => {});
       await next;
-    };
-    const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) askAsShown();
     };
 
     if (newToHome(owner, serverNow)) {
       noteDrawn(owner, serverNow);
       // Home was read for a link: a later Back keeps the opened row no longer (USE-161).
       noteHomeRead();
-    } else askAsShown();
-    window.addEventListener("pageshow", onPageShow);
+    } else void askAsShown();
     return () => {
       current = false;
       again.current = null;
       setAsking(false);
-      window.removeEventListener("pageshow", onPageShow);
     };
   }, [owner, serverNow, dispatch]);
 
-  const readList = useCallback<ReadList>(async (withAnswer) => again.current?.(withAnswer), []);
+  const readList = useCallback<ReadList>(async (withAnswer, broughtBack) => again.current?.(withAnswer, broughtBack), []);
   return { asking, readList };
 }
 
