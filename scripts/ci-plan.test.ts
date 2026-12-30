@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { runInNewContext } from "node:vm";
 
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -796,6 +797,20 @@ describe("the workflow", () => {
       ran.push(...kept.map((spec) => spec.moduleId));
     }
     expect(ran.toSorted()).toEqual(files.toSorted());
+  });
+
+  // USE-414: after a merge without the current main, the run on main is the
+  // only one that checked those files together, so no later push may cancel it.
+  it("lets a new push cancel a pull request's run before it, and never a run on main", () => {
+    expect(workflow.match(/^\s*concurrency:/gm)).toHaveLength(1);
+    const [, expression] = workflow.match(/\nconcurrency:\n {2}group: ci-\$\{\{ (.*) \}\}\n {2}cancel-in-progress: true\n/) ?? [];
+    // For strings, GitHub's ==, && and || give what JavaScript's give.
+    const group = (event_name: string, ref: string, sha: string) => String(runInNewContext(expression ?? "''", { github: { event_name, ref, sha } }));
+    const [first, second] = ["1", "2"].map((digit) => digit.repeat(40)) as [string, string];
+    expect(group("pull_request", "refs/pull/7/merge", first)).toBe(group("pull_request", "refs/pull/7/merge", second));
+    expect(group("pull_request", "refs/pull/7/merge", first)).not.toBe(group("pull_request", "refs/pull/8/merge", first));
+    expect(group("push", "refs/heads/main", first)).not.toBe(group("push", "refs/heads/main", second));
+    expect(group("push", "refs/heads/main", first)).not.toBe(group("pull_request", "refs/pull/7/merge", first));
   });
 
   // USE-294: every job keeps a limit, so a hung step stops the run, and none
