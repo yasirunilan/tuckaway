@@ -102,4 +102,31 @@ describe("the check that the local stack sends Tuckaway's own sign-in email", ()
     expect(check.during[0]).toMatchObject({ "auth.users": 1, "private.sign_in_emails": 1, mail: 1 });
     expect(await traces(check.accounts[0])).toEqual({});
   });
+
+  // QA's finding on PR #202: the mail catcher takes a delete with an empty
+  // list of ids as "delete every message", so a check that fails before its
+  // email must send no delete at all. The email of a check whose own has
+  // arrived stands in for every other test's.
+  it("leaves every other email in the mail catcher when a check fails before its own email", async () => {
+    const subject = ownSubject();
+    let account: CheckAccount | undefined;
+    let failed: Seen | undefined;
+    const counts: number[] = [];
+    const seen = await askOnce(local, sql, subject, {
+      observe: async (first) => {
+        account = first;
+        counts.push(await mailTo(first.email));
+        // No sign-in service at this address: no account is made and no email
+        // comes, so the clean-up finds no email of its own to delete.
+        failed = await askOnce({ ...local, url: "http://127.0.0.1:9" }, sql, subject)();
+        counts.push(await mailTo(first.email));
+      },
+    })();
+
+    expect(seen).toEqual({ kind: "own" });
+    expect(failed).toEqual({ kind: "failed", reason: expect.stringMatching(/^making its account/) });
+    // The first check's email was there before the failed check, and still after it.
+    expect(counts).toEqual([1, 1]);
+    expect(await traces(account!)).toEqual({});
+  });
 });
