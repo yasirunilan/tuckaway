@@ -2071,6 +2071,33 @@ describe("the browser's lock, while an import is sent and after (USE-155)", () =
     expect(await sendingOf(OWNER, other).elsewhere()).toBe(true);
   });
 
+  it("is taken by 'Resume' before the record is read, so what another tab saved until then stays in the next write", async () => {
+    await pausedAfterOne();
+    await otherSends();
+    const written: number[] = [];
+    const set = records.set.bind(records);
+    const spy = vi.spyOn(records, "set").mockImplementation((id, record) => {
+      written.push(saved(record));
+      return set(id, record);
+    });
+    // The other tab saves its last image and lets go just as this one asks for the lock.
+    const ask = here.request as (...all: unknown[]) => Promise<unknown>;
+    here.request = (async (...all: unknown[]) => {
+      const row = structuredClone(records.get(IMPORT_ID)) as { entries: { state: string }[] };
+      for (const entry of row.entries.slice(0, 5)) entry.state = "saved";
+      set(IMPORT_ID, row);
+      sendingOf(OWNER, other).release();
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      return ask(...all);
+    }) as FakeTab["request"];
+    await user().click(first());
+    await checked();
+    expect(heading()).toBe("Importing 6 screenshots");
+    spy.mockRestore();
+    expect(written.length).toBeGreaterThan(0);
+    expect(Math.min(...written)).toBe(5);
+  });
+
   it("isn't given to 'Resume' while another tab sends: the page gives way, and nothing is sent or written", async () => {
     const gone = vi.fn();
     await pausedAfterOne({ onGone: gone });

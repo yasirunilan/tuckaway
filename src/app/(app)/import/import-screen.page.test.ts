@@ -2309,6 +2309,27 @@ describe("while another tab sends an import (USE-155)", () => {
     expect(network).not.toHaveBeenCalled();
   });
 
+  it("asks who sends before it reads the record: a last save between the two is shown", async () => {
+    await otherSends();
+    const locks = navigator.locks as FakeTab;
+    const ask = locks.query.bind(locks);
+    let ended = false;
+    locks.query = async () => {
+      const answer = await ask();
+      if (!ended) {
+        ended = true;
+        otherSaves(2);
+        otherStops();
+      }
+      return answer;
+    };
+    await arrived();
+    expect(paragraph()).toMatch(/^2 of 3 /);
+    await twoSeconds();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(paragraph()).toMatch(/^2 of 3 images were saved/);
+  });
+
   it("follows the saved count within 2 seconds, and says and moves nothing", async () => {
     await otherSends();
     const { network } = await arrived();

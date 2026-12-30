@@ -28,6 +28,8 @@ export type UnfinishedImport = { saved: number; total: number; elsewhere?: boole
  * out everywhere", which says the import stops. It is read again each time
  * the page is shown: the router keeps a page that is left, hidden, and the
  * import may have been carried on, finished or discarded meanwhile (USE-149).
+ * And each time the browser's tab comes to the front, because another tab may
+ * have done so while this page stayed on screen (USE-155).
  */
 export function useUnfinishedImport(owner: string | null): UnfinishedImport | null {
   const [unfinished, setUnfinished] = useState<UnfinishedImport | null>(null);
@@ -35,6 +37,7 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
   useEffect(() => {
     if (!owner) return;
     let live = true;
+    let looks = 0;
     const store = browserRecordStore();
     if (!store) return;
     // A record that can't be read is left for the import page, which deletes it and says why it can't be carried on (USE-149).
@@ -46,15 +49,22 @@ export function useUnfinishedImport(owner: string | null): UnfinishedImport | nu
       const counts = countsOf(entriesOf(record));
       return { saved: counts.saved, total: counts.total, elsewhere };
     };
-    void read()
-      .catch(() => null)
-      .then((found) => {
-        if (!live) return;
-        // The same answer keeps the object on screen, so nothing is drawn again for it.
-        setUnfinished((before) => (found && before && found.saved === before.saved && found.total === before.total && found.elsewhere === before.elsewhere ? before : found));
-      });
+    const look = async () => {
+      const mine = ++looks;
+      const found = await read().catch(() => null);
+      // One that began later knows better.
+      if (!live || mine !== looks) return;
+      // The same answer keeps the object on screen, so nothing is drawn again for it.
+      setUnfinished((before) => (found && before && found.saved === before.saved && found.total === before.total && found.elsewhere === before.elsewhere ? before : found));
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void look();
+    };
+    void look();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [owner]);
 
