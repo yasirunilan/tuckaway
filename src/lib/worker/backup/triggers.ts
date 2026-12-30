@@ -60,6 +60,12 @@ export const EXPECTED_TRIGGERS: readonly ExpectedTrigger[] = [
   {
     schema: "auth",
     table: "mfa_factors",
+    name: "a_write_pace",
+    definition: "CREATE TRIGGER a_write_pace BEFORE INSERT ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.write_pace()",
+  },
+  {
+    schema: "auth",
+    table: "mfa_factors",
     name: "one_authenticator",
     definition: "CREATE TRIGGER one_authenticator BEFORE UPDATE OF status ON auth.mfa_factors FOR EACH ROW EXECUTE FUNCTION private.one_authenticator()",
   },

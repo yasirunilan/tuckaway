@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { AccountKeyError, bytesForDatabase, keyRowFromDatabase, newWrappedCandidate, openAccountKey, requireMainKey, type WrappedKey } from "@/lib/crypto";
 import { requestLimitOrReport, verdictOfWait, type RequestLimit } from "@/lib/limits/requests";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { isInOwnFolder } from "@/lib/storage-path";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -213,6 +214,7 @@ export async function openTokenContext(tokenHash: string, options: TokenContextO
           p_daily_cap: dailyCap,
         })
         .abortSignal(AbortSignal.timeout(timeoutMs));
+      if (isWritePaceRefusal(error)) return { outcome: "slow_down" };
       if (error) throw new CaptureBackendError("insert");
       // Revoked since the request was let in, or over today's ceiling.
       if (data === "unauthorized") throw new CaptureRefused(data);

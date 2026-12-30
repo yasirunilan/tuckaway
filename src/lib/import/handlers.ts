@@ -5,10 +5,12 @@ import type { BudgetSettings } from "@/lib/ai/budget";
 import { isSameOrigin } from "@/lib/auth/origin";
 import { accountChanged } from "@/lib/auth/page-account";
 import { UNAUTHORIZED_BODY } from "@/lib/auth/routes";
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { signedOutIfEnded } from "@/lib/auth/session-ended";
 import { readPerItem } from "@/lib/budget/pace";
 import { readOwnBudget, toBudgetStatus, type BudgetStatus } from "@/lib/budget/status";
 import type { DataBudget } from "@/lib/limits/data-budget";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { readImportsWaiting } from "./backlog";
@@ -154,7 +156,8 @@ function storedSkipAi(row: unknown): boolean | null {
  * the batch's "don't analyze" as the database fixed it. A repeat of the same
  * request answers 200 with the first one's; an id that is another account's
  * answers 409 and nothing else. An account that has started 100 in the last
- * 8 days, with nothing kept from any of them, gets 429 `import_limit`.
+ * 8 days, with nothing kept from any of them, gets 429 `import_limit`. One
+ * whose large writes are over their pace (USE-398) gets the busy answer.
  */
 export async function handleCreateImport(request: Request, deps: ImportDeps): Promise<Response> {
   return signedOutIfEnded(await createImport(request, deps), deps.sessionEnded);
@@ -183,6 +186,10 @@ async function createImport(request: Request, deps: ImportDeps): Promise<Respons
     if (error.code === IMPORT_LIMIT) {
       log({ outcome: "import_limit" });
       return refuse(429, "import_limit");
+    }
+    if (isWritePaceRefusal(error)) {
+      log({ outcome: "write_pace" });
+      return sessionBusyResponse();
     }
     // The error is not passed on or logged: it can quote the row.
     if (error.code !== UNIQUE_VIOLATION) throw new Error("insert failed");

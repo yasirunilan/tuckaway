@@ -29,6 +29,7 @@ function fakeDatabase() {
   let checkAnswer: (id: string, userId: string) => CheckRow[] = (id, userId) => (imports.get(id)?.owner === userId ? [{ pending: 3, ready: 1, failed: 0, run: true }] : []);
   let failing = false;
   let full = false;
+  let overPace = false;
   let batchReadFailing = false;
   let settingOn = false;
   const budgetCalls: unknown[] = [];
@@ -59,6 +60,7 @@ function fakeDatabase() {
           insert(row: { id: string; skip_ai?: boolean }) {
             const result = () => {
               if (failing) return { data: null, error: { code: "XX000", message: SENTINEL } };
+              if (overPace) return { data: null, error: { code: "TI007", message: SENTINEL, details: SENTINEL } };
               if (full) return { data: null, error: { code: "TI006", message: SENTINEL, details: SENTINEL } };
               if (imports.has(row.id)) return { data: null, error: { code: "23505", message: `${SENTINEL} duplicate` } };
               const stored = { owner: userId, skipAi: row.skip_ai ?? settingOn };
@@ -108,6 +110,7 @@ function fakeDatabase() {
     client,
     fail: () => (failing = true),
     fill: () => (full = true),
+    overPace: () => (overPace = true),
     failBatchRead: () => (batchReadFailing = true),
     settingOn: () => (settingOn = true),
     answer: (next: typeof checkAnswer) => (checkAnswer = next),
@@ -217,6 +220,18 @@ describe("handleCreateImport", () => {
     expect(db.imports.size).toBe(0);
     expect(lines).toEqual([expect.stringContaining('"outcome":"import_limit"')]);
     expect(lines[0]).not.toContain(SENTINEL);
+  });
+
+  it("answers an account whose writes are over their pace 503 session_busy, with nothing of the error, and starts nothing (USE-398)", async () => {
+    db.overPace();
+    const response = await create({ id: IMPORT, skipAi: true });
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("60");
+    const text = await response.text();
+    expect(JSON.parse(text).error).toBe("session_busy");
+    expect(db.imports.size).toBe(0);
+    expect(lines).toEqual([expect.stringContaining('"outcome":"write_pace"')]);
+    expect(text + lines[0]).not.toContain(SENTINEL);
   });
 
   it("answers a backend failure with a fixed 500 and logs nothing from it", async () => {

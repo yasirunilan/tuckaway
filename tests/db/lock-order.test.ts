@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { completeArgs as resultArgs, completeIn, SEALED_SHAPE } from "./queue-helpers";
@@ -37,6 +37,12 @@ let a: TestUser;
 beforeAll(async () => {
   a = await createUserWithData("lock-order-alice");
   await parkQueuedJobs(a);
+});
+
+// One account does here within seconds what nobody does in a day, so each case
+// starts with nothing counted (USE-398).
+beforeEach(async () => {
+  await sql`select setval(c.oid::regclass, 1, false) from pg_class c where c.relnamespace = 'private'::regnamespace and c.relkind = 'S' and c.relname like 'write\\_pace\\_%'`;
 });
 
 afterAll(async () => {

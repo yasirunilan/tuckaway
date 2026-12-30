@@ -339,3 +339,14 @@ describe("20261223210000_account_record_bounds.sql", () => {
     expect(copy).toBe(code(definition(migration(source), name)));
   });
 });
+
+// USE-398: an account's writes have a pace. The file rule keeps the rest of
+// its source.
+describe("20261223220000_write_pace.sql", () => {
+  it("copies private.file_limit_check from 20261223210000_account_record_bounds.sql, adding only the count", () => {
+    const copy = code(definition(migration("20261223220000_write_pace.sql"), "private.file_limit_check"));
+    const added = " if coalesce(auth.jwt() ->> 'role', '') = 'authenticated' then perform private.take_write_pace(auth.uid(), v_details, 2, 0); end if;";
+    expect(copy.split(added).length - 1).toBe(1);
+    expect(copy.replace(added, "")).toBe(code(definition(migration("20261223210000_account_record_bounds.sql"), "private.file_limit_check")));
+  });
+});
