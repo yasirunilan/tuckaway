@@ -86,9 +86,9 @@ describe("the Supabase CLI", () => {
   // update changes package.json and the lockfile only, so a version written in
   // the workflow would stay behind and fail that update every week.
   //
-  // Every job that starts a local stack does this. The two built-app tests'
-  // jobs share one list of steps, which starts after its anchor (USE-345), and
-  // the database tests' job has its own (USE-294).
+  // Every job that starts a local stack does this. The built-app tests' jobs
+  // share one list of steps, which starts after its anchor (USE-345), and the
+  // database tests' job has its own (USE-294).
   const workflow = read(".github/workflows/ci.yml");
   describe.each([
     ["the built-app tests' jobs", "\n    steps: &built-app-tests\n"],

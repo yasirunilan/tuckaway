@@ -325,16 +325,18 @@ describe("in CI", () => {
     expect(steps[check]).toMatch(/^ {8}if: needs\.secrets\.outputs\.database != 'false'$/m);
   });
 
-  // USE-294 and USE-345: the database tests' job and the two built-app tests'
-  // jobs each start a stack of their own on their own runner, so each runs the
-  // check too. The second built-app tests' job runs the first one's steps.
+  // USE-294 and USE-345: the database tests' job and the built-app tests' jobs
+  // each start a stack of their own on their own runner, so each runs the check
+  // too. The other built-app tests' jobs run the first one's steps.
   it("runs the check in every job that starts a stack", () => {
     const workflow = readFileSync(path.join(process.cwd(), ".github", "workflows", "ci.yml"), "utf8");
     const jobs = workflow.slice(workflow.indexOf("\njobs:\n")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
     const starting = jobs.filter((job) => /^ {8}run: node scripts\/db-start\.mjs /m.test(job));
     expect(starting.map((job) => job.slice(2, job.indexOf(":")))).toEqual(["built-app-tests-1", "database-tests"]);
     expect(starting[0]).toMatch(/^ {4}steps: &built-app-tests$/m);
-    expect(jobs.find((job) => job.startsWith("  built-app-tests-2:\n"))).toMatch(/^ {4}steps: \*built-app-tests$/m);
+    const others = jobs.filter((job) => /^ {2}built-app-tests-(?!1:)\d+:\n/.test(job));
+    expect(others.map((job) => job.slice(2, job.indexOf(":")))).toEqual(["built-app-tests-2", "built-app-tests-3", "built-app-tests-4"]);
+    for (const job of others) expect(job).toMatch(/^ {4}steps: \*built-app-tests$/m);
     for (const job of starting) {
       const steps = job.split(/\n(?= {6}- )/);
       const start = steps.findIndex((step) => /^ {8}run: node scripts\/db-start\.mjs /m.test(step));

@@ -10,10 +10,10 @@
 // fewest seconds so far, by the times CI last recorded
 // (tests/built-times.mjs). Each job starts with its file from builtFirst
 // there, which has no limit under a second on real time to miss while the
-// job's local stack is new, and runs the rest slowest first. Each job
-// usually takes about 12 minutes, by the files' times in runs 51924703553
-// and 51930111021 (26 December 2026). CONTRIBUTING.md, "How the built-app
-// tests are split", says when to update the times.
+// job's local stack is new, and runs the rest slowest first. In four parts
+// (USE-414) each job has about 11 minutes of tests, by the files' times in run
+// 52703034679 (30 December 2026). CONTRIBUTING.md, "How the built-app tests
+// are split", says when to update the times.
 // tests/built-shards.test.ts holds the rule to what it says.
 
 /**
