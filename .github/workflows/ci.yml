@@ -165,7 +165,7 @@ jobs:
 
   # USE-345 and USE-414: the built-app tests, in four jobs beside the code
   # checks and the database tests, each with its part of the test files. In
-  # two jobs they took 19 to 26 minutes on 30 December 2026, about twice as
+  # two jobs they took 16 to 27 minutes on 30 December 2026, about twice as
   # long as the database tests, and every pull request waited for them. Each
   # job starts a local Supabase of its own, builds the app against it and runs
   # its part: `--shard` splits the files by their recorded times
