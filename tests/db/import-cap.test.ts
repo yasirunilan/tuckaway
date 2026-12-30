@@ -164,6 +164,16 @@ async function waitForLockWaiter(user: TestUser) {
   throw new Error("no save waited on the account's lock");
 }
 
+/** Until `atLeast` of the Data API's calls wait on a lock. */
+async function waitForWaitingCalls(atLeast: number) {
+  for (let tries = 0; tries <= 300; tries += 1) {
+    const [{ n }] = await sql`select count(*)::int as n from pg_stat_activity where usename = 'authenticator' and wait_event_type = 'Lock'`;
+    if (n >= atLeast) return;
+    await pause(50);
+  }
+  throw new Error(`fewer than ${atLeast} calls waited on a lock`);
+}
+
 function pageRequest(path: string, body: unknown, user: TestUser): Request {
   return new Request(`http://localhost:3000${path}`, {
     method: "POST",
@@ -359,10 +369,11 @@ describe("imports at the same moment", () => {
     expect(await day(a)).toEqual({ captures: 0, imported: limits.cap });
   });
 
-  // A's lock is held while every save is sent, the imported ones first, so all
-  // of them are waiting when it is let go and go in the order they came:
-  // without the cap the imports, ahead in the line, would take the whole of
-  // the day's last 15. Each is an import of its own, as from many tabs: saves
+  // A's lock is held while every save is sent, the imported ones first, with
+  // one more of them waiting than the cap lets in: without the cap the
+  // imports, ahead in the line, would take more than 5. The first waits on
+  // the lock and the others on the day's row behind it, as many as the Data
+  // API has connections for. Each is an import of its own, as from many tabs: saves
   // of one import also wait on its row, which would put the others first.
   it("imports and other saves at once, from 35: the day ends at exactly 50, imports take at most 5, and only the day refuses other saves", async () => {
     const importIds = await Promise.all(Array.from({ length: 30 }, () => newImport(a)));
@@ -373,8 +384,9 @@ describe("imports at the same moment", () => {
       await tx`select pg_catalog.pg_advisory_xact_lock(private.item_limit_lock_key(${a.id}::uuid))`;
       importSaves = Promise.all(importIds.map((importId) => imported(a, importId)));
       await waitForLockWaiter(a);
-      await pause(300);
+      await waitForWaitingCalls(limits.cap - 35 + 1);
       otherSaves = Promise.all(Array.from({ length: 15 }, (_, n) => [() => tokenSave(a), () => note(a), () => sharedImage(a)][n % 3]()));
+      // Too short only means fewer of these wait together: no line below depends on it.
       await pause(500);
     });
     const [imports, others] = [await importSaves!, await otherSaves!];

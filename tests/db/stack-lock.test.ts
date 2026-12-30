@@ -195,7 +195,9 @@ describe("takeStackLock, on a key of its own", () => {
       expect(new Set(lines)).toEqual(new Set([WAITING]));
 
       await first.release();
-      await sleep(200);
+      await until(async () => (await lockHolders(sql, SCRATCH)).length === 1, "the first shared holder has let go");
+      // The request still waits, for the second.
+      expect(await waiting()).toEqual(["tuckaway-tests-stack-lock exclusive scratch exclusive"]);
       expect(granted).toBe(false);
       await second.release();
       await (await exclusive).release();
@@ -424,6 +426,7 @@ describe("another kind of account's work", () => {
       const rule = { testAccounts: OTHER, own: [own.userId] };
       let started = false;
       const going = startAlone(sql, { ...rule, waitMs: 10_000, pollMs: 100 }).then(() => void (started = true));
+      // Too short only weakens this check, and the case above fails when a file starts too early.
       await sleep(400);
       expect(started).toBe(false);
       // That work ends, as its own worker would end it.

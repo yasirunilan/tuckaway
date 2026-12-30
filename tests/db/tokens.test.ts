@@ -254,6 +254,7 @@ describe("revoking a token", () => {
     const { id } = await issue(a);
     await withJar(a.jar, () => revokeToken(a.id, id));
     const first = (await tokenRow(id)).revoked_at;
+    // Only a margin: the revokes are separate transactions and the time is kept to the microsecond, so a second one that wrote its own time would show anyway.
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await withJar(a.jar, () => revokeToken(a.id, id))).toEqual({ ok: true });
     expect(await withJar(a.jar, () => revokeToken(a.id, id.toUpperCase()))).toEqual({ ok: true });

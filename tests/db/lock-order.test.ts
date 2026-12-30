@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
-import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { completeArgs as resultArgs, completeIn, SEALED_SHAPE } from "./queue-helpers";
 
 // USE-30: the queue functions and the owner's delete never deadlock.
@@ -103,14 +103,17 @@ async function removeItem(itemId: string) {
 
 /**
  * Open a transaction on the other connection, run `lock` in it, and keep it
- * open until `commit` is called. Resolves once `lock` has run.
+ * open until `commit` is called. Resolves once `lock` has run, with the
+ * transaction's process id.
  */
 async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   let commit!: () => void;
   const gate = new Promise<void>((resolve) => (commit = resolve));
   let held!: (value: T) => void;
   const ready = new Promise<T>((resolve) => (held = resolve));
+  let pid = 0;
   const done = other.begin(async (tx) => {
+    [{ pid }] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
     const value = await lock(tx);
     held(value);
     await gate;
@@ -119,6 +122,7 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   const value = await ready;
   return {
     value,
+    pid,
     commit: async () => {
       commit();
       return done;
@@ -251,10 +255,14 @@ describe("the owner's delete and a worker storing its result, one held open", ()
     const running = await expiredItem(5);
     const result = await heldQueue(async () => {
       const worker = await holdOpen((tx) => completeIn(tx, completeArgs(running, { p_embedding: [0.1, 0.2, 0.3], p_embedding_model: "fake/embed" })));
-      const deleting = ownerDelete(running.itemId);
-      // The delete is waiting on the item now.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return { stored: await worker.commit(), deleted: await deleting };
+      try {
+        const deleting = Promise.resolve(ownerDelete(running.itemId));
+        // The delete is waiting on the item now.
+        await waiterOf(sql, worker.pid, deleting, "authenticator");
+        return { stored: await worker.commit(), deleted: await deleting };
+      } finally {
+        await worker.commit();
+      }
     });
     expect(result).toEqual({ stored: "done", deleted: "deleted:1" });
     expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });
@@ -266,10 +274,14 @@ describe("the owner's delete and a worker storing its result, one held open", ()
     const running = await expiredItem(5);
     const result = await heldQueue(async () => {
       const deleting = await heldDelete(running.itemId);
-      const storing = rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(running)));
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      await deleting.commit();
-      return { deleted: deleting.value, stored: await storing };
+      try {
+        const storing = rpcOutcome(admin.rpc("complete_enrich_job", completeArgs(running)));
+        await waiterOf(sql, deleting.pid, storing, "authenticator");
+        await deleting.commit();
+        return { deleted: deleting.value, stored: await storing };
+      } finally {
+        await deleting.commit();
+      }
     });
     expect(result).toEqual({ deleted: "deleted", stored: "stale" });
     expect(await stateOf(running)).toEqual({ item: null, jobs: [], content: 0 });

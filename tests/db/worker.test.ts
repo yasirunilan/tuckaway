@@ -48,9 +48,9 @@ const fakeAi = (env: Record<string, string>) => () => createAiAdapterFromConfig(
 const DESCRIBE_ONLY = { AI_DESCRIBE_PROVIDER: "fake" };
 const WITH_EMBEDDINGS = { AI_DESCRIBE_PROVIDER: "fake", AI_EMBED_PROVIDER: "fake" };
 
-function run(createAi: () => AiAdapter, options: Partial<WorkerOptions> = {}) {
+function run(createAi: () => AiAdapter, options: Partial<WorkerOptions> = {}, now: () => number = Date.now) {
   const lines: string[] = [];
-  const result = runWorker({ queue: createQueue(admin), createAi, readBudget: () => FAR_CEILINGS, now: Date.now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
+  const result = runWorker({ queue: createQueue(admin), createAi, readBudget: () => FAR_CEILINGS, now, log: createWorkerLogger((line) => lines.push(line)), enrichers: NOTES_ONLY }, options);
   return { result, lines };
 }
 
@@ -274,9 +274,12 @@ describe("a note switched to \"don't analyze\" after it was saved", () => {
 describe("two worker runs at the same moment", () => {
   it("process each job exactly once", async () => {
     const notes = await Promise.all(Array.from({ length: 6 }, (_, index) => addNote(a, `note ${index}`)));
+    let bothIn!: () => void;
+    const together = new Promise<void>((resolve) => (bothIn = resolve));
     const { ai, calls } = aiWith(async (input, options) => {
-      // Slow enough that both runs are claiming while jobs are in progress.
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      // Every call is held until the third: a run has two jobs at a time, so by then both runs have claimed.
+      if (calls().describe >= 3) bothIn();
+      await together;
       return okDescribe(input, options);
     });
     const usageBefore = await usageTotal(a);
@@ -303,19 +306,18 @@ describe("two worker runs at the same moment", () => {
 describe("the time budget", () => {
   it("ends the run in time and leaves the remaining jobs queued and untouched", async () => {
     const notes = await Promise.all(Array.from({ length: 5 }, (_, index) => addNote(a, `slow ${index}`)));
+    // The run's clock is made up: each model call takes 300 ms of it, and nothing else takes any.
+    let clock = Date.now();
     const { ai, calls } = aiWith(async (input, options) => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      clock += 300;
       return okDescribe(input, options);
     });
 
-    const started = Date.now();
-    const result = await run(() => ai, { runConcurrency: 1, runBudgetMs: 800, minRemainingMs: 600, jobTimeoutMs: 500 }).result;
-    const elapsed = Date.now() - started;
+    const result = await run(() => ai, { runConcurrency: 1, runBudgetMs: 800, minRemainingMs: 400 }, () => clock).result;
 
     expect(result.status).toBe("ok");
-    expect(elapsed).toBeLessThan(800 + 500);
-    expect(result.claimed).toBeGreaterThanOrEqual(1);
-    expect(result.claimed).toBeLessThan(5);
+    // 800 ms are left before the first claim, 500 before the second and 200 after it, which is less than 400.
+    expect(result.claimed).toBe(2);
     expect(result.done).toBe(result.claimed);
     expect(calls().describe).toBe(result.claimed);
 
@@ -332,9 +334,8 @@ describe("the time budget", () => {
   it("cuts off a job that takes longer than the job timeout and retries it later", async () => {
     const note = await addNote(a, "hangs");
     const { ai } = aiWith(() => new Promise(() => {}));
-    const started = Date.now();
+    // The model never answers, so a run that waited for it would never end.
     const result = await run(() => ai, { jobTimeoutMs: 200 }).result;
-    expect(Date.now() - started).toBeLessThan(3000);
     expect(result).toMatchObject({ claimed: 1, retried: 1 });
     expect(await getJob(note.jobId)).toMatchObject({ status: "queued", attempts: 1, last_error: "timeout" });
     expect(await itemStatus(note.itemId)).toBe("pending");
