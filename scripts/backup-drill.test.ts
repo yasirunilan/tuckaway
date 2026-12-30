@@ -7,11 +7,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ODD_CHARACTERS, oddName, onlyPrintable } from "../tests/odd-names";
 
 import {
+  checkDrill,
   childEnvironment,
   CLI,
   DB_START,
   DOCKER_SELECTORS,
   dockerHolds,
+  drillTarget,
   envFileProblems,
   FROM_SHELL,
   listBunConfigs,
@@ -1017,6 +1019,114 @@ describe("a restore target on this computer (the restore tool's check)", () => {
       problem(DRILL_DB, DRILL_API, REPOSITORY_CONFIG),
     ].join("\n");
     expect(said).not.toMatch(/made-up-password|example\.com|127\.0\.0\.1|postgres/);
+  });
+});
+
+describe("the stack `pnpm backup:restore --drill` loads into", () => {
+  const NOTHING_LOADED = "Nothing was loaded.";
+  const NOT_RUNNING = `The drill's stack must be running, with every port answering only on this computer: \`pnpm backup:drill start\`, then \`pnpm backup:drill reset\`. ${NOTHING_LOADED}`;
+  const KEY = "made-up-marker-secret-key";
+
+  /** The drill's stack running, on a Mac: Docker's list, lsof's, and the CLI's status, whose answer holds the stack's keys. */
+  function running({ address = "127.0.0.1", ids = ["c1"], status = { status: 0, stdout: JSON.stringify({ API_URL: "http://127.0.0.1:58321", SERVICE_ROLE_KEY: KEY }), stderr: "" } as Ran, ...held }: { address?: string; ids?: string[]; status?: Ran } & Parameters<typeof machine>[0] = {}) {
+    const stand = machine(held);
+    const container = { Name: "/supabase_db_restore-drill", Config: { Labels: { "com.supabase.cli.project": "restore-drill" } }, NetworkSettings: { Ports: { "5432/tcp": [{ HostIp: "127.0.0.1", HostPort: "58322" }] } } };
+    const run = (command: string, args: string[], options?: Call["options"]): Ran => {
+      const line = [command, ...args].join(" ");
+      const answer: Record<string, Ran> = {
+        "docker ps --quiet --filter label=com.supabase.cli.project=restore-drill": answered(ids),
+        "docker container inspect c1": answered([JSON.stringify([container])]),
+        "lsof -nP -iTCP -sTCP:LISTEN": answered([`com.docke 1 kim 1u IPv4 0x1 0t0 TCP ${address}:58322 (LISTEN)`]),
+        [`${CLI} status -o json`]: status,
+      };
+      if (!(line in answer)) return stand.run(command, args, options);
+      stand.calls.push({ command, args, options });
+      return answer[line];
+    };
+    return { calls: stand.calls, run };
+  }
+  const target = (stand: ReturnType<typeof running>, more: Parameters<typeof drillTarget>[0] = {}) =>
+    drillTarget({ platform: "darwin", kernel: "27", config: () => drillConfig(), envFiles: () => [], bunConfigs: () => [], env: ENV, run: stand.run, ...more });
+
+  it("is the checkout's own, by the ports its supabase/config.toml names, with the CLI's secret key", () => {
+    const stand = running();
+
+    expect(target(stand, { env: BUSY_SHELL })).toEqual({ id: "restore-drill", db: "postgresql://postgres:postgres@127.0.0.1:58322/postgres", api: "http://127.0.0.1:58321", secretKey: KEY });
+    // The address check first, then everything with the listed variables only.
+    expect(stand.calls[0].args.slice(0, 2).join(" ")).toBe(ASK);
+    expect(stand.calls[0].options?.env).toEqual(BARE);
+    for (const call of stand.calls.slice(1)) expect(call.options?.env).toEqual(LISTED);
+    // It is read into this process, never printed by the CLI itself.
+    expect(cliCalls(stand.calls)).toMatchObject([{ args: ["status", "-o", "json"], options: { cwd: ROOT, stdio: "pipe" } }]);
+  });
+
+  it("passes the restore tool's own check of a target on this computer", () => {
+    const { db, api } = target(running()) as { db: string; api: string };
+    expect(localTargetProblem({ db, api, local: new Set(["127.0.0.1"]), config: () => drillConfig() })).toBeNull();
+  });
+
+  it.each([
+    ["the committed supabase/config.toml", { config: () => REPOSITORY_CONFIG }, SHARED_ID],
+    ["no supabase/config.toml", { config: () => null }, "This checkout has no supabase/config.toml."],
+    ["a .env file", { envFiles: () => [".env.local"] }, ".env.local"],
+    ["a bunfig.toml", { bunConfigs: () => ["bunfig.toml"] }, "bunfig.toml is in this checkout's folder"],
+    ["a shell that sets DOCKER_HOST", { env: { ...ENV, DOCKER_HOST: "tcp://made-up-marker:2375" } }, "This shell sets DOCKER_HOST."],
+  ])("refuses %s, before it runs anything", (_, more, said) => {
+    const stand = running();
+    const { refusal } = target(stand, more) as { refusal: string };
+
+    expect(refusal).toContain(said);
+    expect(refusal.endsWith(NOTHING_LOADED)).toBe(true);
+    expect(refusal).not.toContain("made-up-marker");
+    expect(stand.calls).toEqual([]);
+  });
+
+  it("refuses a Docker that isn't on this computer, and asks it nothing", () => {
+    const stand = running({ address: "127.0.0.1" });
+    const remote = { ...stand, run: (command: string, args: string[], options?: Call["options"]) => (args[0] === "context" ? answered(["ssh://made-up-marker"]) : stand.run(command, args, options)) };
+    const { refusal } = target(remote) as { refusal: string };
+
+    expect(refusal.endsWith(NOTHING_LOADED)).toBe(true);
+    expect(refusal).not.toContain("made-up-marker");
+    expect(stand.calls).toEqual([]);
+  });
+
+  it.each([
+    ["answers beyond this computer", { address: "*" }, "58322  beyond this computer"],
+    ["isn't running", { ids: [] }, "no local stack is running for project id restore-drill"],
+  ])("refuses a stack that %s, and doesn't ask the CLI for its key", (_, how, said) => {
+    const stand = running(how);
+    const { refusal } = target(stand) as { refusal: string };
+
+    expect(refusal).toContain(said);
+    expect(refusal.endsWith(NOT_RUNNING)).toBe(true);
+    expect(cliCalls(stand.calls)).toEqual([]);
+  });
+
+  it.each([
+    ["fails", { status: 1, stdout: KEY, stderr: KEY }],
+    ["says something else", { status: 0, stdout: `not JSON ${KEY}`, stderr: "" }],
+    ["gives no secret key", { status: 0, stdout: JSON.stringify({ ANON_KEY: KEY }), stderr: "" }],
+    ["gives an empty one", { status: 0, stdout: JSON.stringify({ SERVICE_ROLE_KEY: "", ANON_KEY: KEY }), stderr: "" }],
+  ] as [string, Ran][])("refuses when the CLI %s, showing nothing of its answer", (_, status) => {
+    const { refusal } = target(running({ status })) as { refusal: string };
+    expect(refusal).toMatch(/^The Supabase CLI didn't give the drill's stack's own secret key\. /);
+    expect(refusal.endsWith(NOTHING_LOADED)).toBe(true);
+    expect(refusal).not.toContain(KEY);
+  });
+
+  it("says when the repository's CLI isn't installed", () => {
+    const missing = { status: null, stdout: "", stderr: "", error: Object.assign(new Error("spawnSync ENOENT"), { code: "ENOENT" }) };
+    expect(target(running({ status: missing }))).toEqual({ refusal: `The repository's Supabase CLI isn't installed in this checkout: run \`pnpm install\` first. ${NOTHING_LOADED}` });
+  });
+
+  it("has the same checks as every step of `pnpm backup:drill`, which says its own words after them", () => {
+    const options = { config: () => REPOSITORY_CONFIG, envFiles: () => [".env"], bunConfigs: () => ["bunfig.toml"], env: { ...ENV, DOCKER_CONTEXT: "made-up" }, run: () => expect.unreachable() };
+    const { refusal } = checkDrill(options) as { refusal: string };
+    const here = drillTarget(options) as { refusal: string };
+
+    expect(drill(["check"], { config: REPOSITORY_CONFIG, envFiles: [".env"], bunfigs: ["bunfig.toml"], env: { ...ENV, DOCKER_CONTEXT: "made-up" } }).errors).toBe(refusal);
+    expect(here.refusal).toBe(refusal.replace(STOPS, NOTHING_LOADED));
   });
 });
 
