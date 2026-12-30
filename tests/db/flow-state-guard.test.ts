@@ -290,13 +290,13 @@ async function holdReturn(first: (tx: postgres.TransactionSql) => Promise<unknow
   return { finish: () => (go(), done) };
 }
 
-// The README's USE-242 note, step 5: if the project ever refuses to drop the
+// The USE-242 upgrade note, step 5: if the project ever refuses to drop the
 // trigger, the owner empties its function instead. Its line, run here as the
 // SQL Editor runs it, as postgres, in a transaction that is rolled back.
-describe("the README's way to let every row through if the trigger can't be dropped (USE-242 note, step 5)", () => {
+describe("the upgrade note's way to let every row through if the trigger can't be dropped (USE-242 note, step 5)", () => {
   it("keeps the trigger, and a row naming an account that doesn't exist is then written", async () => {
-    const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
-    const lines = readme
+    const notes = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8");
+    const lines = notes
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.startsWith("create or replace function private.flow_state_account_exists()"));

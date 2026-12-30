@@ -27,6 +27,8 @@ import { QUESTIONS } from "../scripts/restore-values.mjs";
 // new and its owner's alone, and neither setting outlives the line.
 
 const README = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
+// Its commands are pasted as the README's are, so they keep the same rules (USE-415 moved it out of the README).
+const UPGRADE_NOTES = readFileSync(path.join(process.cwd(), "docs/UPGRADE_NOTES.md"), "utf8");
 
 const SECRETS = ["SUPABASE_SECRET_KEY", "CRON_SECRET"];
 // The restore drill's two lines, run on a private local stack with made-up
@@ -1020,6 +1022,15 @@ describe("the check on a database address and on a block (USE-306)", () => {
 
   it("passes on the README as it is", () => {
     expect(readmeProblems(README)).toEqual([]);
+  });
+
+  it("passes on the upgrade notes as they are, and fails on them with a secret typed into a command", () => {
+    const push = "pnpm exec supabase db push";
+    // Positive case, so the test can't pass on notes it read nothing of.
+    expect(commands(UPGRADE_NOTES).filter((command) => command.text.includes(push)).length).toBeGreaterThan(20);
+    expect(readmeProblems(UPGRADE_NOTES)).toEqual([]);
+    const typed = UPGRADE_NOTES.replace(push, () => `SUPABASE_SECRET_KEY=sb_secret_made_up ${push}`);
+    expect(readmeProblems(typed).some((problem) => /SUPABASE_SECRET_KEY/.test(problem))).toBe(true);
   });
 
   it.each(mutations)("fails on the README with %s", (_name, from, to, why) => {

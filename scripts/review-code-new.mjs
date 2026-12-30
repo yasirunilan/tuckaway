@@ -23,7 +23,7 @@ const USAGE = "Usage: pnpm review-code:new";
 const NEXT_STEPS = [
   "That is a new review code. It is shown once and kept nowhere.",
   "Put it in your password manager now, then follow the README, \"Google Play's review sign-in\":",
-  "it goes on Vercel (Production, Sensitive) and in Play Console as the password, and nowhere else.",
+  "it goes on Vercel (Production, type Secret) and in Play Console as the password, and nowhere else.",
   "Never paste it into Linear, GitHub, a chat or an agent session.",
 ];
 

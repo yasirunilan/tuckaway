@@ -3642,8 +3642,8 @@ describe("the owner's removal by address takes every row first, without waiting 
   });
 
   it("P2. the upgrade note's check gives what the note says on the local stack: not_found, the rights it needs, no API role may run it, and the tables its deletes reach", async () => {
-    const readme = readFileSync(path.join(process.cwd(), "README.md"), "utf8");
-    const note = readme.slice(readme.indexOf("\n### USE-222: "), readme.indexOf("\n### ", readme.indexOf("\n### USE-222: ") + 1));
+    const notes = readFileSync(path.join(process.cwd(), "docs/UPGRADE_NOTES.md"), "utf8");
+    const note = notes.slice(notes.indexOf("\n## USE-222: "), notes.indexOf("\n## ", notes.indexOf("\n## USE-222: ") + 1));
     const check = /```sql\n([\s\S]*?)\n\s*```/.exec(note)?.[1];
     expect(check).toBeDefined();
     const [row] = await sql.unsafe(check!);

@@ -352,8 +352,8 @@ export async function proxy(request: NextRequest) {
     // The session cookie of versions before USE-70, which the app no longer
     // reads, is deleted from the browser the first time it is seen, so a
     // working refresh token does not sit in it for up to 400 days that no
-    // sign-out clears. Its session is not ended on the server (README,
-    // "Upgrade notes"), and no ended marker is set, so import records stay.
+    // sign-out clears. Its session is not ended on the server
+    // (docs/UPGRADE_NOTES.md, USE-70), and no ended marker is set, so import records stay.
     // Production only: on localhost cookies are shared across ports, and
     // another local app's cookie of that name is not this app's to delete.
     // Not while busy: a busy reply writes no session cookie at all (USE-162).

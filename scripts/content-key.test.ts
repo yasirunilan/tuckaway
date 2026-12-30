@@ -446,31 +446,31 @@ describe("pnpm content-key:check", () => {
   });
 });
 
-// The README's upgrade notes for the content key are followed from a checkout
+// The upgrade notes for the content key are followed from a checkout
 // of main, now that main has the scripts and the migrations (USE-156, item 1,
 // fixed in USE-153). Before, the USE-134 note sent the owner to the pull
 // request's branch, which was deleted when it merged.
-describe("the README's upgrade notes for the content key, followed from main", () => {
+describe("the upgrade notes for the content key, followed from main", () => {
   type Run = { step: string; command: string; script: string | null };
 
   const NOTES = {
-    "USE-134": "### USE-134: each account gets its own content key",
-    "USE-153": "### USE-153: content-key follow-ups, before anything is encrypted",
+    "USE-134": "## USE-134: each account gets its own content key",
+    "USE-153": "## USE-153: content-key follow-ups, before anything is encrypted",
   };
-  // The sections the notes send the owner to, by the name they give them.
+  // The README's sections the notes send the owner to, by the name they give them.
   const SECTIONS: Record<string, string> = { '"The content key"': "### The content key" };
-  const readme = readFileSync(path.join(repository, "README.md"), "utf8").split("\n");
+  const [upgradeNotes, readme] = ["docs/UPGRADE_NOTES.md", "README.md"].map((file) => readFileSync(path.join(repository, file), "utf8").split("\n"));
   const scripts = Object.keys(JSON.parse(readFileSync(path.join(repository, "package.json"), "utf8")).scripts);
   const fence = (line: string) => /^\s*```(\S*)\s*$/.exec(line);
 
   /** A section's lines, from its heading to the next heading of its level or above. */
   function section(heading: string): string[] {
-    const start = readme.indexOf(heading);
-    if (start < 0) throw new Error(`The README has no heading ${heading}.`);
+    const file = [upgradeNotes, readme].find((lines) => lines.includes(heading));
+    if (!file) throw new Error(`Neither docs/UPGRADE_NOTES.md nor the README has a heading ${heading}.`);
     const level = heading.indexOf(" ");
     const found: string[] = [];
     let fenced = false;
-    for (const line of readme.slice(start + 1)) {
+    for (const line of file.slice(file.indexOf(heading) + 1)) {
       if (!fenced && /^#+ /.test(line) && line.indexOf(" ") <= level) break;
       if (fence(line)) fenced = !fenced;
       found.push(line);
@@ -541,8 +541,9 @@ describe("the README's upgrade notes for the content key, followed from main", (
 
   // Every other branch: tests/upgrade-notes.test.ts (USE-160).
   it("names USE-134's deleted branch nowhere, and never says that main lacks the script that makes the key", () => {
-    expect(readme.filter((line) => line.includes("use-134-content-keys"))).toEqual([]);
-    expect(readme.filter((line) => /\bmain`? (has no|lacks|does not have|doesn't have)\b[^.]*content-key:new/.test(line))).toEqual([]);
+    const lines = [...upgradeNotes, ...readme];
+    expect(lines.filter((line) => line.includes("use-134-content-keys"))).toEqual([]);
+    expect(lines.filter((line) => /\bmain`? (has no|lacks|does not have|doesn't have)\b[^.]*content-key:new/.test(line))).toEqual([]);
   });
 
   // Applied, each note pushes from main as tests/upgrade-notes.test.ts holds it

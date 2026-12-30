@@ -770,8 +770,8 @@ describe("what the app answers at the limit", () => {
   });
 });
 
-it("the README's upgrade note finds the counters, the triggers, and the right that is gone", async () => {
-  const lines = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
+it("the upgrade note finds the counters, the triggers, and the right that is gone", async () => {
+  const lines = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
   const [query, ...more] = lines.filter((line) => line.startsWith("select (select count(*) from pg_class where relnamespace = 'private'::regnamespace"));
   expect(more).toEqual([]);
   const rows = await sql.begin("read only", (tx) => tx.unsafe(query));

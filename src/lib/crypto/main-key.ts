@@ -10,7 +10,7 @@ import { CHECK_PLAINTEXT, checkAad, KEK_ID_PATTERN } from "./fields";
 // settings, set for Production only on Vercel (README, "The content key"):
 //
 //   CONTENT_KEY        k<id>.<43 base64url characters>: the key's id and its
-//                      32 random bytes. Sensitive. The database never sees it.
+//                      32 random bytes. Type Secret. The database never sees it.
 //   CONTENT_KEY_CHECK  k<id>.<a sealed value>: a fixed text sealed with that
 //                      key when it was made. Not secret.
 //
@@ -26,7 +26,7 @@ import { CHECK_PLAINTEXT, checkAad, KEK_ID_PATTERN } from "./fields";
 // While the main key is being replaced (USE-142, decision 141), two more
 // settings sit beside these, with the same forms:
 //
-//   CONTENT_KEY_NEXT        the new main key. Sensitive.
+//   CONTENT_KEY_NEXT        the new main key. Type Secret.
 //   CONTENT_KEY_NEXT_CHECK  its own check value. Not secret.
 //
 // The next key is checked exactly as the main key is, and must have another

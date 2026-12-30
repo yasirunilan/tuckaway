@@ -15,8 +15,9 @@ const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 afterAll(() => sql.end());
 
 const read = (file: string) => readFileSync(fileURLToPath(new URL(`../../${file}`, import.meta.url)), "utf8");
-const readme = read("README.md");
-const lines = (start: string) => readme.split("\n").filter((line) => line.startsWith(start));
+const UPGRADE_NOTES = "docs/UPGRADE_NOTES.md";
+/** The lines of the README and the upgrade notes that start with `start`. */
+const lines = (start: string) => [read("README.md"), read(UPGRADE_NOTES)].flatMap((text) => text.split("\n")).filter((line) => line.startsWith(start));
 const NUMBERS = [
   ...["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"],
   ...["eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"],
@@ -92,16 +93,9 @@ describe("the README's hosted trigger check", () => {
     ...readdirSync(fileURLToPath(new URL("../../docs", import.meta.url)), { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".md"))
       .map((file) => `docs/${file}`)
+      .filter((file) => file !== UPGRADE_NOTES)
       .sort(),
   ];
-  /** The file's text, without the README's upgrade notes. */
-  const outsideNotes = (file: string) => {
-    const text = read(file);
-    const start = text.indexOf("\n## Upgrade notes\n");
-    if (start === -1) return text;
-    const end = text.indexOf("\n## ", start + 1);
-    return text.slice(0, start) + (end === -1 ? "" : text.slice(end));
-  };
   // A count in digits may have up to three words before "triggers", as one in
   // words may. Those words hold no number, so "step 3 lists the twelve
   // triggers" is a count of twelve. A number that is part of a name, such as
@@ -113,17 +107,17 @@ describe("the README's hosted trigger check", () => {
   );
 
   it.each(COUNTS)("gives the check's count in $place", ({ file, words }) => {
-    const found = [...outsideNotes(file).matchAll(words)];
+    const found = [...read(file).matchAll(words)];
     expect(found).toHaveLength(1);
     expect(NUMBERS.indexOf(found[0]?.[1] ?? "")).toBe(listed.length);
   });
 
   it("gives no other count of triggers outside the upgrade notes than those, and the counts of some of them", () => {
     expect(FILES.filter((file) => file.startsWith("docs/")).length).toBeGreaterThan(2);
-    for (const { file, words } of SOME) expect(outsideNotes(file).split(words), `${file}: ${words}`).toHaveLength(2);
+    for (const { file, words } of SOME) expect(read(file).split(words), `${file}: ${words}`).toHaveLength(2);
 
     const unplaced = FILES.flatMap((file) => {
-      const text = outsideNotes(file);
+      const text = read(file);
       const placed = [
         ...COUNTS.filter((place) => place.file === file).flatMap(({ words }) => [...text.matchAll(words)].map((match) => [match.index, match.index + match[0].length])),
         ...SOME.filter((place) => place.file === file).map(({ words }) => [text.indexOf(words), text.indexOf(words) + words.length]),
