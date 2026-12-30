@@ -128,7 +128,7 @@ function server() {
 }
 
 const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-const rowOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
+const rowOf = (n: number, inside: ParentNode = document) => inside.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!.closest("li")!;
 const linkOf = (n: number) => document.querySelector<HTMLAnchorElement>(`main li a[href="/items/${idOf(n)}"]`)!;
 /** The list's own "Show more": never a row's Delete (USE-214). */
 const showMore = () => document.querySelector<HTMLButtonElement>("main section button:not([data-row-delete])")!;
@@ -149,13 +149,19 @@ function heard(): string[] {
   return texts;
 }
 
-/** The row as the list draws a row read already finished: what the answer's row must look like. */
+/**
+ * The row as the list draws a row read already finished: what the answer's
+ * row must look like. Looked up in its own drawing, because home's own row is
+ * in the page too, before it (USE-366).
+ */
 function drawnFinished(n: number, row: SeenRow): string {
   const view = render(
     // A millisecond later, so it is a page new to home and asks for nothing.
     createElement(SaveProvider, { initial: { ...INITIAL_SAVE_STATE, owner: OWNER } }, createElement("main", null, createElement(ItemList, { ...HOME, serverNow: LOADED_AT + 1, initial: { items: [asListItem(n, row)], nextCursor: null } }))),
   );
-  const html = rowOf(n).outerHTML;
+  const fresh = rowOf(n, view.container);
+  expect(fresh).not.toBe(rowOf(n));
+  const html = fresh.outerHTML;
   view.unmount();
   return html;
 }
@@ -232,6 +238,14 @@ describe("home's waiting rows turn by themselves (USE-336)", () => {
     expect(rowOf(9)).toBe(li);
     expect(linkOf(9)).toBe(link);
     expect(document.activeElement).toBe(link);
+    // The tint it arrived on (USE-312) fades over 600ms, long before this. The
+    // simulated page never ends a fade, as a browser does, so it is ended
+    // here, and home's own code then takes the tint away.
+    expect(li.className).toContain("arrive-tint");
+    const fades = li.getAnimations();
+    expect(fades).toHaveLength(1);
+    await act(async () => fades[0].finish());
+    expect(li.className).not.toContain("arrive-tint");
     expect(rowOf(9).outerHTML).toBe(drawnFinished(9, FAILED(9)));
     expect([...document.querySelectorAll("main li")]).toHaveLength(order.length);
     expect(search.value).toBe("");
