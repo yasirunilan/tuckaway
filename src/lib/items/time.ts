@@ -46,3 +46,13 @@ export function relativeTime(createdAt: string, now: number, timeZone?: string):
 export function midSentence(words: string): string {
   return words === "Just now" || words === "Yesterday" ? words.toLowerCase() : words;
 }
+
+/**
+ * `relativeTime`'s words in a sentence that says when something was done, as
+ * in "A link shared 2 hours ago wasn't saved" (USE-402). A date has "on"
+ * before it: "A link shared on 21 Dec wasn't saved".
+ */
+export function whenInSentence(at: string, now: number, timeZone?: string): string {
+  const words = midSentence(relativeTime(at, now, timeZone));
+  return /^\d+ [A-Z]/.test(words) ? `on ${words}` : words;
+}

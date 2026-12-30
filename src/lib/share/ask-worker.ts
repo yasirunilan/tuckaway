@@ -1,8 +1,10 @@
-import type { WorkerRequest } from "./messages";
+import { browserCaches } from "./inbox";
+import { readNews, type ShareNews, type WorkerRequest } from "./messages";
+import { SHARE_CACHE } from "./store";
 
-// How a page asks something of the share worker (USE-389). Most of the app's
-// pages are outside its scope, so it is found by its registration. In the
-// browser only.
+// How a page asks something of the share worker (USE-389), and hears from it
+// (USE-402). Most of the app's pages are outside its scope, so it is found by
+// its registration. In the browser only.
 
 /** The service worker's one address, and the only part of the app it may see. */
 export const SHARE_WORKER_URL = "/sw.js";
@@ -44,4 +46,31 @@ export async function askWorker(request: WorkerRequest): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The worker does what is asked, one request at a time, and finishes it even
+ * when the page is closed straight after. Without its answer the page does the
+ * same by itself: `here`, by the same rules (./store.ts). Never throws.
+ */
+export async function byWorkerOrPage(request: WorkerRequest, here: (cache: Cache) => Promise<void>): Promise<void> {
+  if (await askWorker(request)) return;
+  try {
+    const storage = browserCaches();
+    if (storage && (await storage.has(SHARE_CACHE))) await here(await storage.open(SHARE_CACHE));
+  } catch {
+    // Every page load tries again to let go of another account's, and nothing kept outlasts its time.
+  }
+}
+
+/** Calls `onNews` for each thing the worker tells of a kept share, until the function it gives back is called. */
+export function watchShareNews(onNews: (news: ShareNews) => void): () => void {
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => {};
+  const { serviceWorker } = navigator;
+  const listener = (event: MessageEvent) => {
+    const news = readNews(event.data);
+    if (news) onNews(news);
+  };
+  serviceWorker.addEventListener("message", listener);
+  return () => serviceWorker.removeEventListener("message", listener);
 }

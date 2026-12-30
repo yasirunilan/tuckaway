@@ -8479,13 +8479,13 @@ Every kind's row shows before the server answers (the plan, PR a), so every kind
 |---|---|
 | Where | Home's notice layout (USE-38), under the search box: after the review notice and before the image allowance's and the AI's notices, 16px apart. With USE-208's lines for shares that ended, one list, newest first. "Recent" follows 20px below the last line |
 | Icon | A 20px outline info icon in `muted`, top-aligned with line 1, hidden from screen readers |
-| Line 1 | `label` weight 500, `foreground`. **New:** "A link added {time} wasn't saved" / "A note added {time} wasn't saved" / "An image added {time} wasn't saved". {time} is in home's own time words: "yesterday", "3 days ago", "12 Nov" |
+| Line 1 | `label` weight 500, `foreground`. **New:** "A link added {time} wasn't saved" / "A note added {time} wasn't saved" / "An image added {time} wasn't saved". {time} is as in a share's line ([USE-402](#shares-saved-later-use-402)): "yesterday", "3 days ago", "on 12 Nov" |
 | Line 2 | 4px below, `meta`, `muted`. **New:** "It was kept for {wait} without being saved. If you still want it, add it again." |
 | "Dismiss" | USE-208's W31. The quiet text button (`text-muted`, as the Play test invitation's "No thanks"), 4px under line 2, its label lined up with the text. At least 48px tall and wide, described by line 1, with the usual 2px `accent` focus ring |
 
 * The line keeps only the kind and when it was added, never anything that was added (threat 17, as USE-208).
 * It stays until "Dismiss", until 7 days after the row ended (as USE-208's records), or until "Sign out", "Sign out everywhere", a session ended from elsewhere, or deleting the account.
-* "Dismiss" removes it for good. Focus moves to the next line's "Dismiss", else the previous line's, else the "Recent" label, as for USE-208's lines.
+* "Dismiss" removes it for good. Focus moves to the next line's "Dismiss", else the previous line's, else home's hidden heading, or "Save your first item" on the empty home, as for a share's line ([USE-402](#shares-saved-later-use-402)).
 * When a hold ends while home is shown, the status region says line 1 once, politely. If focus was in the row, it moves to the new line's "Dismiss", since the row is gone; otherwise focus stays where it is.
 * **When another account's sign-in ended the row,** the account that added it sees the same line if it signs in here again within 7 days, with this line 2 in place of the hold's, **new**: "It couldn't be saved. If you still want it, add it again." It is USE-208's W30 with "add" for "share", as the hold's line follows W23, because USE-208 gives a kept share W30 in this case (des110, 0bbad04f). So a share and a row ended by the same sign-in read alike, and neither line tells one account that another account used this browser. The record that carries it is bound to that account, holds nothing that was added, and is never shown to the other account. The records keep their account (arch111's plan v9 for USE-208), so there is no case with no line. Signing out, a session ended from elsewhere and deleting the account remove only what is kept for the account they happen to. Another account's records stay until their 7 days are up, or until that account signs out on this browser (po111, des110's option 2, a dated note on USE-208). So if the other account signs out here before the first one signs in again, the first one still sees the line. USE-208's shares follow the same rule.
 
@@ -9192,6 +9192,85 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
   * the thumbnails' one more try, for every thumbnail that fails (arch194's version: it also covers a spell in which only pictures were asked for).
 * **The architect's, which the design follows:** "Not started." for the two AI controls, and the code steps' notices word for word (the plan, 1f).
 * **The owner's:** B16 to B36, word for word. Decided on 22 December 2026 (038f3bb2).
+
+## Shares saved later (USE-402)
+
+*Designer, 22 and 29 December 2026* (the comments on USE-208). The owner approved the words on 30 December 2026. Built in USE-402: home and Settings. The sign-in pages (USE-403) and the share screens come with later changes. Until a later version keeps a share, nobody sees any of this.
+
+A share made while the phone can't reach Tuckaway is to be kept on the phone and saved by itself later. Home and Settings say what the phone keeps. If a share couldn't be saved, home says why for 7 days from then, so it isn't dropped without a word.
+
+No current Stitch render: the figures on USE-208 (29 December 2026) show it.
+
+### Decisions (USE-402)
+
+* **Home shows a count, not the shares.** Nothing that was shared is drawn: no address, text or picture (threat 17). A line has only the share's kind, when it was shared and why it wasn't saved. It says "shared", never "you shared".
+* **It is read from this phone, never from the server,** and only for the account the page was drawn for. Another account on the same phone sees no count and no line. With nothing kept, both pages look, sound and ask the server as they did before.
+* **A share that ended has a line of its own,** however many there are. One line for many needs words of its own and isn't designed.
+
+### 1. Home
+
+**Where the notices go**
+
+* In home's notice layout ([AI spending ceiling (USE-38)](#ai-spending-ceiling-use-38)), under the search box: after the review notice and before the image allowance's and the AI's notices, 16px apart. "Recent" follows 20px below the last notice.
+* On the empty home they sit above "Save your first item", after "Item deleted." and the review notice: 24px below the top bar, or 16px below what is above them, 16px apart, and 24px above that heading.
+* **They arrive together.** The phone is read as home loads, and all of them are drawn in one frame, so the list moves once. They fade in once (moment 14), and moment 6's rule for a focused control below them applies.
+* A home shown again by Back, or by a link, starts with the notices it had, so it is as high as it was left. It then reads the phone again.
+* They stay while a search is typed. Search doesn't find a share that waits, because it isn't saved.
+* None of them is a live region: they are read in page order.
+
+**How many wait.** Shown while this phone keeps at least one share of the account to be saved.
+
+| Part | Spec |
+|---|---|
+| Icon | A 20px outline clock in `pending`, level with line 1, hidden from screen readers |
+| Line 1 | `label` weight 500, `pending`: W20 |
+| Line 2 | 4px below, `meta`, `muted`: W6 for one share, W21 for more |
+| Controls | None |
+
+**A share that wasn't saved.** One line for each, the newest first, after the count.
+
+| Part | Spec |
+|---|---|
+| Icon | A 20px outline info icon in `muted`, level with line 1, hidden from screen readers |
+| Line 1 | `label` weight 500, `foreground`: W22 |
+| Line 2 | 4px below, `meta`, `muted`: the reason, W23 to W30 |
+| "Dismiss" | W31. The quiet text button (`text-muted`, as the Play test invitation's "No thanks"), 4px under line 2, its label lined up with the text. At least 48px tall and wide. Described by line 1, so a screen reader says which line it dismisses |
+
+* **"Dismiss" removes the line for good,** also after a reload. Focus moves before the line goes: to the next line's "Dismiss", else to the one before. After the last, it goes to home's hidden heading, or to "Save your first item" on the empty home.
+* **A line stays** until it is dismissed, until 7 days after the phone found that the share couldn't be saved, or until that account signs out or is deleted on this phone. Another account's sign-out leaves it.
+* **A share that was saved, and its item deleted since,** has no line.
+
+**When shares that wait are saved while home is open,** the notice leaves, or its count goes down, in the same frame as the items arrive in the list. Nothing is reloaded, and focus stays where it is. Home's status region says W13 once when the last of them is saved, with how many were, and follows that region's waiting rules (USE-358, USE-359). If one ends instead, its line shows and nothing is said.
+
+### 2. Settings
+
+While shares of this account wait on this phone, one line shows 8px below the "Signed in as" row: a 16px info icon, an 8px gap, then W16 in `meta`. Both are `muted`. It isn't a live region, and it adds no step to signing out. A share that ended isn't counted.
+
+### 3. Desktop, 320px, 200% text and dark
+
+The same at every width. Android's share sheet makes these shares, so in practice they show on a phone. An ended share takes about 128px at 360px wide. Nothing scrolls sideways, and the icons keep their size. The colours are pairs from the colour table, and no state relies on colour alone.
+
+### 4. Words (USE-402)
+
+The owner approved every one on 30 December 2026, word for word. They are built in `src/lib/share/kept-words.ts`. {n} is a count. {time} is written as home writes it, such as "2 hours ago" or "yesterday"; a date has "on" before it, such as "on 21 Dec". The numbers are those of the design on USE-208.
+
+| # | Where | Text |
+|---|---|---|
+| W20 | Home, how many wait, line 1 | 1 share kept on this phone isn't saved yet / {n} shares kept on this phone aren't saved yet |
+| W6 | Line 2, for one share | It will be saved by itself later, even if you close Tuckaway. |
+| W21 | Line 2, for more | They will be saved by themselves later, even if you close Tuckaway. |
+| W13 | Home, said once when they are saved | 1 share kept on this phone is now saved. / {n} shares kept on this phone are now saved. |
+| W22 | Home, a share that wasn't saved, line 1 | A link shared {time} wasn't saved / A note shared {time} wasn't saved / An image shared {time} wasn't saved |
+| W23 | Line 2: 24 hours passed | It was kept on this phone for 24 hours without being saved. If you still want it, share it again. |
+| W24 | Line 2: today's limit | Your daily saving limit was reached. If you still want it, share it again. |
+| W25 | Line 2: the library is full | Your library is full. Delete items you don't need, then share it again. |
+| W26 | Line 2: no space for images | Your space for images was full. Delete images you don't need, then share it again. |
+| W27 | Line 2: refused | Tuckaway refused it, and sharing it again won't help. |
+| W28 | Line 2: an image that is too large | It couldn't be made small enough to save. |
+| W29 | Line 2: an image that can't be read | Tuckaway couldn't read it as an image. |
+| W30 | Line 2: anything else, another account's sign-in included | It couldn't be saved. If you still want it, share it again. |
+| W31 | The button under each | Dismiss |
+| W16 | Settings, under the account | 1 share kept on this phone isn't saved yet. Signing out removes it. / {n} shares kept on this phone aren't saved yet. Signing out removes them. |
 
 ## Accessibility checks
 
