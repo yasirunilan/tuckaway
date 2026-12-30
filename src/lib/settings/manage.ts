@@ -5,7 +5,9 @@ import "server-only";
 import { z } from "zod";
 
 import { checkCaller, type CallerRefusal } from "@/lib/auth/caller";
+import { SESSION_BUSY } from "@/lib/auth/session-busy";
 import { failedOrSignedOut } from "@/lib/auth/session-live";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { createClient } from "@/lib/supabase/server";
 
 import { logSettingFailure, readSkipAiByDefault, toSkipAiValue } from "./read";
@@ -19,7 +21,7 @@ import { logSettingFailure, readSkipAiByDefault, toSkipAiValue } from "./read";
 // column grants decide what they reach. No service key is involved.
 
 /** `updatedAt` orders this value against others the page was told (see version.ts). */
-export type SkipAiResult = { ok: true; value: boolean; updatedAt: string | null } | { ok: false; error: CallerRefusal | "invalid_value" | "failed" };
+export type SkipAiResult = { ok: true; value: boolean; updatedAt: string | null } | { ok: false; error: CallerRefusal | "invalid_value" | typeof SESSION_BUSY | "failed" };
 
 const valueSchema = z.boolean();
 
@@ -38,7 +40,8 @@ export async function getSkipAiByDefault(owner: unknown): Promise<SkipAiResult> 
  * progress: a trigger on user_settings does that in the same transaction as
  * the change (USE-54), whatever writes the row. Turning it off changes
  * nothing already saved. The reply is the value the database now holds, so
- * the page never shows one it does not.
+ * the page never shows one it does not. An account whose large writes are over
+ * their pace (USE-398) gets the busy answer, and nothing has changed.
  */
 export async function setSkipAiByDefault(owner: unknown, value: unknown): Promise<SkipAiResult> {
   const caller = await checkCaller(owner);
@@ -57,7 +60,8 @@ export async function setSkipAiByDefault(owner: unknown, value: unknown): Promis
       .single();
     if (error) {
       logSettingFailure("Setting change", error);
-      return { ok: false, error: await failedOrSignedOut() };
+      const why = await failedOrSignedOut();
+      return { ok: false, error: why === "failed" && isWritePaceRefusal(error) ? SESSION_BUSY : why };
     }
     const stored = toSkipAiValue(data);
     if (data.user_id !== caller.user.id || stored === null) return { ok: false, error: "failed" };

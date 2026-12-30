@@ -5,7 +5,9 @@ import "server-only";
 import { z } from "zod";
 
 import { checkCaller, type CallerRefusal } from "@/lib/auth/caller";
+import { SESSION_BUSY } from "@/lib/auth/session-busy";
 import { failedOrSignedOut } from "@/lib/auth/session-live";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 import { createClient } from "@/lib/supabase/server";
 import { createServiceClient } from "@/lib/supabase/service";
 
@@ -32,11 +34,12 @@ export type CreateTokenResult =
   /** `token` is in this reply and nowhere else. It cannot be shown again. */
   | { ok: true; id: string; token: string }
   /** `review_account`: the database refuses the shared review account any token (USE-110). Only that account's own session gets it. */
-  | { ok: false; error: CallerRefusal | "invalid_label" | "too_many_tokens" | "review_account" | "failed" };
+  /** `session_busy`: the owner's large writes are over their pace (USE-398). Nothing was made, and the page says to wait a minute. */
+  | { ok: false; error: CallerRefusal | "invalid_label" | "too_many_tokens" | "review_account" | typeof SESSION_BUSY | "failed" };
 
 export type ListTokensResult = { ok: true; tokens: TokenSummary[] } | { ok: false; error: CallerRefusal | "failed" };
 
-export type RevokeTokenResult = { ok: true } | { ok: false; error: CallerRefusal | "invalid_id" | "not_found" | "failed" };
+export type RevokeTokenResult = { ok: true } | { ok: false; error: CallerRefusal | "invalid_id" | "not_found" | typeof SESSION_BUSY | "failed" };
 
 // Blanks at the ends are dropped; what is left must pass the same rule the
 // database applies (`capture_tokens_label_is_plain`).
@@ -78,6 +81,7 @@ export async function createToken(owner: unknown, label: unknown): Promise<Creat
     if (error) {
       logTokenFailure("Capture token create", error);
       if (error.code === STOPPED_ACCOUNT_REFUSED) return { ok: false, error: "signed_out" };
+      if (isWritePaceRefusal(error)) return { ok: false, error: SESSION_BUSY };
       return { ok: false, error: error.code === REVIEW_ACCOUNT_REFUSED ? "review_account" : "failed" };
     }
     // Null: the owner already has as many live tokens as are allowed.
@@ -106,6 +110,9 @@ export async function listTokens(owner: unknown): Promise<ListTokensResult> {
  * Revoke one of the owner's tokens. It takes effect at once: the next request
  * with the token is refused. Revoking a token that is already revoked succeeds
  * and changes nothing; the database keeps the first time and never clears it.
+ * The database keeps room for this one change when an account's large writes
+ * are over their pace (USE-398), so the busy answer is only for an account
+ * that has used that up too.
  */
 export async function revokeToken(owner: unknown, id: unknown): Promise<RevokeTokenResult> {
   const caller = await checkCaller(owner);
@@ -123,7 +130,8 @@ export async function revokeToken(owner: unknown, id: unknown): Promise<RevokeTo
       .select("id");
     if (error) {
       logTokenFailure("Capture token revoke", error);
-      return { ok: false, error: await failedOrSignedOut() };
+      const why = await failedOrSignedOut();
+      return { ok: false, error: why === "failed" && isWritePaceRefusal(error) ? SESSION_BUSY : why };
     }
     // No row: no such token, or it is someone else's. The two look the same.
     return data.length === 1 ? { ok: true } : { ok: false, error: "not_found" };

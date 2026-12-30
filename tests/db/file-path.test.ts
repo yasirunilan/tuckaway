@@ -33,6 +33,9 @@ function real(path: string): string {
   return path.replaceAll(A_UPPER, a.id.toUpperCase()).replaceAll(A, a.id).replaceAll(B, b.id);
 }
 
+/** A file's path in A's folder. The folder and the slash are 37 bytes. */
+const named = (name: string) => `${a.id}/${name}`;
+
 // Postgres text cannot hold a NUL, so that path is refused before the check
 // can see it, with a different code. Every other path is refused by the check.
 const expectedCode = (path: string) => (path.includes("\0") ? "22P05" : "23514");
@@ -54,6 +57,22 @@ describe("the database check on items.file_path", () => {
     expect(error?.code).toBe(expectedCode(path));
   });
 
+  // The app's own paths have at most 78 bytes.
+  it.each([
+    ["129 bytes", () => named("a".repeat(129 - 37))],
+    ["129 bytes in 83 letters", () => named("é".repeat(46))],
+  ])("refuses a path of %s from the owner's own session, and from the service key", async (_name, make) => {
+    const path = make();
+    expect(Buffer.byteLength(path)).toBe(129);
+    const own = await a.client.from("items").insert({ kind: "image", file_path: path, skip_ai: true }).select("id");
+    const served = await admin.from("items").insert({ user_id: a.id, kind: "image", file_path: path, skip_ai: true }).select("id");
+    for (const { data, error } of [own, served]) {
+      expect(data ?? []).toEqual([]);
+      expect(error?.code).toBe("23514");
+      expect(error?.message).toContain("items_file_path_short");
+    }
+  });
+
   it("stored none of them", async () => {
     const { data, error } = await admin.from("items").select("file_path").eq("user_id", a.id).eq("kind", "image");
     expect(error).toBeNull();
@@ -66,6 +85,8 @@ describe("the database check on items.file_path", () => {
     ["a file in the owner's folder", () => `${a.id}/${randomUUID()}.png`],
     ["a file in a folder inside the owner's folder", () => `${a.id}/sub/${randomUUID()}.webp`],
     ["a name with two dots that is not a climb", () => `${a.id}/${randomUUID()}..png`],
+    ["a path of 128 bytes", () => named("a".repeat(128 - 37))],
+    ["a path of 128 bytes in 83 letters", () => named("a" + "é".repeat(45))],
   ])("accepts %s", async (_name, make) => {
     const path = make();
     const { data, error } = await a.client.from("items").insert({ kind: "image", file_path: path, skip_ai: true }).select("id, file_path").single();

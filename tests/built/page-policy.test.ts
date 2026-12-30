@@ -82,10 +82,12 @@ describe("a page load of the built app in Chrome", () => {
 
   // The check itself (USE-200): a violation that comes seconds after a page
   // has loaded, as one from a page's own late script would, is still caught.
-  // Three seconds after the sign-in page is ready, it is made to refuse a
-  // string timer. The fixed half second the check once waited missed it.
+  // Three seconds after the sign-in page's requests have settled, it is made
+  // to refuse a string timer. The fixed half second the check once waited
+  // missed it. Counted from there, where that half second began, the
+  // violation comes after it however long the requests took (USE-259).
   it("catches a violation that comes three seconds after the page has loaded", async () => {
-    const loaded = await signedOut.open(`${app.base}/sign-in`, { then: `setTimeout(() => setTimeout("window.__policyLateRan = true", 0), 3000)`, watchLate: true });
+    const loaded = await signedOut.open(`${app.base}/sign-in`, { onceSettled: `setTimeout(() => setTimeout("window.__policyLateRan = true", 0), 3000)`, watchLate: true });
     const reported = [...loaded.events.map(describeEvent), ...loaded.issues.map(describeIssue)];
     expect(reported, "what a page's row is checked on").not.toEqual([]);
     expect(reported.join("\n")).toMatch(/eval/i);

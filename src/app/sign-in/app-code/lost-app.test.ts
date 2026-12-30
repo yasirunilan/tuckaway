@@ -85,6 +85,15 @@ describe("Lost your authenticator app?", () => {
       expect(paragraphs(html)[3]).toContain(`Within ${limit} days of your reply, the authenticator app is removed from your account. This takes at least ${wait} days.`);
     }
   });
+
+  // USE-361: the third place that tells the person the wait.
+  it("the README's confirming email gives the wait of its step 5", () => {
+    const section = readFileSync("README.md", "utf8").split(/^### /m).find((part) => part.startsWith("Requests about an account\n")) ?? "";
+    const step = section.match(/^5\. \*\*The wait,\*\* for an account with an authenticator app .*? Wait (\d+) days after the answer before acting/m)?.[1];
+    const email2 = section.split(/^(?=\*\*Email \d+\. )/m).find((part) => part.startsWith("**Email 2. ")) ?? "";
+    expect(step).toMatch(/^\d+$/);
+    expect(email2.match(/^> .*\{ Because your account uses an authenticator app, we'll wait (\d+) days after your reply first\.\}$/m)?.[1]).toBe(step);
+  });
 });
 
 // From the setting to the link: the page passes the panel what

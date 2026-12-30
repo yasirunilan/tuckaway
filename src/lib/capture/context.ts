@@ -4,6 +4,7 @@ import { SEALED_FILE_LABEL, type AccountKey, type SealedFile, type SealedHex } f
 import { sessionAccountKey } from "@/lib/keys/session";
 import { readDataBudget, type DataBudget } from "@/lib/limits/data-budget";
 import { importCaptureLimit, requestLimitOrReport, takeRequest, type RequestVerdict } from "@/lib/limits/requests";
+import { isWritePaceRefusal } from "@/lib/limits/write-pace";
 
 /**
  * The columns a capture may set. The owner and the status are not among
@@ -44,6 +45,8 @@ export type NewItem = {
 export type Inserted =
   | { outcome: "created" | "duplicate"; skipAi: boolean | null }
   | { outcome: "conflict" | "unknown_import" | "import_full" | "upload_expired" }
+  /** The account's large writes are over their pace (USE-398). Nothing was stored; the same save works after a minute. */
+  | { outcome: "slow_down" }
   | LimitReached;
 
 /**
@@ -111,6 +114,14 @@ export type CaptureContext = {
    * courtesy: the trigger on storage.objects holds the limit. Never throws.
    */
   fileSpace(): Promise<FileSpace | null>;
+  /**
+   * Whether the account's large writes are over their pace now (USE-398).
+   * Asked only after storage has refused a file, because storage's own error
+   * doesn't say why. Only the session context has it: a file stored for a
+   * token's request isn't held to the pace. False when it could not be read.
+   * Never throws.
+   */
+  overWritePace?(): Promise<boolean>;
   /**
    * The account's image allowance (USE-166), read with the session's own
    * client (`data_budget_for_me`). Only the session context has it: a token's
@@ -291,6 +302,7 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
       if (error.code === FOREIGN_KEY_VIOLATION && row.import_id !== undefined) return { outcome: "unknown_import" };
       if (error.code === IMPORT_FULL && row.import_id !== undefined) return { outcome: "import_full" };
       if (error.code === UPLOAD_EXPIRED && row.file_path !== undefined) return { outcome: "upload_expired" };
+      if (isWritePaceRefusal(error)) return { outcome: "slow_down" };
       const limit = Object.hasOwn(LIMITS, error.code) ? LIMITS[error.code] : undefined;
       if (limit) return { outcome: limit, limit: limitFromDetail(error.details) };
       if (error.code !== UNIQUE_VIOLATION) throw new CaptureBackendError("insert");
@@ -322,6 +334,16 @@ export function sessionContext(userId: string, supabase: SupabaseClient, timeout
         return error ? null : fileSpaceOf(data);
       } catch {
         return null;
+      }
+    },
+
+    async overWritePace() {
+      // write_pace_wait() answers for auth.uid() only: the seconds to wait.
+      try {
+        const { data, error } = await supabase.rpc("write_pace_wait").abortSignal(AbortSignal.timeout(timeoutMs));
+        return !error && typeof data === "number" && data > 0;
+      } catch {
+        return false;
       }
     },
 

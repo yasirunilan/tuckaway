@@ -2,7 +2,7 @@ import { isMarker, isOver, markerNames } from "@/lib/auth/marker-cookies";
 import { clearAllImportRecords } from "@/lib/import/device-store";
 
 import { readRequest, type WorkerRequest } from "../messages";
-import { dropOthers, emptyAccount, forgetAccount, SHARE_CACHE } from "../store";
+import { dismissRecord, dropOthers, emptyAccount, forgetAccount, SHARE_CACHE } from "../store";
 import { createQueue } from "./queue";
 import type { CookieChangeEvent, MessageEvent, WorkerScope } from "./scope";
 
@@ -10,10 +10,12 @@ import type { CookieChangeEvent, MessageEvent, WorkerScope } from "./scope";
 // empties what this phone keeps for an account, with the rules in ../store.ts.
 // It does so when a page of the app asks (../sign-out.ts), and by itself when
 // one of the two marker cookies is set, with no page open at all. The browser
-// starts it for either, and keeps it running until it is done.
+// starts it for either, and keeps it running until it is done. A line that is
+// dismissed on home (USE-402) takes its turn on the same queue, so it can't
+// write back a record that a sign-out is taking away.
 //
-// It only ever deletes, makes no request, and tells no page anything but that
-// it is done.
+// It writes nothing but that mark, makes no request, and tells no page
+// anything but that it is done.
 
 export type Emptying = {
   /** Asks the browser to tell the worker of the two marker cookies. On every activation. */
@@ -46,6 +48,8 @@ export function createEmptying(scope: WorkerScope): Emptying {
         return empty(request.account, request.over);
       case "forget":
         return withCache(forgetAccount);
+      case "dismiss":
+        return withCache((cache) => dismissRecord(cache, request.id));
     }
   }
 

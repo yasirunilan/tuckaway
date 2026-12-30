@@ -2,6 +2,7 @@ import type { BudgetStatus } from "@/lib/budget/status";
 import type { ImportBacklog } from "@/lib/import/backlog";
 import type { DataBudget } from "@/lib/limits/data-budget";
 import type { KeptSearch } from "@/lib/search/state";
+import type { KeptShares } from "@/lib/share/kept";
 
 import type { ListState } from "./list-state";
 import type { SeenRow } from "./opened";
@@ -39,18 +40,35 @@ export type KeptHome = {
   search: KeptSearch | null;
 };
 
-type Copy = { owner: string; home: Omit<KeptHome, "search"> | null; search: KeptSearch | null };
+type Copy = { owner: string; home: Omit<KeptHome, "search"> | null; search: KeptSearch | null; shares: KeptShares | null };
 
 let copy: Copy | null = null;
 
+/** What is held for `owner`, or a new copy with nothing in it: another account's is let go. */
+const copyFor = (owner: string): Copy => (copy?.owner === owner ? copy : { owner, home: null, search: null, shares: null });
+
 /** Home for `owner` holds this now. */
 export function keepHome(owner: string, list: ListState, older: ReadonlyMap<string, SeenRow>, around: Around): void {
-  copy = { owner, home: { list, older, around }, search: copy?.owner === owner ? copy.search : null };
+  copy = { ...copyFor(owner), home: { list, older, around } };
 }
 
 /** Home's search for `owner` holds this now (USE-249). */
 export function noteHomeSearch(owner: string, search: KeptSearch): void {
-  copy = { owner, home: copy?.owner === owner ? copy.home : null, search };
+  copy = { ...copyFor(owner), search };
+}
+
+/** Home for `owner` shows this of the shares that wait on this phone, and of those that weren't saved (USE-402). */
+export function noteHomeShares(owner: string, shares: KeptShares): void {
+  copy = { ...copyFor(owner), shares };
+}
+
+/**
+ * What home for `owner` last showed of them in this document, or null. Every
+ * home starts with it, whichever way it was opened: the phone is read only
+ * once home is drawn, and its lines would push the list down then.
+ */
+export function homeShares(owner: string): KeptShares | null {
+  return copy?.owner === owner ? copy.shares : null;
 }
 
 /** Home for `owner` is hidden or let go of at `at`, with the search it noted last (USE-326). */

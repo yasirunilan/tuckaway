@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { keptSearch, startSearch, type KeptSearch } from "@/lib/search/state";
+import type { KeptShares } from "@/lib/share/kept";
 
-import { forgetHome, keepHome, keptHome, noteHomeLeft, noteHomeSearch, type Around } from "./kept-home";
+import { forgetHome, homeShares, keepHome, keptHome, noteHomeLeft, noteHomeSearch, noteHomeShares, type Around } from "./kept-home";
 import { startList, type ListState } from "./list-state";
 import { resetOpened, type SeenRow } from "./opened";
 import { toListItem } from "./summary";
@@ -57,6 +58,36 @@ describe("home's kept copy", () => {
     noteHomeSearch(ALICE, search("cats"));
     forgetHome();
     expect(keptHome(ALICE)).toBeNull();
+  });
+
+  // USE-402.
+  describe("of the shares that wait on this phone", () => {
+    const SHARES: KeptShares = { waiting: 2, ended: [] };
+
+    it("is handed back to its account, with or without a list, and to no other", () => {
+      expect(homeShares(ALICE)).toBeNull();
+      noteHomeShares(ALICE, SHARES);
+      expect(homeShares(ALICE)).toBe(SHARES);
+      expect(homeShares(BOB)).toBeNull();
+      expect(keptHome(ALICE)).toBeNull();
+      keepHome(ALICE, listOf(ALICE, 1), SEEN, around(ALICE));
+      noteHomeSearch(ALICE, search("cats"));
+      expect(homeShares(ALICE)).toBe(SHARES);
+      noteHomeShares(ALICE, { waiting: 1, ended: [] });
+      expect(keptHome(ALICE)?.list.loaded.map((item) => item.title)).toEqual(["Item 1"]);
+      expect(keptHome(ALICE)?.search).toEqual(search("cats"));
+    });
+
+    it.each([
+      ["another account's list", () => keepHome(BOB, listOf(BOB, 9), new Map(), around(BOB))],
+      ["another account's search", () => noteHomeSearch(BOB, search("dogs"))],
+      ["another account's shares", () => noteHomeShares(BOB, { waiting: 1, ended: [] })],
+      ["the page going out of date", () => forgetHome()],
+    ])("is let go of by %s", (_what, happens) => {
+      noteHomeShares(ALICE, SHARES);
+      happens();
+      expect(homeShares(ALICE)).toBeNull();
+    });
   });
 
   // USE-249.

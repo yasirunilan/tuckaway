@@ -7,11 +7,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // run against the database in tests/db/sessions.test.ts and tests/db/tokens.test.ts.
 
 const OWNER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
-const fake = vi.hoisted(() => ({ caller: null as unknown, serviceCalls: [] as unknown[], answer: null as unknown }));
+const fake = vi.hoisted(() => ({ caller: null as unknown, serviceCalls: [] as unknown[], answer: null as unknown, revoked: null as unknown, ended: false }));
 
 vi.mock("@/lib/auth/caller", () => ({ checkCaller: async () => fake.caller }));
-vi.mock("@/lib/auth/session-live", () => ({ failedOrSignedOut: async () => "failed" }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({}) }));
+vi.mock("@/lib/auth/session-live", () => ({ failedOrSignedOut: async () => (fake.ended ? "signed_out" : "failed") }));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({ from: () => ({ update: () => ({ eq: () => ({ eq: () => ({ select: async () => fake.revoked }) }) }) }) }),
+}));
 vi.mock("@/lib/supabase/service", () => ({
   createServiceClient: () => ({
     rpc: async (name: string, args: unknown) => {
@@ -21,11 +23,13 @@ vi.mock("@/lib/supabase/service", () => ({
   }),
 }));
 
-const { createToken } = await import("./manage");
+const { createToken, revokeToken } = await import("./manage");
 
 beforeEach(() => {
   fake.serviceCalls = [];
   fake.answer = null;
+  fake.revoked = null;
+  fake.ended = false;
 });
 
 describe("createToken and the session check", () => {
@@ -102,6 +106,30 @@ describe("createToken for a stopped account", () => {
       expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "signed_out" });
       expect(fake.serviceCalls).toHaveLength(1);
       expect(logged.mock.calls.map((call: unknown[]) => call.join(" "))).toEqual(["Capture token create failed: TA003"]);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+});
+
+// USE-398: the owner's large writes are over their pace. Both pages say that
+// Tuckaway is busy and to wait a minute (B17 and B18 in docs/DESIGN.md).
+describe("a token while the account's writes are over their pace", () => {
+  const REFUSED = { data: null, error: { code: "TI007", message: "too many large writes" } };
+  const TOKEN_ID = "00000000-0000-4000-8000-000000000001";
+
+  it("answers session_busy for a new token and for a revoke, and logs the code alone", async () => {
+    fake.caller = { user: { id: OWNER }, live: true };
+    fake.answer = REFUSED;
+    fake.revoked = REFUSED;
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await createToken(OWNER, "phone")).toEqual({ ok: false, error: "session_busy" });
+      expect(await revokeToken(OWNER, TOKEN_ID)).toEqual({ ok: false, error: "session_busy" });
+      expect(logged.mock.calls.map((call: unknown[]) => call.join(" "))).toEqual(["Capture token create failed: TI007", "Capture token revoke failed: TI007"]);
+      // A session that has ended is signed out, whatever the pace.
+      fake.ended = true;
+      expect(await revokeToken(OWNER, TOKEN_ID)).toEqual({ ok: false, error: "signed_out" });
     } finally {
       logged.mockRestore();
     }

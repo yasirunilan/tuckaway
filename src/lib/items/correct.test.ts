@@ -400,6 +400,18 @@ describe("PATCH /api/items/[id]", () => {
     expect(JSON.parse(lines[0]).outcome).toBe("invalid_in_database");
   });
 
+  it("answers 503 session_busy when the account's writes are over their pace, once, with nothing from the error (USE-398)", async () => {
+    const { deps, lines, calls } = fake({ answer: { data: null, error: { code: "TI007", message: HOSTILE } } as Answer });
+    const response = await ask(deps);
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("60");
+    const text = await response.text();
+    expect(JSON.parse(text).error).toBe("session_busy");
+    expect(calls.filter((call) => call.name === "correct_item")).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toMatchObject({ outcome: "write_pace", itemId: ID });
+    expect(text + lines.join("\n")).not.toContain(HOSTILE);
+  });
+
   it("answers 500 with a fixed message for an unknown word, an error and a thrown call, and logs no value", async () => {
     for (const answer of [{ data: "maybe", error: null }, { data: null, error: { message: HOSTILE } }, "throws"] as Answer[]) {
       const { deps, lines } = fake({ answer });

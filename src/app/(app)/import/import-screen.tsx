@@ -982,6 +982,8 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
               <SignedOut />
             ) : said === "session_busy" ? (
               <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
+            ) : said === "import_limit" ? (
+              <ErrorLine>Couldn&apos;t start the import. Too many were started in the last 8 days. Try again in about a week.</ErrorLine>
             ) : (
               <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
             )
