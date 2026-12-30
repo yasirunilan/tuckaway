@@ -16,13 +16,17 @@
 // - `/share/home/<id>/…`: what was added on home and waits to be saved
 //   (USE-374, planned). Each entry's `x-tuckaway-until` header says until when
 //   it is kept, in milliseconds, and `x-tuckaway-account` whose it is.
+// - `/share/state/signed-out`: what a sign-out leaves for the sign-in page to
+//   say, once (./sign-in-news.ts, USE-403): how many shares it removed and why
+//   the person was signed out. No account, and nothing that was shared.
 //
-// Nothing writes the last three yet. Cleaning already leaves them alone until
-// their time, so a worker or a page of this version never deletes what a newer
-// one keeps. A sign-out, or another account signing in, already empties them
+// Nothing writes any but the first yet. Cleaning already leaves them alone
+// until their time, so a worker or a page of this version never deletes what a
+// newer one keeps. A sign-out, or another account signing in, already empties them
 // (`emptyAccount` and `dropOthers`, USE-389), so nothing kept can outlive one.
-// And home and Settings already say what is there (`keptOf`, USE-402), so no
-// share kept later can go without a word.
+// And home, Settings and the sign-in pages already say what is there or was
+// removed (`keptOf`, USE-402; `takeNote`, USE-403), so no share kept later can
+// go without a word.
 
 export const SHARE_CACHE = "tuckaway-share-v1";
 export const INBOX_PREFIX = "/share/inbox/";
@@ -30,6 +34,7 @@ const RECORD_PREFIX = "/share/record/";
 const STATE_PREFIX = "/share/state/";
 const HOME_PREFIX = "/share/home/";
 const ACCOUNT_KEY = `${STATE_PREFIX}account`;
+const NOTE_KEY = `${STATE_PREFIX}signed-out`;
 const UNTIL_HEADER = "x-tuckaway-until";
 const ACCOUNT_HEADER = "x-tuckaway-account";
 export const MAX_ENTRIES = 3;
@@ -66,6 +71,21 @@ export const recordKey = (id: string) => `${RECORD_PREFIX}${id}`;
  */
 function isKept(description: unknown): boolean {
   return typeof description === "object" && description !== null && "waitingSince" in description && description.waitingSince !== null;
+}
+
+/**
+ * What this phone has of one share: `held` for the share page, `kept` to be
+ * saved later, or `gone`. `unknown`: its description can't be read. Read from
+ * the description alone, never the file.
+ */
+export type ShareState = "held" | "kept" | "gone" | "unknown";
+
+export async function shareState(cache: Cache, id: string): Promise<ShareState> {
+  const response = await cache.match(metaKey(id));
+  if (!response) return "gone";
+  const description: unknown = await response.json().catch(() => null);
+  if (typeof description !== "object" || description === null) return "unknown";
+  return isKept(description) ? "kept" : "held";
 }
 
 /** What a key belongs to: a share, by its id; a kept share's record; what is remembered of the account; what was added on home; or null for any other key. */
@@ -274,9 +294,12 @@ export async function emptyAccount(cache: Cache, pageAccount: string | null, ove
 /**
  * `account` is signed in on this phone (USE-389): what is kept for any other
  * goes at once, and with it which other account was signed in here. Only the
- * records of its shares stay, which hold nothing that was shared.
+ * records of its shares stay, which hold nothing that was shared. A sign-out's
+ * note that no sign-in page has read goes too: it is about an earlier session,
+ * and would be told after this one's (USE-403).
  */
 export async function dropOthers(cache: Cache, account: string): Promise<void> {
+  await cache.delete(NOTE_KEY);
   await dropKept(cache, (named) => named !== account, () => false);
   if (accountIn(await readJson(cache, ACCOUNT_KEY)) !== account) await cache.delete(ACCOUNT_KEY);
 }
@@ -284,4 +307,21 @@ export async function dropOthers(cache: Cache, account: string): Promise<void> {
 /** Which account is signed in on this phone is remembered no more. All that is kept stays (USE-389). */
 export async function forgetAccount(cache: Cache): Promise<void> {
   await cache.delete(ACCOUNT_KEY);
+}
+
+/** Whether this phone keeps a share to be saved later, the record of one, or a sign-out's note, whosever they are. */
+export async function keepsShares(cache: Cache): Promise<boolean> {
+  if (await cache.match(NOTE_KEY)) return true;
+  for (const { url } of await cache.keys()) {
+    const owner = ownerOf(url);
+    if (owner === "record") return true;
+    if (typeof owner === "object" && owner !== null && (await shareState(cache, owner.share)) === "kept") return true;
+  }
+  return false;
+}
+
+/** The note a sign-out left, as it is stored, deleted as it is read. Of two pages that ask at once, one gets it. */
+export async function takeNote(cache: Cache): Promise<unknown> {
+  const note = await readJson(cache, NOTE_KEY);
+  return (await cache.delete(NOTE_KEY)) ? note : null;
 }

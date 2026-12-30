@@ -1542,7 +1542,7 @@ At its own address, suggested `/sign-in/create`, inside the sign-in layout. It i
 | Element | Measurement and style | Text |
 | -- | -- | -- |
 | Heading, the `h1` | 40px below the tagline. `heading` | Create an account |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to see what was shared. Nothing is saved until you choose Save. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Create an account to see what was shared. Nothing is saved until you choose Save. (Nothing for a kept share: see [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403)) |
 | Email field | 24px below the heading or the share line. The Text field, as on sign-in | Label "Email". Placeholder "name@example.com". Helper "We'll email you a 10-digit code. There is no password." |
 | Agreement | 20px below the field's helper (or its error). The **Checkbox** (section 3) | I'm 18 or over, I agree to the terms of use, and I've read the privacy policy. |
 | Checkbox error, when it shows | 8px below the checkbox row. The Text field's error line: 16px error icon, `label`, `danger` | To create an account, select this box. |
@@ -3310,7 +3310,7 @@ Before saving, in "Check before saving", the line is in the future: setting off,
 | Block label | What was shared |
 | Image line | 1 image / 3 images |
 | Buttons | Try again / Go to your items / Save / Discard / Sign in again / Reload |
-| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to see what was shared. Nothing is saved until you choose Save." |
+| Sign-in page, when it was reached from a share | One more line, 8px below the heading "Sign in", `body-sm` `muted`: "Sign in to see what was shared. Nothing is saved until you choose Save." For a share kept to be saved later, only the first sentence: see [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403) |
 | Button while trying | The page returns to "Saving"; the button is gone while it saves |
 
 All paragraphs are in the States table, word for word.
@@ -6080,7 +6080,7 @@ The sign-in page's layout: one column with 24px side margins, starting 96px from
 | Element | Measurement and style | Text |
 |---|---|---|
 | Heading, the `h1` | `heading`. A word too long for the line breaks as in the [sheets' headings](#10-phone-desktop-dark-theme-320px-and-200-text) (USE-314) | Check your authenticator app |
-| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to see what was shared. Nothing is saved until you choose Save. |
+| Share line, only when `next` is the share page | 8px below the heading. `body-sm`, `muted` | Sign in to see what was shared. Nothing is saved until you choose Save. (Only the first sentence for a kept share: see [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403)) |
 | Paragraph | 16px below the heading, or below the share line. `body-sm`, `foreground` | Open the authenticator app on your phone and enter the 6-digit code it shows for Tuckaway. Do it within 15 minutes of using the code from your email. |
 | Address line | 8px below. The address in `body-sm` `muted`, 12px, then the text button, underlined, as "Change" is on the code step | {address}, then "Use a different account" |
 | Field | 16px below | Label "6-digit code"; the [app code field](#the-app-code-field) |
@@ -9254,7 +9254,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 
 ## Shares saved later (USE-402)
 
-*Designer, 22 and 29 December 2026* (the comments on USE-208). The owner approved the words on 30 December 2026. Built in USE-402: home and Settings. The sign-in pages (USE-403) and the share screens come with later changes. Until a later version keeps a share, nobody sees any of this.
+*Designer, 22 and 29 December 2026* (the comments on USE-208). The owner approved the words on 30 December 2026. Built in USE-402: home and Settings. The sign-in pages are in [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403), and the share screens come with a later change. Until a later version keeps a share, nobody sees any of this.
 
 A share made while the phone can't reach Tuckaway is to be kept on the phone and saved by itself later. Home and Settings say what the phone keeps. If a share couldn't be saved, home says why for 7 days from then, so it isn't dropped without a word.
 
@@ -9489,6 +9489,41 @@ Differences between the renders and this specification. Build to the specificati
   - "Share - Saving, Tuckaway is busy" draws the still clock in the status line, which is the reduced-motion form; with motion it is the spinner. Its top hairline renders grey-green; it is `border`.
   - The busy page renders ("Tuckaway is busy", its dark one, and "Share - Tuckaway is busy") use the app's fonts. The built page uses system fonts, Georgia and `system-ui`, as the offline page does, because the proxy draws it with no font file.
   - "You're still signed in" is variant B, which was not taken. Build nothing from it.
+
+## Shares kept on the phone, at sign-in (USE-403)
+
+*Designer, 29 December 2026.* The owner approved the words on 30 December 2026. Built in USE-403. Until a later version keeps a share to be saved later, nobody sees any of this: with nothing kept, the three pages look and sound as they did.
+
+### How many a sign-out removed
+
+Signing out, on this phone or from elsewhere, removes the shares kept on it for that account. The sign-in page then says how many, once.
+
+| Part | Spec |
+|---|---|
+| Place | 8px below "Sign in", or 8px below the share line. `body-sm`, `muted` |
+| One share | 1 share kept on this phone wasn't saved, and was removed when you were signed out. If you still want it, share it again after you sign in. |
+| More | {n} shares kept on this phone weren't saved, and were removed when you were signed out. If you still want them, share them again after you sign in. |
+| An account that is stopped | The first sentence only: its owner can't sign in to share them again |
+
+* It shows in the same frame as any notice above "Sign in", so the page moves once. A screen reader hears it once, after that notice. Focus doesn't move.
+* It isn't there after a reload. It comes back when someone goes to "Create an account" or the authenticator step and returns without a reload, as the notice above the heading does. It stays while the email step shows, also when an address is refused, and "Change" on the code step doesn't bring it back.
+* After an account is deleted, only that page's own line shows. After a session that only ran out nothing was removed, so nothing is said.
+* **A session that ended elsewhere:** when the phone found that out by itself, the sign-in page shows "You were signed out on this device." with its line about capture tokens, however late it is opened. What the person has just done, such as a cancelled Google sign-in, comes first.
+* In a tab behind another, it waits until the tab is in view.
+
+### On the way to a kept share
+
+A kept share is saved by itself after signing in, so "Nothing is saved until you choose Save." isn't true for it.
+
+| Page | What shows for a kept share |
+|---|---|
+| Sign in, and the authenticator app's step | Sign in to see what was shared. |
+| Create an account | Nothing: a new account's first page removes the share |
+
+* **The page doesn't move.** The words that go keep their space (`visibility: hidden`), and a screen reader doesn't find them. An empty row looks like ordinary spacing.
+* **A share that the sign-out removed:** its line goes in the same frame as the text about removed shares comes, and leaves no space.
+* For a share that is held for the share page or isn't there, and in a browser that can't say, all three pages keep today's sentences.
+* The phone alone is asked. The address doesn't change, the server is asked for the same either way, and nothing that was shared shows.
 
 ## Directions considered
 

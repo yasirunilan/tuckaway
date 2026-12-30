@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { FakeCache } from "./fake-caches";
-import { allOf, FIRST, keepFor, type Kept, keepRecord, keepShare, remember, REMEMBERED, SECOND, shareId } from "./fake-kept";
-import { dismissRecord, dropHeld, dropOthers, emptyAccount, forgetAccount, isAccountId, keptOf, metaKey, pruneShares, recordKey } from "./store";
+import { allOf, FIRST, holdFor, keepFor, keepRecord, keepShare, type Kept, leaveNote, NOTE, remember, REMEMBERED, SECOND, shareId, shareOf } from "./fake-kept";
+import { dismissRecord, dropHeld, dropOthers, emptyAccount, forgetAccount, isAccountId, keepsShares, keptOf, metaKey, pruneShares, recordKey, shareState, takeNote } from "./store";
 
 // What signing out and in do to what a phone keeps to be saved later
 // (USE-389), and what home and Settings read of it (USE-402). Cleaning by age
@@ -217,5 +217,81 @@ describe("an account's id", () => {
   it("is a UUID in lower case and nothing else", () => {
     expect(isAccountId(FIRST)).toBe(true);
     for (const value of [undefined, null, 1, "", "account", FIRST.toUpperCase(), ` ${FIRST}`, `${FIRST}/x`, FIRST.replaceAll("-", ""), [FIRST]]) expect(isAccountId(value), String(value)).toBe(false);
+  });
+});
+
+// USE-403: what the sign-in pages read, which are drawn for no account.
+describe("one share, by its id", () => {
+  it("is kept, held or gone, whosever it is", async () => {
+    expect(await shareState(asCache(), shareOf(FIRST))).toBe("kept");
+    expect(await shareState(asCache(), shareOf(SECOND))).toBe("kept");
+    expect(await shareState(asCache(), HELD)).toBe("held");
+    expect(await shareState(asCache(), "5fab4d3f-7e91-4ba2-9fb0-2e3f4a5b6c7d")).toBe("gone");
+  });
+
+  it("can't be told from a description that can't be read, and is held when it doesn't say that it waits", async () => {
+    for (const stored of ["not JSON", "null", '"a made-up note"', "7"]) {
+      await cache.put(metaKey(HELD), new Response(stored));
+      expect(await shareState(asCache(), HELD)).toBe("unknown");
+    }
+    await cache.put(metaKey(HELD), Response.json({ waitingSince: null }));
+    expect(await shareState(asCache(), HELD)).toBe("held");
+  });
+
+  it("is told from its description alone: the file is never read", async () => {
+    const asked: string[] = [];
+    const watched = { match: async (key: string) => (asked.push(key), cache.match(key)) } as unknown as Cache;
+    await shareState(watched, shareOf(FIRST));
+    expect(asked).toEqual([metaKey(shareOf(FIRST))]);
+  });
+});
+
+describe("whether a phone keeps any share", () => {
+  beforeEach(() => cache.entries.clear());
+
+  it("is no with none, and with only what it already has today: shares that ask, items from home and who is signed in", async () => {
+    expect(await keepsShares(asCache())).toBe(false);
+    await holdFor(cache, HELD, NOW);
+    await remember(cache, FIRST);
+    await cache.put(first.home, new Response("a made-up note"));
+    expect(await keepsShares(asCache())).toBe(false);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["a kept share", () => cache.put(first.share[1], Response.json({ waitingSince: NOW }))],
+    ["the record of one", () => cache.put(first.record, Response.json({}))],
+    ["a sign-out's note", () => leaveNote(cache, { count: 0, why: "ended" })],
+  ])("is yes with %s, beside the others", async (_what, put) => {
+    await holdFor(cache, HELD, NOW);
+    await put();
+    expect(await keepsShares(asCache())).toBe(true);
+  });
+});
+
+describe("a sign-out's note", () => {
+  const note = { count: 2, why: "ended" };
+
+  it("is read once, and nothing else goes with it", async () => {
+    const before = cache.paths();
+    await leaveNote(cache, note);
+    expect(await takeNote(asCache())).toEqual(note);
+    expect(await takeNote(asCache())).toBeNull();
+    expect(cache.paths()).toEqual(before);
+  });
+
+  it("goes to one of two pages that ask at the same moment", async () => {
+    await leaveNote(cache, note);
+    const both = await Promise.all([takeNote(asCache()), takeNote(asCache())]);
+    expect(both.filter((found) => found !== null)).toEqual([note]);
+  });
+
+  it("goes once someone is signed in, also the same account, and stays at everything else", async () => {
+    await leaveNote(cache, note);
+    await emptyAccount(asCache(), FIRST, true);
+    await forgetAccount(asCache());
+    expect(cache.paths()).toContain(NOTE);
+    await remember(cache, FIRST);
+    await dropOthers(asCache(), FIRST);
+    expect(cache.paths()).not.toContain(NOTE);
   });
 });

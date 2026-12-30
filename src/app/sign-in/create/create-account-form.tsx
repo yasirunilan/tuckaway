@@ -26,10 +26,10 @@ import {
   SIGN_UP_SPAM_LINE,
   type SignUpReply,
 } from "@/lib/auth/sign-up-state";
-import { leadsToShare } from "@/lib/share/sign-in";
 
 import { AccountLine } from "../account-line";
 import { CodeStep, ResendCode } from "../code-step";
+import { ShareLine, useShareAhead } from "../share-line";
 import { ClosedView, FullView } from "./closed-view";
 
 // The create-account step (USE-106, docs/DESIGN.md "Create an account").
@@ -162,7 +162,7 @@ export function CreateAccountForm({
     if (!sending) pressed.current = false;
   }, [sending, state]);
 
-  const fromShare = leadsToShare(next);
+  const share = useShareAhead(next);
   const signIn = signInPathFor(safeNextPath(next));
 
   // An error moves focus to what it is about: the field first, when both are
@@ -236,7 +236,7 @@ export function CreateAccountForm({
         className="mt-10"
       >
         <h1 className="font-serif text-heading font-medium">Create an account</h1>
-        {fromShare ? <p className="mt-2 text-body-sm text-muted">Create an account to see what was shared. Nothing is saved until you choose Save.</p> : null}
+        <ShareLine next={next} share={share} create />
         <input type="hidden" name="terms" value={termsVersion} />
         <div className="mt-6">
           <TextField
