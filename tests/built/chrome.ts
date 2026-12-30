@@ -469,8 +469,12 @@ export type ChromeTab = {
   requests: () => SentRequest[];
   /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
   actAsAndroidApp: () => Promise<void>;
-  /** A new tab in this tab's browsing context: the same cookies, storage and service worker, as a second tab is in one browser. */
-  besideIt: () => Promise<ChromeTab>;
+  /**
+   * A new tab in this tab's browsing context: the same cookies, storage and
+   * service worker, as a second tab is in one browser. `behind`: opened
+   * behind the tab in front and never shown, as by a command-click.
+   */
+  besideIt: (options?: { behind?: boolean }) => Promise<ChromeTab>;
   /** Puts this tab in front, as the one a person is using. A page in a tab behind it is hidden, and the share page draws nothing while hidden. */
   bringToFront: () => Promise<void>;
   /** The tab that a page in this tab's browsing context opened, such as for a form with `target="_blank"`, once it appears. */
@@ -482,6 +486,14 @@ export type ChromeTab = {
    * the worker first, from the page, which must be the app's.
    */
   setWorkerOffline: (offline: boolean) => Promise<void>;
+  /**
+   * Stops every service worker of this tab's browsing context, as Chrome does
+   * when one has been idle for a while, and returns once none runs. The next
+   * event for a worker starts it again.
+   */
+  stopWorkers: () => Promise<void>;
+  /** Whether a service worker of this tab's browsing context runs now. Asking starts none. */
+  workerRuns: () => Promise<boolean>;
   /**
    * Sends one DevTools protocol command to this tab, for what the methods
    * above don't cover. The Play listing's screenshots use it for the phone's
@@ -704,8 +716,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
     return tabIn(browserContextId);
   }
 
-  async function tabIn(browserContextId: string): Promise<ChromeTab> {
-    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+  async function tabIn(browserContextId: string, background = false): Promise<ChromeTab> {
+    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId, background });
     return attach(targetId, browserContextId);
   }
 
@@ -735,6 +747,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
       }
       return reply.result?.value;
     }
+
+    const workerRuns = async () => (await targets()).some((target) => target.type === "service_worker" && target.browserContextId === browserContextId);
 
     /** A violation as this tab's page reports it, through its listener. */
     const reportedByPage = (message: Message) => message.sessionId === sessionId && message.method === "Runtime.bindingCalled" && message.params?.name === BINDING;
@@ -937,7 +951,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         await send("Page.addScriptToEvaluateOnNewDocument", { source: APP_WINDOW });
       },
 
-      besideIt: () => tabIn(browserContextId),
+      besideIt: ({ behind = false } = {}) => tabIn(browserContextId, behind),
 
       async bringToFront() {
         await send("Page.bringToFront");
@@ -948,6 +962,18 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         // target="_blank" opens it without one.
         const tab = await targetWhen("tab opened from this one", (target) => target.type === "page" && target.browserContextId === browserContextId && !attached.has(target.targetId));
         return attach(tab.targetId, browserContextId);
+      },
+
+      workerRuns,
+
+      async stopWorkers() {
+        await send("ServiceWorker.enable");
+        await send("ServiceWorker.stopAllWorkers");
+        const deadline = Date.now() + TARGET_MS;
+        while (await workerRuns()) {
+          if (Date.now() > deadline) throw new Error(`A service worker still ran ${TARGET_MS / 1000} seconds after Chrome was asked to stop them all.`);
+          await sleep(POLL_MS);
+        }
       },
 
       async setWorkerOffline(offline) {

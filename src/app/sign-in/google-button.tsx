@@ -1,4 +1,5 @@
 import { Google_Sans } from "next/font/google";
+import type { MouseEvent, Ref } from "react";
 
 import { FOCUS, PRESS } from "@/components/button";
 import { googleStartPath } from "@/lib/auth/google";
@@ -33,11 +34,13 @@ const LOOK =
 /**
  * A plain link, never a form: a link and two redirects need nothing from
  * the content security policy (src/app/sign-in/google/route.ts). `next` is
- * the page's own, checked again by the start step.
+ * the page's own, checked again by the start step. `again`: the start step
+ * sent a press back to this page once, and the link says so, so that the next
+ * press goes through (USE-389).
  */
-export function GoogleButton({ next, onClick }: { next: string; onClick?: () => void }) {
+export function GoogleButton({ next, again = false, onClick, ref }: { next: string; again?: boolean; onClick?: (event: MouseEvent<HTMLAnchorElement>) => void; ref?: Ref<HTMLAnchorElement> }) {
   return (
-    <a href={googleStartPath(next)} onClick={onClick} className={`${LOOK} ${googleSans.variable} ${FOCUS}`}>
+    <a ref={ref} href={googleStartPath(next, again)} onClick={onClick} className={`${LOOK} ${googleSans.variable} ${FOCUS}`}>
       {/* Google's own G from its asset bundle, one file per theme, 20px at every text size. */}
       <picture className="shrink-0">
         <source media="(prefers-color-scheme: dark)" srcSet="/google-g-dark.png" />

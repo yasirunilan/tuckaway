@@ -2,12 +2,9 @@
 
 import { useEffect } from "react";
 
+import { SHARE_WORKER_SCOPE, SHARE_WORKER_URL } from "@/lib/share/ask-worker";
 import { browserCaches, pruneInbox } from "@/lib/share/inbox";
 import { watchInstallEvents } from "@/lib/share/install";
-
-/** The service worker's one address, and the only part of the app it may see. */
-export const SHARE_WORKER_URL = "/sw.js";
-export const SHARE_WORKER_SCOPE = "/share";
 
 /**
  * Registers the share target's service worker (src/lib/share/worker/, built

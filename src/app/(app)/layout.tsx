@@ -1,9 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 
+import { getUser } from "@/lib/auth/session";
+
 import { Document, documentMetadata, documentViewport } from "../document";
 import { AnswerWatch } from "./answer-watch";
+import { KeptGuard } from "./kept-guard";
 import { SaveProvider } from "./save-provider";
+import { SessionWatch } from "./session-watch";
 
 export const metadata: Metadata = documentMetadata;
 export const viewport: Viewport = documentViewport;
@@ -27,8 +31,17 @@ export const instant = false;
 
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   await connection();
+  // Not awaited: it only tells the browser whose page this is (USE-389), and
+  // the page is drawn without it. It stops nobody: each page does (above).
+  const account = getUser().then(
+    (user) => user?.id ?? null,
+    () => null,
+  );
   return (
     <Document>
+      <KeptGuard account={account} />
+      {/* Loads the page again if the session stops being this account's. */}
+      <SessionWatch account={account} />
       <SaveProvider>
         <AnswerWatch />
         {children}

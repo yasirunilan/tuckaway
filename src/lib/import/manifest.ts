@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { withStore } from "./device-store";
 import { isUnfinished, MAX_FILES, type Batch, type Entry } from "./state";
+
+export { clearAllImportRecords } from "./device-store";
 
 // The device's record of an import (USE-24), so an import interrupted by a
 // closed tab, a reload or a lost session can be carried on by choosing the
@@ -18,9 +21,6 @@ import { isUnfinished, MAX_FILES, type Batch, type Entry } from "./state";
 // decision of 6 Dec 2026; signing in again as the same account keeps it).
 
 export const RECORD_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-
-const DB_NAME = "tuckaway-imports";
-const STORE = "imports";
 
 /** What the record needs of a store. In the browser it is IndexedDB; tests pass their own. */
 export type RecordStore = {
@@ -174,59 +174,18 @@ export async function clearOtherAccounts(store: RecordStore, account: string): P
 }
 
 // ---------------------------------------------------------------------------
-// IndexedDB
+// IndexedDB (./device-store.ts)
 // ---------------------------------------------------------------------------
-
-function request<T>(call: IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    call.onsuccess = () => resolve(call.result);
-    call.onerror = () => reject(call.error);
-  });
-}
-
-function openDatabase(factory: IDBFactory): Promise<IDBDatabase> {
-  const opening = factory.open(DB_NAME, 1);
-  opening.onupgradeneeded = () => {
-    if (!opening.result.objectStoreNames.contains(STORE)) opening.result.createObjectStore(STORE, { keyPath: "importId" });
-  };
-  return request(opening);
-}
-
-async function withStore<T>(factory: IDBFactory, mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await openDatabase(factory);
-  try {
-    const transaction = db.transaction(STORE, mode);
-    const result = await request(work(transaction.objectStore(STORE)));
-    await new Promise<void>((resolve, reject) => {
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
-      transaction.onabort = () => reject(transaction.error);
-    });
-    return result;
-  } finally {
-    db.close();
-  }
-}
 
 /** The browser's IndexedDB, or null where there is none (a private window in some browsers, an old browser). */
 export function browserRecordStore(): RecordStore | null {
   if (typeof indexedDB === "undefined") return null;
-  const factory = indexedDB;
   return {
-    all: () => withStore(factory, "readonly", (store) => store.getAll()),
-    put: async (record) => void (await withStore(factory, "readwrite", (store) => store.put(record))),
-    delete: async (importId) => void (await withStore(factory, "readwrite", (store) => store.delete(importId))),
-    clear: async () => void (await withStore(factory, "readwrite", (store) => store.clear())),
+    all: () => withStore("readonly", (store) => store.getAll()),
+    put: async (record) => void (await withStore("readwrite", (store) => store.put(record))),
+    delete: async (importId) => void (await withStore("readwrite", (store) => store.delete(importId))),
+    clear: async () => void (await withStore("readwrite", (store) => store.clear())),
   };
-}
-
-/** Every import record on this device goes, whoever's. Used on "Sign out". Never throws. */
-export async function clearAllImportRecords(): Promise<void> {
-  try {
-    await browserRecordStore()?.clear();
-  } catch {
-    // Expires within 7 days, and is never shown to another account.
-  }
 }
 
 /** Every record but `account`'s goes. Never throws. */

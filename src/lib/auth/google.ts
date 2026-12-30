@@ -50,9 +50,20 @@ export const GOOGLE_NOTICES: Record<GoogleNotice, { first: string; second: strin
   },
 };
 
-/** The link that starts it, carrying where the sign-in leads (checked again by the start step). */
-export function googleStartPath(next: string): string {
-  return next === "" || next === "/" ? GOOGLE_START_PATH : `${GOOGLE_START_PATH}?next=${encodeURIComponent(next)}`;
+/**
+ * The parameter's value on the page a press was sent back to, and on its link
+ * (USE-389). It names no notice, so the page shows no line for it.
+ */
+export const GOOGLE_AGAIN = "again";
+
+/**
+ * The link that starts it, carrying where the sign-in leads (checked again by
+ * the start step). `again`: a press was already sent back here once, so the
+ * start step lets this one through (USE-389).
+ */
+export function googleStartPath(next: string, again = false): string {
+  const params = [next === "" || next === "/" ? "" : `next=${encodeURIComponent(next)}`, again ? `${GOOGLE_NOTICE_PARAM}=${GOOGLE_AGAIN}` : ""].filter(Boolean);
+  return params.length === 0 ? GOOGLE_START_PATH : `${GOOGLE_START_PATH}?${params.join("&")}`;
 }
 
 /** The notice a sign-in page address names, or null for none or any other value. */
@@ -73,8 +84,8 @@ export function noticeForCallbackError(error: string | null, errorCode: string |
   return "failed";
 }
 
-/** The sign-in page with a notice, leading back to `next` (already checked with safeNextPath). */
-export function googleNoticePath(next: string, notice: GoogleNotice): string {
+/** The sign-in page with a notice, or after a press that was sent back once, leading back to `next` (already checked with safeNextPath). */
+export function googleNoticePath(next: string, notice: GoogleNotice | typeof GOOGLE_AGAIN): string {
   const path = signInPathFor(next);
   return `${path}${path.includes("?") ? "&" : "?"}${GOOGLE_NOTICE_PARAM}=${notice}`;
 }

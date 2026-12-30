@@ -400,6 +400,16 @@ body {
   font-family: var(--font-geist-sans), system-ui, sans-serif;
 }
 
+/* A tab opened behind and never looked at draws nothing of its page while it
+   asks whether its account is still signed in here, so whoever opens it next
+   never sees the first account's items (USE-333). Nor does a page reached from
+   import, export or share, when the account changed meanwhile. Not `display:
+   none`: the page can still measure itself. src/app/(app)/session-watch.tsx
+   sets it. */
+html[data-session-unchecked] body {
+  visibility: hidden;
+}
+
 /* A change between pages (USE-310; docs/DESIGN.md, A6 moment 1). Forward,
    by a link, the next page fades in as it rises 8px while the one before
    fades out, both from the commit; the top bar stays where it is and only

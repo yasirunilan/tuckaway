@@ -27,6 +27,8 @@ export type RunDeps = {
   /** "Sign out"'s marker for this device's import records. */
   markSignedOut(now: number): void;
   clearImportRecords(): Promise<void>;
+  /** Empties what this phone keeps for the account to be saved later (USE-389). Never throws. */
+  emptyKept(): Promise<void>;
   /** A full load of `path`, replacing this page in the history. */
   leave(path: string): void;
   now(): number;
@@ -36,8 +38,8 @@ export type RunDeps = {
  * Press "Sign out everywhere" and act on the answer.
  *
  * - `ok`, and only `ok`: this device's import records go, the marker first,
- *   so a tab that is importing writes none back; then sign-in loads with the
- *   done line.
+ *   so a tab that is importing writes none back, and what this phone keeps for
+ *   the account goes too; then sign-in loads with the done line.
  * - A refusal never leads to the done line: `signed_out` stays on the sheet
  *   (the designer's recommendation over the plan's redirect: a sign-in page
  *   right after pressing reads as success while every other device is still
@@ -69,6 +71,7 @@ export async function runSignOutEverywhere(deps: RunDeps): Promise<Outcome> {
   if (result.ok) {
     deps.markSignedOut(deps.now());
     await deps.clearImportRecords();
+    await deps.emptyKept();
     deps.leave(SIGNED_OUT_EVERYWHERE_PATH);
     return "left";
   }

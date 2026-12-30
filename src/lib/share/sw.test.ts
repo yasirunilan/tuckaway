@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WARM_EVERY_MS, WARM_PATHS } from "@/lib/save/warm";
 
 import { bundleShareWorker } from "../../../scripts/build-share-worker.mjs";
+import { FakeIndexedDb } from "@/lib/import/fake-indexed-db";
+
 import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
+import { allOf, FIRST, keepFor, remember, REMEMBERED, SECOND } from "./fake-kept";
 import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
 
 // The share worker as `pnpm build` writes it to public/sw.js, built here from
@@ -25,27 +28,37 @@ type Worker = {
   fetch: ReturnType<typeof vi.fn>;
   skipWaiting: ReturnType<typeof vi.fn>;
   claim: ReturnType<typeof vi.fn>;
+  device: FakeIndexedDb;
+  /** The cookies this worker can read, by name. A browser never shows it one that script can't read. */
+  cookies: Map<string, string>;
+  readCookie: ReturnType<typeof vi.fn>;
+  subscribe: ReturnType<typeof vi.fn>;
   /** What fetch events asked to be kept running for, by `waitUntil`. */
   kept: Promise<unknown>[];
 };
 
-function loadWorker(): Worker {
-  const storage = new FakeCacheStorage();
+/** `watches`: false for a browser with no cookie watch, as Safari is. `source`: the script, `pnpm build`'s unless a test says otherwise. */
+function loadWorker({ storage = new FakeCacheStorage(), device = new FakeIndexedDb(), watches = true, source = SOURCE } = {}): Worker {
   const listeners = new Map<string, Listener>();
   // The network: the warm-ups' 204 unless a test says otherwise.
   const fetch = vi.fn(async () => new Response(null, { status: 204 }));
   const skipWaiting = vi.fn();
   const claim = vi.fn(async () => {});
+  const cookies = new Map<string, string>();
+  const readCookie = vi.fn(async (name: string) => (cookies.has(name) ? { name, value: cookies.get(name) } : null));
+  const subscribe = vi.fn(async () => {});
   const self = {
     location: new URL(`${ORIGIN}/sw.js`),
     caches: storage,
     crypto: globalThis.crypto,
     clients: { claim },
+    registration: watches ? { cookies: { subscribe } } : {},
+    ...(watches ? { cookieStore: { get: readCookie } } : {}),
     skipWaiting,
     addEventListener: (type: string, listener: Listener) => listeners.set(type, listener),
   };
-  vm.runInNewContext(SOURCE, { self, caches: storage, fetch, Response, URL, Date, console }, { filename: "sw.js" });
-  return { storage, listeners, fetch, skipWaiting, claim, kept: [] };
+  vm.runInNewContext(source, { self, caches: storage, indexedDB: device, fetch, Response, URL, Date, console }, { filename: "sw.js" });
+  return { storage, listeners, fetch, skipWaiting, claim, device, cookies, readCookie, subscribe, kept: [] };
 }
 
 /** A navigation as the browser hands it to the worker. Request cannot be built with mode "navigate". */
@@ -67,11 +80,14 @@ function form(fields: Record<string, string | Blob | (string | Blob)[]>): FormDa
   return data;
 }
 
-async function activate(worker: Worker): Promise<void> {
-  let done: Promise<unknown> = Promise.resolve();
-  worker.listeners.get("activate")!({ waitUntil: (value: Promise<unknown>) => (done = value) });
-  await done;
+/** Dispatches an event the worker is kept running for, and resolves once all it asked for is done. */
+async function run(worker: Worker, type: string, event: Record<string, unknown> = {}): Promise<void> {
+  const kept: Promise<unknown>[] = [];
+  worker.listeners.get(type)!({ ...event, waitUntil: (value: Promise<unknown>) => kept.push(value) });
+  await Promise.all(kept);
 }
+
+const activate = (worker: Worker) => run(worker, "activate");
 
 async function share(worker: Worker, fields: Record<string, string | Blob | (string | Blob)[]>) {
   const reply = await dispatch(worker, navigation(`${ORIGIN}/share-target`, "POST", form(fields)));
@@ -471,38 +487,275 @@ describe("the share page, passed on", () => {
   });
 });
 
+// USE-389. The rules themselves are in store.test.ts.
+describe("a sign-out", () => {
+  const ENDED = "__Host-tuckaway-session-ended";
+  const DELETED = "__Host-tuckaway-account-deleted";
+  const PAGE = { type: "window", url: `${ORIGIN}/settings` };
+
+  /** What is kept for two accounts, the first signed in here, and one import record. */
+  async function keepSome(on = worker) {
+    const cache = await on.storage.open(SHARE_CACHE);
+    const first = await keepFor(cache, FIRST, NOW);
+    const second = await keepFor(cache, SECOND, NOW);
+    await remember(cache, FIRST);
+    on.device.imports.set("made-up", { importId: "made-up" });
+    return { cache, first, second, all: [REMEMBERED, ...allOf(first), ...allOf(second)].sort(), left: allOf(second).sort() };
+  }
+
+  async function send(data: unknown, { source = PAGE, on = worker }: { source?: unknown; on?: Worker } = {}) {
+    const answers: unknown[] = [];
+    await run(on, "message", { data, source, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] });
+    return answers;
+  }
+
+  async function setCookie(name: string, value: string, on = worker) {
+    on.cookies.set(name, value);
+    await run(on, "cookiechange", { changed: [{ name, value }], deleted: [] });
+  }
+
+  it("that a page tells of empties the account and this device's import records, and is answered once that is done", async () => {
+    const { cache, left } = await keepSome();
+    expect(await send({ type: "empty", account: FIRST, over: true })).toEqual([true]);
+    expect(cache.paths()).toEqual(left);
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it.each([
+    [ENDED, "out"],
+    [ENDED, "1"],
+    [ENDED, "stopped"],
+    [DELETED, "1"],
+    [DELETED, "unconfirmed"],
+  ])("empties both with no page at all, when a reply sets %s=%s", async (name, value) => {
+    const { cache, left } = await keepSome();
+    await setCookie(name, value);
+    expect(cache.paths()).toEqual(left);
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("empties both in a worker the browser had stopped and starts for the cookie", async () => {
+    const { cache, left } = await keepSome();
+    const started = loadWorker({ storage: worker.storage, device: worker.device });
+    await setCookie(ENDED, "out", started);
+    expect(cache.paths()).toEqual(left);
+    expect(started.device.imports.size).toBe(0);
+  });
+
+  // Two accounts' things are kept, and nothing says whose session it was.
+  it.each([
+    [ENDED, "out"],
+    [ENDED, "stopped"],
+    [DELETED, "1"],
+    [DELETED, "unconfirmed"],
+  ])("with no account remembered, empties everyone's when %s=%s says it is over for certain, and leaves the records that name an account", async (name, value) => {
+    const { cache, first, second } = await keepSome();
+    await keepFor(cache, null, NOW);
+    await cache.delete(REMEMBERED);
+    await setCookie(name, value);
+    expect(cache.paths()).toEqual([first.record, second.record].sort());
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("with no account remembered, empties no one's when the session ended from elsewhere, only what names no account and the import records", async () => {
+    const { cache, all } = await keepSome();
+    await keepFor(cache, null, NOW);
+    await cache.delete(REMEMBERED);
+    await setCookie(ENDED, "1");
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("that a page tells of goes by the page's word on whether it is certain", async () => {
+    const { cache, first, second, all } = await keepSome();
+    await cache.delete(REMEMBERED);
+    expect(await send({ type: "empty", account: null, over: false })).toEqual([true]);
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+    expect(await send({ type: "empty", account: null, over: true })).toEqual([true]);
+    expect(cache.paths()).toEqual([first.record, second.record].sort());
+  });
+
+  it("still clears the import records when the shares can't be read, and leaves the page unanswered", async () => {
+    await keepSome();
+    vi.spyOn(worker.storage, "open").mockRejectedValue(new Error("made up"));
+    const answers: unknown[] = [];
+    await expect(run(worker, "message", { data: { type: "empty", account: null, over: true }, source: PAGE, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] })).rejects.toThrow("made up");
+    expect(answers).toEqual([]);
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it.each([
+    ["another cookie", "tuckaway-session-ended", "out"],
+    ["another cookie of this site", "__Host-tuckaway-list-look", "1"],
+    ["another value", ENDED, "0"],
+    ["the other cookie's value", DELETED, "out"],
+  ])("isn't %s", async (_what, name, value) => {
+    const { cache, all } = await keepSome();
+    await setCookie(name, value);
+    expect(cache.paths()).toEqual(all);
+    expect(worker.device.imports.size).toBe(1);
+    expect(worker.readCookie).not.toHaveBeenCalled();
+  });
+
+  it("isn't a cookie that is deleted, or that is gone again by its turn: a session has started since, or the sign-in page did this already", async () => {
+    const { cache, all } = await keepSome();
+    await run(worker, "cookiechange", { changed: [], deleted: [{ name: ENDED }] });
+    await run(worker, "cookiechange", { changed: [{ name: ENDED, value: "out" }], deleted: [] });
+    expect(cache.paths()).toEqual(all);
+    expect(worker.device.imports.size).toBe(1);
+  });
+
+  it.each([
+    ["a page of another site", { type: "window", url: "https://evil.example/settings" }],
+    ["a site whose address starts as this one's", { type: "window", url: `${ORIGIN}.evil.example/` }],
+    ["another port of this host", { type: "window", url: "http://localhost:30001/" }],
+    ["another worker", { type: "worker", url: `${ORIGIN}/x.js` }],
+    ["no page", null],
+  ])("isn't a message from %s", async (_what, source) => {
+    const { cache, all } = await keepSome();
+    for (const data of [{ type: "empty", account: FIRST, over: true }, { type: "empty", account: null, over: true }, { type: "account", account: SECOND }, { type: "forget" }]) expect(await send(data, { source })).toEqual([]);
+    expect(cache.paths()).toEqual(all);
+    expect(worker.device.imports.size).toBe(1);
+  });
+
+  it("isn't a message in any other form (messages.test.ts lists them)", async () => {
+    const { cache, all } = await keepSome();
+    expect(await send({ type: "empty" })).toEqual([]);
+    expect(await send({ type: "empty", account: FIRST })).toEqual([]);
+    expect(await send("empty")).toEqual([]);
+    expect(cache.paths()).toEqual(all);
+  });
+
+  it("keeps everything when the same person signs in again, also when the reply finds the session ended", async () => {
+    const { cache, all } = await keepSome();
+    expect(await send({ type: "forget" })).toEqual([true]);
+    await setCookie(ENDED, "1");
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+  });
+
+  it("of another account that signs in is caught up on: only the first's records stay, and no import record goes", async () => {
+    const { cache, first, second } = await keepSome();
+    expect(await send({ type: "account", account: SECOND })).toEqual([true]);
+    expect(cache.paths()).toEqual([first.record, ...allOf(second)].sort());
+    expect(worker.device.imports.size).toBe(1);
+  });
+
+  it("does one thing at a time, in the order asked", async () => {
+    const { cache } = await keepSome();
+    const [, answered] = await Promise.all([send({ type: "forget" }), send({ type: "empty", account: null, over: false })]);
+    // The first was done before the second looked: nobody was remembered by then.
+    expect(answered).toEqual([true]);
+    expect(cache.paths()).toHaveLength(8);
+  });
+
+  // "Sign in again", and a sign-out that is heard of while the phone still forgets who was signed in.
+  it.each<[string, () => Promise<unknown>]>([
+    ["a page's message", () => send({ type: "empty", account: null, over: false })],
+    ["a cookie", () => setCookie(ENDED, "1")],
+  ])("starts nothing for %s before it is done with what was asked first", async (_what, ask) => {
+    const { cache, all } = await keepSome();
+    let done = () => {};
+    const held = new Promise<void>((resolve) => (done = resolve));
+    const remove = cache.delete.bind(cache);
+    const deletes = vi.spyOn(cache, "delete").mockImplementationOnce(async (key) => held.then(() => remove(key)));
+    const reads = [vi.spyOn(cache, "match"), vi.spyOn(cache, "keys"), worker.readCookie];
+    const first = send({ type: "forget" });
+    const second = ask();
+    await vi.waitFor(() => expect(deletes).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(deletes).toHaveBeenCalledTimes(1);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    done();
+    await Promise.all([first, second]);
+    // What is kept waited for the same person, because by then no account was remembered.
+    expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
+    expect(worker.device.imports.size).toBe(0);
+  });
+
+  it("makes no store where there is none", async () => {
+    await send({ type: "empty", account: FIRST, over: true });
+    await send({ type: "account", account: FIRST });
+    await send({ type: "forget" });
+    await setCookie(ENDED, "out");
+    expect(await worker.storage.keys()).toEqual([]);
+  });
+
+  it("asks the browser for the two cookies by name, at every activation, and works on without a cookie watch", async () => {
+    await activate(worker);
+    expect(worker.subscribe.mock.calls).toEqual([[[{ name: ENDED }, { name: DELETED }]]]);
+    worker.subscribe.mockRejectedValue(new Error("made up"));
+    await expect(activate(worker)).resolves.toBeUndefined();
+    await expect(activate(loadWorker({ watches: false }))).resolves.toBeUndefined();
+  });
+
+  it("sends nothing anywhere", async () => {
+    await keepSome();
+    await send({ type: "empty", account: FIRST, over: true });
+    await setCookie(ENDED, "out");
+    expect(worker.fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe("the script that is built", () => {
   it("is made of these modules and nothing else: no package, no server code and none of a page's", () => {
     expect([...MODULES].sort()).toEqual([
+      "src/lib/auth/marker-cookies.ts",
+      "src/lib/import/device-store.ts",
       "src/lib/save/warm.ts",
+      "src/lib/security/cookie-mode.ts",
       "src/lib/security/headers.ts",
+      "src/lib/share/messages.ts",
       "src/lib/share/store.ts",
+      "src/lib/share/worker/emptying.ts",
       "src/lib/share/worker/entry.ts",
       "src/lib/share/worker/index.ts",
       "src/lib/share/worker/offline-page.ts",
+      "src/lib/share/worker/queue.ts",
       "src/lib/share/worker/receive.ts",
       "src/lib/share/worker/warm.ts",
     ]);
   });
 
-  it("is the same for `pnpm dev` as for `pnpm build`, so every case here holds for both", async () => {
-    expect((await bundleShareWorker("development")).code).toBe(SOURCE);
+  // The two cookies have no `__Host-` prefix under `next dev` (src/lib/security/cookie-mode.ts).
+  it("is the same for `pnpm dev` as for `pnpm build` but for the cookies' prefix, so every case here holds for both", async () => {
+    const lines = (code: string) => code.split("\n");
+    const built = lines(SOURCE);
+    const { code } = await bundleShareWorker("development");
+    const dev = lines(code);
+    expect(dev).toHaveLength(built.length);
+    const changed = dev.flatMap((line, at) => (line === built[at] ? [] : [[line, built[at]]]));
+    expect(changed).toHaveLength(3);
+    for (const [line, was] of changed) {
+      expect(was).toMatch(/hostCookieName\(\w+, true\)|\(secure = true\)/);
+      expect(line).toBe(was.replace("true", "false"));
+    }
+    const names = async (source: string) => {
+      const worker = loadWorker({ source });
+      await activate(worker);
+      return worker.subscribe.mock.calls;
+    };
+    expect(await names(SOURCE)).toEqual([[[{ name: "__Host-tuckaway-session-ended" }, { name: "__Host-tuckaway-account-deleted" }]]]);
+    expect(await names(code)).toEqual([[[{ name: "tuckaway-session-ended" }, { name: "tuckaway-account-deleted" }]]]);
   });
 
   it("is not built without a mode", async () => {
     await expect(bundleShareWorker(undefined)).rejects.toThrow("production or development");
   });
 
-  it("is strict, loads no other script and reads no cookie", () => {
+  it("is strict, loads no other script, and reads no cookie but the two it asks for by name", async () => {
     expect(SOURCE).toMatch(/^\/\/[^\n]*\n"use strict";/);
     expect(SOURCE).not.toMatch(/\bimportScripts\b|\bimport\s*\(|^\s*import\s/m);
-    expect(SOURCE).not.toMatch(/document\.cookie|cookieStore|headers\.get\(["']cookie/i);
+    expect(SOURCE).not.toMatch(/headers\.get\(["']cookie/i);
+    expect(SOURCE.match(/cookieStore\W+\w+/g)).toEqual(["cookieStore?.get"]);
+    expect(SOURCE).not.toContain("auth-token");
+    // A page's, in what is bundled of marker-cookies.ts, would throw here.
+    expect(SOURCE).not.toContain("document.cookie");
     // What a worker doesn't have, and the build has to replace.
     expect(SOURCE).not.toMatch(/\bprocess\b|\brequire\(/);
   });
 
-  it("answers three events: its installation, its activation and a navigation", () => {
-    expect([...worker.listeners.keys()].sort()).toEqual(["activate", "fetch", "install"]);
+  it("answers five events: its installation, its activation, a navigation, a page's message and a cookie", () => {
+    expect([...worker.listeners.keys()].sort()).toEqual(["activate", "cookiechange", "fetch", "install", "message"]);
   });
 
   it("keeps a share for ten minutes, or dated up to a minute ahead, at most three of them, and starts a function at most once a minute", () => {

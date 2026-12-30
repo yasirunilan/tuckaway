@@ -185,37 +185,49 @@ describe("takeSignInNotice", () => {
     return { replaced, doc };
   }
 
-  it("reads once, then removes the cookie and the parameter, and keeps its answer for the rest of the document", async () => {
+  // The marker stays until this device is cleared for it: session-signal.tsx
+  // then deletes it (USE-389; marker-cookies.test.ts has the deletion).
+  it("reads once, then removes the parameter and leaves the cookie, and keeps its answer for the rest of the document", async () => {
     const { replaced, doc } = page("?next=%2F&signed_out=everywhere", `${SESSION_ENDED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("everywhere");
-    expect(takeSignInNotice()).toEqual({ notice: "everywhere", ended: true, signedOut: false });
-    // Tests run in the development mode: no prefix, so no Secure, even on an https page.
-    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(takeSignInNotice()).toEqual({ notice: "everywhere", ended: true, signedOut: false, deleted: false });
+    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=1`);
     expect(replaced).toEqual(["/sign-in?next=%2F"]);
-    // A later read in the same document gets the first answer.
+    // A later read in the same document gets the first answer, also once the cookie is gone.
+    doc.cookie = "";
     expect(signInNoticeOnce()).toBe("everywhere");
+    expect(takeSignInNotice().ended).toBe(true);
   });
 
   // USE-119: shown once, then gone from the address with next kept; the
   // ended marker still counts for the device, though its line is not shown.
   it("takes a Google notice once, removes it from the address, and still reports the ended marker", async () => {
-    const { replaced, doc } = page("?next=%2Fsettings&google=failed", `${SESSION_ENDED_COOKIE}=1`);
+    const { replaced } = page("?next=%2Fsettings&google=failed", `${SESSION_ENDED_COOKIE}=1`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("failed");
-    expect(takeSignInNotice()).toEqual({ notice: "failed", ended: true, signedOut: false });
+    expect(takeSignInNotice()).toEqual({ notice: "failed", ended: true, signedOut: false, deleted: false });
     expect(replaced).toEqual(["/sign-in?next=%2Fsettings"]);
-    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
     expect(signInNoticeOnce()).toBe("failed");
   });
 
-  // USE-105: the deleted line, read once, and the cookie gone so a reload shows the plain page.
-  it("takes the deleted marker once and deletes it", async () => {
-    const { doc } = page("", `${ACCOUNT_DELETED_COOKIE}=1`);
+  // USE-389: a press that the start step of "Continue with Google" sent back.
+  it("removes google=again from the address too, and shows no line for it", async () => {
+    const { replaced } = page("?next=%2Fsettings&google=again", `${SESSION_ENDED_COOKIE}=out`);
+    const { takeSignInNotice } = await import("./ended-marker");
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: true, deleted: false });
+    expect(replaced).toEqual(["/sign-in?next=%2Fsettings"]);
+  });
+
+  // USE-105: the deleted line, read once. Either value is a deletion to clear this device for (USE-389).
+  it.each([
+    ["1", "deleted"],
+    ["unconfirmed", "maybe_deleted"],
+  ])("takes the deleted marker's value %s once, and reports it", async (value, line) => {
+    page("", `${ACCOUNT_DELETED_COOKIE}=${value}`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
-    expect(signInNoticeOnce()).toBe("deleted");
-    expect(takeSignInNotice()).toEqual({ notice: "deleted", ended: false, signedOut: false });
-    expect(doc.cookie).toBe(`${ACCOUNT_DELETED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(signInNoticeOnce()).toBe(line);
+    expect(takeSignInNotice()).toEqual({ notice: line, ended: false, signedOut: false, deleted: true });
   });
 
   it("is set by the delete page after a lost reply as the unconfirmed value, for ten minutes", async () => {
@@ -226,13 +238,12 @@ describe("takeSignInNotice", () => {
   });
 
   // USE-265: the stopped value is the ended marker too, so this device's
-  // import records go, and the cookie is deleted the same way.
-  it("takes the stopped marker once: the stopped line, the ended marker reported, and the cookie deleted", async () => {
-    const { replaced, doc } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=stopped`);
+  // import records go.
+  it("takes the stopped marker once: the stopped line, and the ended marker reported", async () => {
+    const { replaced } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=stopped`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBe("stopped");
-    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true, signedOut: false });
-    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true, signedOut: false, deleted: false });
     expect(replaced).toEqual([]);
     expect(signInNoticeOnce()).toBe("stopped");
   });
@@ -240,53 +251,36 @@ describe("takeSignInNotice", () => {
   it("reports no ended marker, and no line, for a marker of any other value", async () => {
     page("", `${SESSION_ENDED_COOKIE}=other`);
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false });
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false, deleted: false });
   });
 
   it("reports no ended marker when there is none", async () => {
     page("?google=cancelled", "");
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: "cancelled", ended: false, signedOut: false });
+    expect(takeSignInNotice()).toEqual({ notice: "cancelled", ended: false, signedOut: false, deleted: false });
   });
 
   it("leaves the address alone when it has no marker", async () => {
     const { replaced } = page("?next=%2Fsettings", `${SESSION_ENDED_COOKIE}=1`);
     const { takeSignInNotice } = await import("./ended-marker");
-    expect(takeSignInNotice()).toEqual({ notice: "ended", ended: true, signedOut: false });
+    expect(takeSignInNotice()).toEqual({ notice: "ended", ended: true, signedOut: false, deleted: false });
     expect(replaced).toEqual([]);
   });
 
-  // Secure follows the mode, not the page's scheme: a `__Host-` deletion
-  // without it is refused, and the name and its attributes must not disagree.
-  it.each(["https:", "http:"])("in production, deletes the __Host- marker with Secure on an %s page", async (protocol) => {
-    const { doc } = page("", "__Host-tuckaway-session-ended=1", protocol);
-    const { takeSignInNotice } = await markerIn("production");
-    expect(takeSignInNotice().notice).toBe("ended");
-    expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
-  });
-
-  it("in production, deletes the __Host- marker's stopped value the same way", async () => {
-    const { doc } = page("", "__Host-tuckaway-session-ended=stopped");
-    const { takeSignInNotice } = await markerIn("production");
-    expect(takeSignInNotice()).toEqual({ notice: "stopped", ended: true, signedOut: false });
-    expect(doc.cookie).toBe("__Host-tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax; Secure");
-  });
-
-  it("in development, deletes the plain marker without Secure", async () => {
-    const { doc } = page("", "tuckaway-session-ended=1", "http:");
-    const { takeSignInNotice } = await markerIn("development");
-    expect(takeSignInNotice().notice).toBe("ended");
-    expect(doc.cookie).toBe("tuckaway-session-ended=; Path=/; Max-Age=0; SameSite=Lax");
+  it.each(["1", "stopped"])("in production, takes the __Host- marker's value %s, and not the plain name's", async (value) => {
+    page("", `__Host-tuckaway-session-ended=${value}`);
+    expect((await markerIn("production")).takeSignInNotice().ended).toBe(true);
+    page("", `tuckaway-session-ended=${value}`);
+    expect((await markerIn("production")).takeSignInNotice().ended).toBe(false);
   });
 
   // USE-162: the sign-out route's value of the same cookie. It asks for no
-  // line, is reported so the page clears the import records, and is removed.
-  it("takes the sign-out marker once, shows no line for it, and deletes it", async () => {
-    const { doc } = page("", `${SESSION_ENDED_COOKIE}=out`);
+  // line, and is reported so the page clears the import records.
+  it("takes the sign-out marker once, and shows no line for it", async () => {
+    page("", `${SESSION_ENDED_COOKIE}=out`);
     const { signInNoticeOnce, takeSignInNotice } = await import("./ended-marker");
     expect(signInNoticeOnce()).toBeNull();
-    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: true });
-    expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`);
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: true, deleted: false });
   });
 
   it("does not read any other value of the cookie as either marker", async () => {
@@ -294,7 +288,7 @@ describe("takeSignInNotice", () => {
     const { hasEndedMarker, hasSignOutMarker, takeSignInNotice } = await import("./ended-marker");
     expect(hasEndedMarker(doc.cookie)).toBe(false);
     expect(hasSignOutMarker(doc.cookie)).toBe(false);
-    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false });
+    expect(takeSignInNotice()).toEqual({ notice: null, ended: false, signedOut: false, deleted: false });
     expect(doc.cookie).toBe(`${SESSION_ENDED_COOKIE}=outx; other=out`);
   });
 });
