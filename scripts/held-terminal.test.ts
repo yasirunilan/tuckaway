@@ -132,6 +132,17 @@ describe("a held terminal", () => {
     expect(await answer("next\r")).toBe("next\r");
   });
 
+  it("takes nothing that is read before the question shows", async () => {
+    const { input, screen, terminal } = held();
+
+    const asked = terminal.ask("Question? ");
+    // Typed while the tool was busy, and read only now.
+    input.type("yes\r");
+    while (!screen.includes("Question? ")) await pause(1);
+    input.type("no\r");
+    expect(await asked).toBe("no\r");
+  });
+
   it("stops at Ctrl-C with a question open, with none, in a paste and after half a key's characters", async () => {
     for (const typed of [[CTRL_C], ["half", CTRL_C], [`${ESC}[200~half`, CTRL_C], [`${ESC}[`, CTRL_C]]) {
       const { terminal, input, screen } = held();
