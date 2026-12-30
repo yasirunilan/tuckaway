@@ -1,0 +1,12 @@
+name: Scan trial
+
+# A made-up mistake for a trial of the code scan: it doesn't say what the job
+# may do. GitHub starts such a workflow only once it is on main, and this one
+# is never merged.
+on: workflow_dispatch
+
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Nothing to do."

@@ -994,3 +994,6 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
 
   return { version, newTab, close };
 }
+
+// Made up for a trial of the code scan: scripts run this file, so it is scanned. Never merged.
+export const chromeLineSaying = (words: string) => `[...document.querySelectorAll(".trial-seven")].find((entry) => entry.textContent === ${JSON.stringify(words)})`;
