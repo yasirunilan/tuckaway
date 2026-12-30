@@ -90,7 +90,7 @@ function heldFetch() {
   vi.stubGlobal("fetch", stub);
   return {
     stub,
-    /** Answers the oldest open request, then lets the page take it in: the focus moves and "Item deleted." is read out. */
+    /** Answers the oldest open request, then lets the page take it in, such as a sheet that closes and the focus that moves. */
     async answer(response: Response) {
       const next = answers.shift();
       if (!next) throw new Error("no request is open");
@@ -98,6 +98,10 @@ function heldFetch() {
         next(response);
         await new Promise((resolve) => setTimeout(resolve, 150));
       });
+    },
+    /** Answers the oldest open request with its item deleted, then waits until "Item deleted." is read out for it, however late the page is (USE-401). */
+    async deleted() {
+      expect(await heard(() => this.release(reply({ result: "deleted", owner: OWNER })))).toContain("Item deleted.");
     },
     /** Answers the oldest open request, and leaves the page to take it in by itself, as `heard` needs. */
     release(response: Response) {
@@ -135,6 +139,14 @@ const status = () =>
     .map((region) => region.textContent)
     .filter(Boolean)
     .join("|");
+
+/** Waits until the page's status regions say `words`, however late the page is (USE-401): in turns of the page, so a busy computer takes nothing off the wait. A moment later they still do. */
+async function says(words: string) {
+  for (let turn = 0; status() !== words && turn < 300; turn += 1) await wait(10);
+  expect(status()).toBe(words);
+  await wait(50);
+  expect(status()).toBe(words);
+}
 
 /**
  * What a screen reader is given after `start`, in order: where focus goes,
@@ -235,6 +247,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -400,12 +413,11 @@ describe("after deleting from a row", () => {
     const dialog = document.querySelector("dialog")!;
     // In the task that closes the sheet: never the page, nor the closed sheet's button (USE-240).
     expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(linkTo(C));
-    await wait(150);
+    await says("Item deleted.");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([itemPath(A.id), itemPath(C.id)]);
     expect(document.activeElement).toBe(linkTo(C));
     expect(screen.getByText("Item deleted.", { selector: "span" })).toBeDefined();
-    expect(status()).toBe("Item deleted.");
     expect(deletedFor(OWNER).has(B.id)).toBe(true);
     // No page was left: the list is home's, as it was.
     expect(window.location.pathname).toBe("/");
@@ -417,11 +429,11 @@ describe("after deleting from a row", () => {
     home([A, B]);
     await user.click(deleteOf(B));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    await network.deleted();
     expect(document.activeElement).toBe(linkTo(A));
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    await network.deleted();
     const heading = screen.getByRole("heading", { name: "Save your first item" });
     expect(document.activeElement).toBe(heading);
     // The line shows above the guide, and is read out again for the second delete.
@@ -444,9 +456,8 @@ describe("after deleting from a row", () => {
     await user.click(screen.getByRole("button", { name: "Delete" }));
     expect(network.stub.mock.calls[1][0]).toBe(`/api/items/${A.id}`);
     expect(await focusWhenClosed(dialog, () => network.release(reply({ result: "deleted", owner: OWNER })))).toBe(homeHeading());
-    await wait(150);
     // Search's count stays as it was, and still true: the deleted row was never one of its matches.
-    expect(status()).toBe("Item deleted.|2 matches");
+    await says("Item deleted.|2 matches");
   });
 
   it("in search results, focuses home's heading when the row left the screen while the sheet was open: another search settled behind it (USE-356)", async () => {
@@ -489,15 +500,21 @@ describe("after deleting from a row", () => {
     home([A, B, C]);
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    await network.deleted();
     expect(status()).toBe("Item deleted.");
     await user.click(deleteOf(B));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    const next = network.answer(reply({ result: "deleted", owner: OWNER }));
+    // From here the app's waits end only as the test moves the clock on, so a
+    // busy computer can't run one out before it is looked at (USE-401).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    network.release(reply({ result: "deleted", owner: OWNER }));
     // Emptied first, then filled a moment later, so a screen reader reads it once more.
-    await act(async () => await new Promise((resolve) => setTimeout(resolve, 20)));
+    for (let turn = 0; status() !== "" && turn < 300; turn += 1) await later(10);
     expect(status()).toBe("");
-    await next;
+    await later(20);
+    expect(status()).toBe("");
+    for (let turn = 0; status() === "" && turn < 300; turn += 1) await later(10);
     expect(status()).toBe("Item deleted.");
   });
 
@@ -576,14 +593,14 @@ describe("after deleting from a row", () => {
     expect(screen.getByRole("heading", { name: "2 matches" })).toBeDefined();
     await user.click(deleteOf(A));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    await network.deleted();
     expect(screen.getByRole("heading", { name: "1 match" })).toBeDefined();
     // Search's status is emptied, so it never holds a count the line no longer shows.
     expect(status()).toBe("Item deleted.");
     expect(document.activeElement).toBe(linkTo(B));
     await user.click(deleteOf(B));
     await user.click(screen.getByRole("button", { name: "Delete" }));
-    await network.answer(reply({ result: "deleted", owner: OWNER }));
+    await network.deleted();
     const none = screen.getByRole("heading", { name: "No matches" });
     expect(document.activeElement).toBe(none);
     expect(status()).toBe("Item deleted.");
