@@ -92,9 +92,9 @@ function rowLinks(which = shown): HTMLAnchorElement[] {
   return [...document.querySelectorAll<HTMLAnchorElement>("main li a[href^='/items/']")].filter(which);
 }
 
-/** Home's heading, as for any control that had focus and is gone (USE-188). Moving focus into the search box could raise the phone's keyboard. */
-function focusHomeHeading() {
-  [...document.querySelectorAll<HTMLElement>(`main [${HOME_HEADING}]`)].find(shown)?.focus({ preventScroll: true });
+/** Home's heading, as for any control that had focus and is gone (USE-188), or the one with `mark`. Moving focus into the search box could raise the phone's keyboard. */
+export function focusHomeHeading(mark: typeof HOME_HEADING | typeof RETURN_FOCUS_FALLBACK = HOME_HEADING) {
+  [...document.querySelectorAll<HTMLElement>(`main [${mark}]`)].find(shown)?.focus({ preventScroll: true });
 }
 
 /** The row Delete of `id` on screen, if its row is still there. */

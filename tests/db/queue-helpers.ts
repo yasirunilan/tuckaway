@@ -150,7 +150,7 @@ export async function completeIn(tx: postgres.Sql | postgres.TransactionSql, arg
     select public.complete_enrich_job(
       p_job_id => ${args.p_job_id}, p_user_id => ${args.p_user_id}, p_lock_token => ${args.p_lock_token}, p_store_content => ${args.p_store_content},
       p_title_sealed => ${bytes(args.p_title_sealed)}, p_summary_sealed => ${bytes(args.p_summary_sealed)}, p_item_type_sealed => ${bytes(args.p_item_type_sealed)},
-      p_tags_sealed => ${bytes(args.p_tags_sealed)}, p_extracted_text_sealed => null, p_final_url_sealed => null, p_model => ${args.p_model},
+      p_tags_sealed => ${bytes(args.p_tags_sealed)}, p_extracted_text_sealed => ${bytes(args.p_extracted_text_sealed)}, p_final_url_sealed => null, p_model => ${args.p_model},
       p_own_words => ${args.p_own_words}::int4[], p_head_words => ${args.p_head_words}::int4[], p_text_words => ${args.p_text_words}::int4[],
       p_words_version => ${args.p_words_version}::smallint, p_owner_changed_at => null,
       p_embedding => ${args.p_embedding}::double precision[], p_embedding_model => ${args.p_embedding_model},

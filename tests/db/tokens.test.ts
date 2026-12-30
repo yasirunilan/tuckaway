@@ -460,8 +460,8 @@ describe("cross-account", () => {
     await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("id", theirs.id);
     await a.client.from("capture_tokens").update({ label: "mine now" }).eq("user_id", b.id);
-    await a.client.from("capture_tokens").delete().eq("id", theirs.id);
-    await a.client.from("capture_tokens").delete().neq("id", randomUUID());
+    expect((await a.client.from("capture_tokens").delete().eq("id", theirs.id)).error?.code).toBe("42501");
+    expect((await a.client.from("capture_tokens").delete().neq("id", randomUUID())).error?.code).toBe("42501");
 
     expect(JSON.stringify(await tokenRows(b))).toBe(before);
   });

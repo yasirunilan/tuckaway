@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { midSentence, relativeTime } from "./time";
+import { midSentence, relativeTime, whenInSentence } from "./time";
 
 const NOW = Date.parse("2026-12-05T12:00:00Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -48,6 +48,25 @@ describe("relativeTime", () => {
 
   it("gives nothing for a value that is not a time", () => {
     expect(relativeTime("<script>", NOW, "UTC")).toBe("");
+  });
+});
+
+describe("whenInSentence", () => {
+  it.each([
+    [0, "just now"],
+    [MINUTE, "1 minute ago"],
+    [2 * HOUR, "2 hours ago"],
+    [DAY, "yesterday"],
+    [3 * DAY, "3 days ago"],
+    [7 * DAY - 1, "6 days ago"],
+    [23 * DAY, "on 12 Nov"],
+  ])("%i ms ago reads as A link shared %s", (passed, text) => {
+    expect(whenInSentence(ago(passed), NOW, "UTC")).toBe(text);
+  });
+
+  it("has the year of another year, and the given time zone's day", () => {
+    expect(whenInSentence("2025-11-12T10:00:00Z", NOW, "UTC")).toBe("on 12 Nov 2025");
+    expect(whenInSentence("2026-11-12T23:30:00Z", NOW, "Asia/Colombo")).toBe("on 13 Nov");
   });
 });
 

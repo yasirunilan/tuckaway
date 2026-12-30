@@ -11,9 +11,9 @@ name: CI
 #   and the tests against a local Supabase (test:db and test:built) when a file
 #   they depend on changed.
 # - A push to main runs the secret scan only when its files are those of the
-#   merged pull request's branch, whose run checked them: a pull request is
-#   merged only when its branch contains the current main (CONTRIBUTING.md,
-#   "Merging"). Otherwise every check runs.
+#   merged pull request's branch, whose run checked them. That is so when the
+#   branch contained the current main (CONTRIBUTING.md, "Merging"). Otherwise
+#   every check runs.
 # - A check is skipped only when the plan says 'false'. When the plan cannot be
 #   made, every check runs.
 
@@ -25,8 +25,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of the one before. Each push to
+# main has a group of its own: a run there can be the only one that checked a
+# merge (CONTRIBUTING.md, "Merging"), so the next merge must not cancel it
+# (USE-414).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -115,7 +119,7 @@ jobs:
   # Every change that is not documentation only runs lint, the type check and
   # the unit and page tests here. When the plan asks for the database tests,
   # the built-app tests and the database tests run beside this job, in jobs of
-  # their own (`built-app-tests-1`, `built-app-tests-2` and `database-tests`,
+  # their own (`built-app-tests-1` to `built-app-tests-4` and `database-tests`,
   # below), and the built-app tests' jobs build the app. Otherwise this job
   # builds it. `gh pr checks` and the run page show by name which jobs ran,
   # and a job that didn't run shows as skipped. Each name is fixed text,
@@ -159,29 +163,29 @@ jobs:
       - run: pnpm build
         if: needs.secrets.outputs.database == 'false'
 
-  # USE-345: the built-app tests, in two jobs beside the code checks and the
-  # database tests, each with its part of the test files. In one job with the
-  # code checks they took it to 20 to 27 minutes of its 45 on 26 December
-  # 2026, and pnpm test:built alone took 17.5 to 20 of them, so one job of
-  # their own would still have been over 40% of the most a job may have. Each
+  # USE-345 and USE-414: the built-app tests, in four jobs beside the code
+  # checks and the database tests, each with its part of the test files. In
+  # two jobs they took 16 to 27 minutes on 30 December 2026, about twice as
+  # long as the database tests, and every pull request waited for them. Each
   # job starts a local Supabase of its own, builds the app against it and runs
   # its part: `--shard` splits the files by their recorded times
   # (tests/built-shards.mjs, CONTRIBUTING.md's "How the built-app tests are
-  # split"). They run whenever `database-tests` runs, and none of the three
+  # split"). They run whenever `database-tests` runs, and none of the five
   # waits for another.
   #
-  # The two jobs run the same steps. One install and one build serve the job's
+  # The four jobs run the same steps. One install and one build serve the job's
   # tests, and the local stack starts in the background while it installs.
   built-app-tests-1:
-    name: Built-app tests (1 of 2)
+    name: Built-app tests (1 of 4)
     needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # Under 40% of the limit: each job usually takes about 12 minutes, by the
-    # files' times in runs 51924703553 and 51930111021 (26 December 2026).
+    # Under 40% of the limit: in the split's first run (52729473104, 30 December
+    # 2026) the four jobs took 12:00 to 13:06, and 1.5 to 2 minutes of that
+    # were before the first file started.
     timeout-minutes: 40
     env:
-      BUILT_PART: 1/2
+      BUILT_PART: 1/4
     steps: &built-app-tests
       # First, so that nothing in this job holds one of the ports yet. Docker
       # binds the local stack's ports (supabase/config.toml) as it starts, in
@@ -295,14 +299,34 @@ jobs:
         if: needs.secrets.outputs.database != 'false'
 
   built-app-tests-2:
-    name: Built-app tests (2 of 2)
+    name: Built-app tests (2 of 4)
     needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      BUILT_PART: 2/2
+      BUILT_PART: 2/4
     # The same steps. Only the part differs.
+    steps: *built-app-tests
+
+  built-app-tests-3:
+    name: Built-app tests (3 of 4)
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BUILT_PART: 3/4
+    steps: *built-app-tests
+
+  built-app-tests-4:
+    name: Built-app tests (4 of 4)
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BUILT_PART: 4/4
     steps: *built-app-tests
 
   # USE-294: the database tests, on a runner of their own beside the code

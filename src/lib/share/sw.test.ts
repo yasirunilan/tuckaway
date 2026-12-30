@@ -9,7 +9,7 @@ import { bundleShareWorker } from "../../../scripts/build-share-worker.mjs";
 import { FakeIndexedDb } from "@/lib/import/fake-indexed-db";
 
 import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
-import { allOf, FIRST, keepFor, remember, REMEMBERED, SECOND } from "./fake-kept";
+import { allOf, FIRST, keepFor, keepRecord, remember, REMEMBERED, SECOND, shareId } from "./fake-kept";
 import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
 
 // The share worker as `pnpm build` writes it to public/sw.js, built here from
@@ -359,6 +359,21 @@ describe("a share kept to be saved later", () => {
   });
 });
 
+// USE-402.
+describe("the record of a share that was kept", () => {
+  it("goes when the worker takes over or at a share, once the time it is kept until has come", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    const longAgo = NOW - 30 * 24 * 60 * 60 * 1000;
+    await keepRecord(cache, 1, FIRST, NOW, { until: NOW });
+    await keepRecord(cache, 2, FIRST, longAgo, { until: NOW + 1 });
+    await activate(worker);
+    expect(cache.paths()).toEqual([`/share/record/${shareId(2)}`]);
+    vi.setSystemTime(NOW + 1);
+    const { id } = await share(worker, { text: "a" });
+    expect(cache.paths()).toEqual([metaKey(id)]);
+  });
+});
+
 // Added on home and not saved yet, in the same cache (USE-374, planned).
 describe("an item from home that waits to be saved", () => {
   const home = (name: string) => `/share/home/5a6c4d3f-7e91-4ba2-8fb0-2e3f4a5b6c7d/${name}`;
@@ -693,6 +708,45 @@ describe("a sign-out", () => {
     await send({ type: "empty", account: FIRST, over: true });
     await setCookie(ENDED, "out");
     expect(worker.fetch).not.toHaveBeenCalled();
+  });
+});
+
+// USE-402. The rule itself is in store.test.ts.
+describe("a line that is dismissed on home", () => {
+  const PAGE = { type: "window", url: `${ORIGIN}/` };
+  const record = async (cache: FakeCache, n: number) => (await cache.match(`/share/record/${shareId(n)}`))?.json();
+
+  async function send(data: unknown, source: unknown = PAGE) {
+    const answers: unknown[] = [];
+    await run(worker, "message", { data, source, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] });
+    return answers;
+  }
+
+  it("is marked in that share's record alone, and the page is answered once that is done", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await keepRecord(cache, 1, FIRST, NOW);
+    await keepRecord(cache, 2, FIRST, NOW);
+    expect(await send({ type: "dismiss", id: shareId(1) })).toEqual([true]);
+    expect(await record(cache, 1)).toMatchObject({ id: shareId(1), account: FIRST, dismissed: true });
+    expect(await record(cache, 2)).toMatchObject({ dismissed: false });
+    expect(worker.fetch).not.toHaveBeenCalled();
+  });
+
+  it("isn't written back once a sign-out asked for before it has taken the record", async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await keepRecord(cache, 1, FIRST, NOW);
+    await remember(cache, FIRST);
+    await Promise.all([send({ type: "empty", account: FIRST, over: true }), send({ type: "dismiss", id: shareId(1) })]);
+    expect(cache.paths()).toEqual([]);
+  });
+
+  it("makes no store where there is none, and isn't taken from another site", async () => {
+    await send({ type: "dismiss", id: shareId(1) });
+    expect(await worker.storage.keys()).toEqual([]);
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await keepRecord(cache, 1, FIRST, NOW);
+    expect(await send({ type: "dismiss", id: shareId(1) }, { type: "window", url: "https://example.com/" })).toEqual([]);
+    expect(await record(cache, 1)).toMatchObject({ dismissed: false });
   });
 });
 

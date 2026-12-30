@@ -198,7 +198,7 @@ async function stillKeeps(phone: Phone, account: TestUser, kept: Kept) {
 /** The record of one of `account`'s shares, which holds nothing that was shared. */
 function recordEntry(account: TestUser): Entry {
   const id = randomUUID();
-  return { key: `/share/record/${id}`, body: JSON.stringify({ id, account: account.id, kind: "note", sharedAt: Date.now(), state: "ended", cause: "refused", dismissed: false }) };
+  return { key: `/share/record/${id}`, body: JSON.stringify({ id, account: account.id, kind: "note", sharedAt: Date.now(), state: "ended", cause: "refused", until: Date.now() + 7 * 24 * 3_600_000, dismissed: false }) };
 }
 
 type Entry = { key: string; body: string; headers?: Record<string, string> };

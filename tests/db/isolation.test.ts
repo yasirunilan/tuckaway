@@ -97,7 +97,9 @@ describe("a signed-in user", () => {
 
   it("cannot revoke or delete another user's capture token", async () => {
     await a.client.from("capture_tokens").update({ revoked_at: new Date().toISOString() }).eq("id", b.tokenId);
-    await a.client.from("capture_tokens").delete().eq("id", b.tokenId);
+    // Nobody deletes a token's row through the API, their own included (USE-398).
+    for (const id of [b.tokenId, a.tokenId]) expect((await a.client.from("capture_tokens").delete().eq("id", id)).error?.code).toBe("42501");
+    expect((await admin.from("capture_tokens").select("id").eq("id", a.tokenId)).data).toEqual([{ id: a.tokenId }]);
     const check = await admin.from("capture_tokens").select("revoked_at").eq("id", b.tokenId);
     expect(check.data).toEqual([{ revoked_at: null }]);
   });

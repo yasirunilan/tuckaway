@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { completeArgs as resultArgs, completeIn, SEALED_SHAPE } from "./queue-helpers";
@@ -37,6 +37,12 @@ let a: TestUser;
 beforeAll(async () => {
   a = await createUserWithData("lock-order-alice");
   await parkQueuedJobs(a);
+});
+
+// One account does here within seconds what nobody does in a day, so each case
+// starts with nothing counted (USE-398).
+beforeEach(async () => {
+  await sql`select setval(c.oid::regclass, 1, false) from pg_class c where c.relnamespace = 'private'::regnamespace and c.relkind = 'S' and c.relname like 'write\\_pace\\_%'`;
 });
 
 afterAll(async () => {
@@ -530,6 +536,8 @@ describe("turning the setting on, against every other writer at once", () => {
                (select count(*)::int from public.jobs where user_id = ${a.id} and status = 'queued') as queued`;
       expect({ ...left }).toEqual({ pending: 0, queued: 0 });
       await sql`delete from public.items where user_id = ${a.id} and id = any (${[running.itemId, failed, imageId]}::uuid[])`;
+      // The round's batches too (USE-395): an account has at most 100 that no item names.
+      await sql`delete from public.imports where user_id = ${a.id} and id = any (${[batch, newBatch]}::uuid[])`;
     }
     console.info(`[race] setting change + ${op.name} + delete + retry + import: ${JSON.stringify(outcomes)}`);
   }, 300_000);

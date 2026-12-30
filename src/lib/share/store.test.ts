@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { FakeCache } from "./fake-caches";
-import { allOf, FIRST, keepFor, type Kept, remember, REMEMBERED, SECOND } from "./fake-kept";
-import { dropOthers, emptyAccount, forgetAccount, isAccountId, metaKey } from "./store";
+import { allOf, FIRST, keepFor, type Kept, keepRecord, keepShare, remember, REMEMBERED, SECOND, shareId } from "./fake-kept";
+import { dismissRecord, dropHeld, dropOthers, emptyAccount, forgetAccount, isAccountId, keptOf, metaKey, pruneShares, recordKey } from "./store";
 
 // What signing out and in do to what a phone keeps to be saved later
-// (USE-389). Cleaning by age and number is tested in inbox.test.ts and
-// sw.test.ts.
+// (USE-389), and what home and Settings read of it (USE-402). Cleaning by age
+// and number is tested in inbox.test.ts and sw.test.ts.
 
 const NOW = 1_800_000_000_000;
+const DAY = 24 * 60 * 60 * 1000;
 const HELD = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 
 let cache: FakeCache;
@@ -127,6 +128,88 @@ describe("a share that asks \"Save or Discard\"", () => {
     await forgetAccount(asCache());
     await emptyAccount(asCache(), null, true);
     expect(cache.paths()).toContain(metaKey(HELD));
+  });
+});
+
+// USE-402.
+describe("what is kept for an account", () => {
+  const recordsOf = async (account: string) => [...(await keptOf(asCache(), account)).records.keys()].sort();
+  const waitingFor = async (account: string) => (await keptOf(asCache(), account)).waiting;
+
+  it("is its own shares and records, and never another's or no one's", async () => {
+    await keepShare(cache, 1, FIRST, NOW);
+    await keepRecord(cache, 2, FIRST, NOW);
+    await keepRecord(cache, 3, SECOND, NOW);
+    expect(await waitingFor(FIRST)).toBe(2);
+    expect(await waitingFor(SECOND)).toBe(1);
+    expect(await recordsOf(FIRST)).toEqual([first.record, recordKey(shareId(2))].map((key) => key.replace("/share/record/", "")).sort());
+    expect(await recordsOf(SECOND)).toEqual([second.record, recordKey(shareId(3))].map((key) => key.replace("/share/record/", "")).sort());
+    const other = "c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f";
+    expect(await keptOf(asCache(), other)).toEqual({ waiting: 0, records: new Map() });
+  });
+
+  it("counts a share once, with or without a file, and none that asks \"Save or Discard\", even one that names the account", async () => {
+    await cache.put(metaKey(HELD), Response.json({ id: HELD, receivedAt: NOW, text: "a made-up share", account: FIRST }));
+    expect(await waitingFor(FIRST)).toBe(1);
+    await cache.delete(first.share[1]);
+    expect(await waitingFor(FIRST)).toBe(0);
+  });
+
+  it("is gone with a sign-out, and all but the records with another account's sign-in", async () => {
+    await dropOthers(asCache(), SECOND);
+    expect(await waitingFor(FIRST)).toBe(0);
+    expect(await recordsOf(FIRST)).toHaveLength(1);
+    await emptyAccount(asCache(), FIRST, true);
+    expect(await recordsOf(FIRST)).toEqual([]);
+    expect(await waitingFor(SECOND)).toBe(1);
+  });
+});
+
+describe("a line that is dismissed", () => {
+  it("is marked in its record, with all else as it was", async () => {
+    await keepRecord(cache, 1, FIRST, NOW, { cause: "refused" });
+    const before = await (await cache.match(recordKey(shareId(1))))!.json();
+    await cache.put(recordKey(shareId(1)), Response.json({ ...before, somethingNewer: { made: "up" } }));
+    await dismissRecord(asCache(), shareId(1));
+    expect(await (await cache.match(recordKey(shareId(1))))!.json()).toEqual({ ...before, somethingNewer: { made: "up" }, dismissed: true });
+  });
+
+  it("writes nothing where there is no record, as after a sign-out, or one that can't be read", async () => {
+    const paths = cache.paths();
+    await dismissRecord(asCache(), shareId(1));
+    expect(cache.paths()).toEqual(paths);
+    await cache.put(recordKey(shareId(1)), new Response("not JSON"));
+    await dismissRecord(asCache(), shareId(1));
+    expect(await (await cache.match(recordKey(shareId(1))))!.text()).toBe("not JSON");
+  });
+});
+
+describe("the record of a share", () => {
+  const cleanings: [string, (now: number) => Promise<void>][] = [
+    ["the cleaning at a page or a share", (now) => pruneShares(asCache(), () => now, 3, () => now)],
+    ["the clearing at the sign-in page", (now) => dropHeld(asCache(), now)],
+  ];
+
+  it.each(cleanings)("goes once the time it is kept until has come, whoever's it is, whatever it says and however old its share: %s", async (_what, clean) => {
+    const until = NOW + 6 * DAY;
+    await keepRecord(cache, 1, FIRST, NOW, { until });
+    await keepRecord(cache, 2, SECOND, NOW, { until, state: "saved", cause: null });
+    await keepRecord(cache, 3, SECOND, NOW, { until, dismissed: true });
+    await keepRecord(cache, 4, FIRST, NOW - 30 * DAY, { until });
+    await keepRecord(cache, 5, FIRST, NOW, { until: until + 1 });
+    const own = [1, 2, 3, 4, 5].map((n) => recordKey(shareId(n)));
+    await clean(until - 1);
+    expect(cache.paths()).toEqual(expect.arrayContaining(own));
+    await clean(until);
+    expect(cache.paths().filter((key) => own.includes(key))).toEqual([own[4]]);
+  });
+
+  it.each(cleanings)("stays when it says no time that this version knows: %s", async (_what, clean) => {
+    await cache.put(recordKey(shareId(1)), Response.json({ account: FIRST, made: "up" }));
+    await cache.put(recordKey(shareId(2)), Response.json({ account: FIRST, until: "tomorrow" }));
+    await cache.put(recordKey(shareId(3)), Response.json({ account: FIRST, sharedAt: NOW }));
+    await clean(NOW + 700 * DAY);
+    expect(cache.paths()).toEqual(expect.arrayContaining([1, 2, 3].map((n) => recordKey(shareId(n)))));
   });
 });
 

@@ -20,6 +20,8 @@ const db = {
 };
 
 vi.mock("@/lib/auth/caller", () => ({ checkCaller: async () => caller.result }));
+const session = { ended: false };
+vi.mock("@/lib/auth/session-live", () => ({ failedOrSignedOut: async () => (session.ended ? "signed_out" : "failed") }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => {
     db.asked += 1;
@@ -45,6 +47,7 @@ beforeEach(() => {
   db.upsert = { data: { user_id: OWNER, skip_ai_by_default: true, updated_at: AT }, error: null };
   db.read = { data: { skip_ai_by_default: false, updated_at: AT }, error: null };
   db.throws = false;
+  session.ended = false;
   db.upserted = [];
   db.asked = 0;
   errors = [];
@@ -86,6 +89,20 @@ describe("setSkipAiByDefault", () => {
     db.throws = true;
     expect(await setSkipAiByDefault(OWNER, false)).toEqual({ ok: false, error: "failed" });
     expect(errors).toEqual(["Setting change failed: 42501", "Setting change failed: unknown"]);
+  });
+});
+
+describe("setSkipAiByDefault over the pace of the account's writes (USE-398)", () => {
+  it("answers session_busy, so the page says to wait, and logs only the code", async () => {
+    db.upsert = { data: null, error: { code: "TI007", message: "too many large writes" } };
+    expect(await setSkipAiByDefault(OWNER, true)).toEqual({ ok: false, error: "session_busy" });
+    expect(errors).toEqual(["Setting change failed: TI007"]);
+  });
+
+  it("answers signed_out for a session that has ended, whatever the pace", async () => {
+    db.upsert = { data: null, error: { code: "TI007", message: "too many large writes" } };
+    session.ended = true;
+    expect(await setSkipAiByDefault(OWNER, true)).toEqual({ ok: false, error: "signed_out" });
   });
 });
 
