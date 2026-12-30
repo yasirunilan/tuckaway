@@ -64,6 +64,12 @@ async function draw(props: Partial<ListProps> = {}) {
   return view;
 }
 
+/** The browser shows this document: again, as it was left, or for the first time. */
+async function shown(persisted: boolean) {
+  window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
+  await settle();
+}
+
 /** The share worker tells every open page. */
 async function tell(n: number, state: ShareNews["state"], ms?: number) {
   serviceWorker.dispatchEvent(new MessageEvent("message", { data: { type: "tuckaway-share", id: shareId(n), state } }));
@@ -571,10 +577,6 @@ describe("home shown again", () => {
     for (const n of [1, 2]) await keepShare(cache, n, FIRST, NOW);
     await draw();
     const heard = listen();
-    const shown = async (persisted: boolean) => {
-      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted }));
-      await settle();
-    };
     // As it is loaded, nothing more is asked.
     await shown(false);
     expect(asked).toEqual([]);
@@ -595,6 +597,55 @@ describe("home shown again", () => {
     expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
     expect(asked).toEqual(["/api/items"]);
     expect(heard).toEqual([]);
+  });
+
+  it("by the browser itself, with nothing in it, shows the loading list and not the guide until the answer", async () => {
+    await keepShare(cache, 1, FIRST, NOW);
+    await draw({ initial: pageOf([]) });
+    expect(guide()).toBeTruthy();
+    await saveKept(cache, 1, FIRST, NOW);
+    answers.push(firstPage([item(3, shareId(1))]));
+    held = true;
+    await shown(true);
+    expect(screen.getByText("Loading your items…")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Save your first item" })).toBeNull();
+    waiting.shift()!();
+    await settle();
+    expect(screen.queryByText("Loading your items…")).toBeNull();
+    expect(titles()).toEqual(["Item 3"]);
+    expect(count()).toBeNull();
+  });
+
+  it("by the browser itself, asks at once, also while an answer from before is still to come", async () => {
+    await keepShare(cache, 1, FIRST, NOW);
+    await draw();
+    await saveKept(cache, 1, FIRST, NOW);
+    held = true;
+    await tell(1, "saved");
+    expect(asked).toHaveLength(1);
+    await shown(true);
+    expect(asked).toHaveLength(2);
+  });
+});
+
+describe("a link to home that brings a newer page while the list is read again", () => {
+  it.each<[string, () => Promise<void>]>([
+    ["for a share that was saved", () => tell(1, "saved")],
+    ["as the browser itself brought home back", () => shown(true)],
+  ])("%s: the notice goes all the same, though that answer is not drawn", async (_why, readAgain) => {
+    await keepShare(cache, 1, FIRST, NOW);
+    const view = await draw();
+    await saveKept(cache, 1, FIRST, NOW);
+    answers.push(firstPage([item(2), item(1)]));
+    held = true;
+    await readAgain();
+    expect(asked).toHaveLength(1);
+    view.rerender(home({ initial: pageOf([item(3, shareId(1)), item(2), item(1)]), serverNow: NOW + 1 }));
+    await settle();
+    waiting.shift()!();
+    await settle();
+    expect(titles()).toEqual(["Item 3", "Item 2", "Item 1"]);
+    expect(count()).toBeNull();
   });
 });
 
