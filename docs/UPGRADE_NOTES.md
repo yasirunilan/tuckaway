@@ -6,6 +6,25 @@ The health checks, the steps with a letter, such as A3, and the sections named i
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+## USE-416: an upload's check reads only the account's own folder
+
+The migration is `20261223240000_own_folder_only.sql`. It replaces two functions, `private.folder_bytes` and `private.folder_files`, which add up and count the files an account has stored. Each keeps its arguments, answer and rights, and has no grant. They now read the account's own folder alone, so the check before a picture is stored stays as fast however full the shared storage is. It changes no table, column, policy or limit, and uploads don't wait for it. Both orders work. **Merge first, then push from `main`.** There is no hurry for this one: until the push, the app works as before, so it can wait for your next push. A note below that isn't done yet keeps its own day.
+
+1. **Merge.** The team merges the pull request, and Vercel deploys it within a few minutes. No Vercel setting is needed.
+2. **Push, from `main`,** in the repository's folder on your computer, in your own Terminal, any time after the deploy. If the USE-242 note below isn't done yet, run its step 2 check first. If the USE-262 note below isn't done yet and the backup's check sent its `signInVersion` emails within the last day, as "The sign-in service's version" describes, don't push: tell the team, which reads the new release first. Otherwise run the first line, then the second:
+   ```sh
+   git fetch origin && git switch main && git pull --ff-only && pnpm install
+   pnpm exec supabase db push --remote
+   ```
+   It asks for the database password and lists the migrations to apply: `20261223240000_own_folder_only.sql`, with the USE-261 note's `20261223230000_shared_title_not_analyzed.sql` before it if that note below isn't done yet, the USE-398 note's `20261223220000_write_pace.sql` before both if that note isn't done yet either, the USE-395 note's `20261223210000_account_record_bounds.sql` before all three if that note isn't done yet either, the USE-209 note's `20261223180000_shared_title.sql` before all four if that note isn't done yet either, the USE-336 note's `20261223170000_status_requests.sql` before all five if that note isn't done yet either, the USE-262 note's `20261223150000_stop_in_deletion_order.sql` before all six if that note isn't done yet either, the USE-222 note's `20261223140000_remove_authenticator.sql` before all seven if that note isn't done yet either, the USE-301 note's `20261223130000_plain_address.sql` before all eight if that note isn't done yet either, and the USE-242 note's `20261223120000_flow_state_account_exists.sql` before all nine if that note isn't done yet either. They can all go in this one push. Then answer yes, and for each of those that was in the list, do its note's steps after the push too: steps 3 and 4 of USE-261's, step 3 of USE-398's, steps 3 and 4 of USE-395's, steps 3 and 4 of USE-209's, step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.
+   - If it lists any other migration, answer no. If that one belongs to another change that has merged and whose note you haven't done yet, do that note first, then start this one again; otherwise tell the team.
+   - If it stops with `Remote migration versions not found in local migrations directory`, or says a migration would be inserted before the last one applied, **run none of the commands it suggests**, such as `supabase migration repair` or `supabase db pull`, and never add `--include-all`. Tell the team.
+   - If it stops with anything else, tell the team.
+3. **Nothing to check** after it: the health checks stay as they are.
+4. **To undo it in practice,** nothing in the app needs it: the previous production deployment works with the new database. The migration's first lines say how to put the database back.
+
+- **What changes.** Nothing that anyone sees.
+
 ## USE-261: a link marked "don't analyze" shows the title the sharing app sent, and search finds it
 
 **Before the deploy: the privacy policy.** From this version on, Tuckaway also uses the kept title for a link marked "don't analyze". For the project's own app, the policy has said so since 30 December 2026. If you run your own copy and have a privacy policy, say there first that such a link is shown and found by that title too. Then set `TERMS_VERSION` to the later of your two pages' dates, and deploy this version.

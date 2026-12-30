@@ -473,6 +473,61 @@ describe("the number of files", () => {
     expect(Number(items_max) * 2 + 200).toBe(FILES);
   });
 
+  // USE-416: how many files the account has, and the space they use, are read
+  // from its own folder alone, whatever Postgres's figures say of the table at
+  // that moment. Each state is made on a new copy of storage's table with its
+  // indexes: 4,000 files of other accounts and 7 of this one, with the figures
+  // taken before, or never, or after.
+  type Probe = { others: (n: number, bucket?: string) => Promise<unknown>; own: (n: number) => Promise<unknown>; empty: () => Promise<unknown>; figures: () => Promise<unknown>; fill: () => Promise<unknown> };
+  const FIGURES: Record<string, (probe: Probe) => Promise<unknown>> = {
+    "nothing yet": ({ fill }) => fill(),
+    "no rows": async ({ others, empty, figures, fill }) => [await others(300), await empty(), await figures(), await fill()],
+    "one file": async ({ others, figures, fill }) => [await others(1), await figures(), await fill()],
+    "only another bucket's files": async ({ others, figures, empty, fill }) => [await others(300, "other"), await figures(), await empty(), await fill()],
+    "mostly another bucket's files": async ({ others, figures, fill }) => [await others(5000, "other"), await others(1), await figures(), await fill()],
+    "the account's full folder, emptied since": async ({ own, figures, empty, fill }) => [await own(FILES), await figures(), await empty(), await fill()],
+    "what is there now": async ({ fill, figures }) => [await fill(), await figures()],
+  };
+
+  describe.each(["folder_bytes", "folder_files"])("private.%s reads only the account's own folder", (name) => {
+    it.each(Object.entries(FIGURES))("when the figures say: %s", async (_state, make) => {
+      // The function's own query and settings, taken from the catalog so this
+      // cannot drift from them.
+      const [{ source, config }] = await sql<{ source: string; config: string[] }[]>`select prosrc as source, proconfig::text[] as config from pg_proc where oid = ${`private.${name}(uuid, text)`}::regprocedure`;
+      expect(source.match(/storage\.objects/g)).toHaveLength(1);
+      const query = source.replace("storage.objects", "pg_temp.files_probe");
+      const prepared = `folder_probe_${randomUUID().replaceAll("-", "")}`;
+      class RolledBack {
+        constructor(readonly plans: Record<string, string>) {}
+      }
+      const outcome = await sql
+        .begin(async (tx) => {
+          await tx`create temporary table files_probe (like storage.objects including defaults including indexes) on commit drop`;
+          const others = (n: number, bucket = "items") => tx`insert into files_probe (bucket_id, name) select ${bucket}, gen_random_uuid()::text || '/' || gen_random_uuid()::text || '.png' from generate_series(1, ${n})`;
+          const own = (n: number) => tx`insert into files_probe (bucket_id, name) select 'items', ${a.id} || '/' || gen_random_uuid()::text || '.png' from generate_series(1, ${n})`;
+          await make({ others, own, empty: () => tx`delete from files_probe`, figures: () => tx`analyze files_probe`, fill: async () => [await others(4000), await own(7)] });
+          for (const setting of config.filter((one) => !one.startsWith("search_path="))) await tx`select set_config(${setting.split("=")[0]}, ${setting.split("=")[1]}, true)`;
+          const planOf = async (statement: string) => (await tx.unsafe(`explain (analyze, costs off, timing off, summary off) ${statement}`)).map((row) => row["QUERY PLAN"] as string).join("\n");
+          // Postgres 17 plans the function before it knows whose folder it is,
+          // and Postgres 18 with the account's id. Both have to be right.
+          await tx`set local plan_cache_mode = force_generic_plan`;
+          await tx.unsafe(`prepare ${prepared}(uuid, text) as ${query.replaceAll("p_user_id", "$1").replaceAll("p_except", "$2")}`);
+          const without = await planOf(`execute ${prepared}('${a.id}', null)`);
+          await tx.unsafe(`deallocate ${prepared}`);
+          throw new RolledBack({ "planned without the id": without, "planned with the id": await planOf(query.replaceAll("p_user_id", `'${a.id}'::uuid`).replaceAll("p_except", "null::text")) });
+        })
+        .catch((error: unknown) => error);
+      expect(outcome).toBeInstanceOf(RolledBack);
+      for (const [how, plan] of Object.entries((outcome as RolledBack).plans)) {
+        // The folder's bounds are the index's own condition, its seven files
+        // are found, and no other account's file is read and thrown away.
+        expect(plan, how).toMatch(/Index Cond: .*name\S* >= .*name\S* < /);
+        expect(plan, how).toMatch(/Scan .*\(actual rows=7(\.0+)? loops=1\)/);
+        expect(plan, how).not.toMatch(/Seq Scan|Rows Removed by/);
+      }
+    });
+  });
+
   it("one at a time: the last one fits, and the next is refused and not kept, with a byte or with none, by the session and by the service key", async () => {
     await standAtFiles(a, FILES - 1);
     expect((await sendFile(a)).error).toBeNull();
@@ -1330,13 +1385,14 @@ describe("the functions behind the bounds", () => {
              array(select r from unnest(array['anon', 'authenticated', 'service_role', 'supabase_auth_admin']) r where has_function_privilege(r, p.oid, 'execute') order by r) as may
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
        where n.nspname in ('public', 'private')
-         and p.proname in ('create_capture_token', 'imports_before_insert', 'import_limit_lock_key', 'folder_files', 'file_limit_check', 'account_details_bounded')
+         and p.proname in ('create_capture_token', 'imports_before_insert', 'import_limit_lock_key', 'folder_bytes', 'folder_files', 'file_limit_check', 'account_details_bounded')
        order by 1`;
     const pinned = ['search_path=""'];
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { name: "private.account_details_bounded", definer: false, config: pinned, may: ["supabase_auth_admin"] },
       { name: "private.file_limit_check", definer: true, config: pinned, may: [] },
-      { name: "private.folder_files", definer: true, config: pinned, may: [] },
+      { name: "private.folder_bytes", definer: true, config: [...pinned, "enable_sort=off"], may: [] },
+      { name: "private.folder_files", definer: true, config: [...pinned, "enable_sort=off"], may: [] },
       { name: "private.import_limit_lock_key", definer: false, config: pinned, may: [] },
       { name: "private.imports_before_insert", definer: true, config: pinned, may: [] },
       { name: "public.create_capture_token", definer: false, config: pinned, may: ["service_role"] },

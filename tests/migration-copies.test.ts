@@ -384,3 +384,35 @@ describe("20261223230000_shared_title_not_analyzed.sql", () => {
     expect(code(outside).trim()).toMatch(/^comment on column public\.items\.shared_title_sealed is '(?:[^']|'')*';$/);
   });
 });
+
+// USE-416: the two counts of an account's files read them another way. What
+// they count, the bucket, the folder and the name left out, stays the same.
+describe("20261223240000_own_folder_only.sql", () => {
+  const own = migration("20261223240000_own_folder_only.sql");
+  const inOrder = [
+    [" set enable_sort = off", ""],
+    [' order by o.name collate "C" offset 0) f', ""],
+  ];
+
+  it.each([
+    ["private.folder_bytes", "20261209070000_file_limit.sql", [["object_bytes(f.metadata)", "object_bytes(o.metadata)"], ["from (select o.metadata from storage.objects o", "from storage.objects o"]]],
+    ["private.folder_files", "20261223210000_account_record_bounds.sql", [["from (select 1 from storage.objects o", "from storage.objects o"]]],
+  ])("copies %s from %s, changing only how it reads the files", (name, source, changes) => {
+    let copy = code(definition(own, name));
+    for (const [made, was] of [...changes, ...inOrder]) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration(source), name)));
+  });
+
+  it("changes nothing but the two functions, and no API role may run either", () => {
+    const statements = own.replace(/^--.*$/gm, "").replace(/\$\$[\s\S]*?\$\$/g, "").split(";").map((part) => part.trim().split("\n")[0]).filter(Boolean);
+    expect(statements).toEqual([
+      "create or replace function private.folder_bytes(p_user_id uuid, p_except text)",
+      "revoke all on function private.folder_bytes(uuid, text) from public, anon, authenticated, service_role",
+      "create or replace function private.folder_files(p_user_id uuid, p_except text)",
+      "revoke all on function private.folder_files(uuid, text) from public, anon, authenticated, service_role",
+    ]);
+  });
+});
