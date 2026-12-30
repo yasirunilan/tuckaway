@@ -391,8 +391,9 @@ function LoadedList({
   });
   // Home shown again does not show the guide before the server has
   // answered, unless the last item was deleted in this visit.
-  const skeleton = items.length === 0 && !importBacklog && asking && loaded.length === 0;
-  useReturnFocus(owner, loaded, answers, skeleton, list.turnedAway !== null);
+  const empty = items.length === 0 && !importBacklog;
+  const skeleton = empty && asking && loaded.length === 0;
+  useReturnFocus(owner, loaded, answers, skeleton, !empty || skeleton ? null : list.turnedAway ? "under a line" : "alone");
   // The user's own pause and "off" only while something waits: with nothing
   // pending there is nothing paused to explain. AI credit that has run out,
   // and the whole app's pause (USE-100), are shown to every signed-in user,
@@ -516,7 +517,7 @@ function LoadedList({
   // images still waiting to be read are not nothing: they have their row.
   // When home was turned away, the guide's line is said, and leaves focus
   // clear of the floating Save button, as the list's does (USE-303).
-  if (items.length === 0 && !importBacklog) {
+  if (empty) {
     return (
       <>
         {skeleton ? <ListSkeleton /> : <EmptyState owner={owner} guide={guide} reviewAccount={reviewAccount} turnedAway={list.turnedAway} onTurnedAwaySeen={sayTurnedAway} />}
