@@ -41,6 +41,12 @@ const SETTLE_MS = 500;
 const CONTROL_MS = 15_000;
 const CLOSE_MS = 5_000;
 const POLL_MS = 100;
+// How long a page that a wait has run out on is asked how far it has loaded.
+// One that answers at all does so in milliseconds, and the test has little
+// time left.
+const STATE_MS = 2_000;
+// The most requests a load's error names.
+const NAMED = 20;
 // How long the page check watches a page for a violation once it has loaded.
 // It is waited for, not slept through: the first report ends the watch, and
 // one that comes seconds after the page loaded is still seen (USE-200).
@@ -303,8 +309,63 @@ type TargetInfo = { targetId: string; type: string; browserContextId?: string };
 type Pending = { method: string; resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type Waiter = { match: (message: Message) => boolean; resolve: (message: Message) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 
-/** A call Chrome did not answer in time, while its pipe was still open. */
+/** A call Chrome did not answer, or an event it did not give, in time, while its pipe was still open. */
 class NoAnswer extends Error {}
+
+const REDIRECTS = [301, 302, 303, 307, 308];
+
+/** A request that hasn't ended: `answered` once Chrome has shown that its answer has begun. */
+export type OpenRequest = { url: string; type: string; sentAt: number; answered: boolean };
+
+/**
+ * The requests that haven't ended, from Chrome's network events, so that a
+ * load that never ends can name what it waited for. Kept beside the events,
+ * since nothing else reads how a request ended.
+ */
+export function openRequests() {
+  const open = new Map<string, OpenRequest & { sessionId?: string; loaderId: string }>();
+  return {
+    take({ method, sessionId, params }: Message, now: number) {
+      if (!method?.startsWith("Network.")) return;
+      const key = `${sessionId} ${text(params?.requestId)}`;
+      // A redirect sends the same request again, to its next address.
+      if (method === "Network.requestWillBeSent") open.set(key, { url: text(record(params?.request).url), type: text(params?.type), sentAt: now, answered: false, sessionId, loaderId: text(params?.loaderId) });
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") open.delete(key);
+      // Chrome gives the first event only once a script's first part is in hand, so a script that stopped early shows by the second,
+      // which comes with the headers. Of those only the status is read: a redirect's answer isn't one to the address it leads to.
+      else if (method === "Network.responseReceived" || (method === "Network.responseReceivedExtraInfo" && !REDIRECTS.includes(Number(params?.statusCode)))) {
+        const request = open.get(key);
+        if (request) request.answered = true;
+      }
+    },
+    /** Those of the load `loaderId` in the tab `sessionId`, oldest first. */
+    of: (sessionId: string, loaderId: string): OpenRequest[] => [...open.values()].filter((request) => request.sessionId === sessionId && request.loaderId === loaderId),
+  };
+}
+
+/** An address as an error may show it: its path, without the query, which can hold anything. Of one that isn't on the web, only its kind. */
+function pathOf(address: string): string {
+  if (!URL.canParse(address)) return "an unreadable address";
+  const { protocol, pathname } = new URL(address);
+  return protocol === "http:" || protocol === "https:" ? pathname : protocol;
+}
+
+const STATES = ["loading", "interactive", "complete"];
+
+/** Whether a page still answered, for the error of a wait that ran out: `state` is its `document.readyState`, or null when it gave no answer. */
+export function describeState(state: string | null): string {
+  if (state === null) return `The page gave no answer within ${STATE_MS / 1000} seconds when asked how far it had loaded.`;
+  // A page can answer with anything, and nothing of a page's content belongs in an error.
+  return STATES.includes(state) ? `The page still answered: its document.readyState was "${state}".` : "The page still answered, but not with a document.readyState.";
+}
+
+/** The requests that a load which didn't end was still waiting for. */
+export function describeOpen(open: readonly OpenRequest[], now: number): string {
+  if (open.length === 0) return "Every request it had sent had ended.";
+  const lines = open.slice(0, NAMED).map(({ url, type, sentAt, answered }) => `  ${pathOf(url)} (${type || "no type"}), open for ${((now - sentAt) / 1000).toFixed(1)} s, ${answered ? "its answer had begun" : "no answer seen"}`);
+  const more = open.length > NAMED ? [`  and ${open.length - NAMED} more`] : [];
+  return ["Requests that hadn't ended:", ...lines, ...more].join("\n");
+}
 
 /**
  * A start that failed: `reason` in this file's words or Chrome's, and the end
@@ -336,6 +397,7 @@ function connect(toChrome: Writable, fromChrome: Readable) {
   const events: Message[] = [];
   const calls = new Map<number, Pending>();
   const waiters = new Set<Waiter>();
+  const requests = openRequests();
   let nextId = 1;
   let ended: Error | null = null;
 
@@ -350,6 +412,7 @@ function connect(toChrome: Writable, fromChrome: Readable) {
       else pending.resolve(message.result ?? {});
       return;
     }
+    requests.take(message, Date.now());
     if (!message.method || !kept(message)) return;
     events.push(message);
     for (const waiter of [...waiters]) {
@@ -414,14 +477,14 @@ function connect(toChrome: Writable, fromChrome: Readable) {
         reject,
         timer: setTimeout(() => {
           waiters.delete(waiter);
-          reject(new Error(`Chrome gave no ${what} within ${ms / 1000} seconds.`));
+          reject(new NoAnswer(`Chrome gave no ${what} within ${ms / 1000} seconds.`));
         }, ms),
       };
       waiters.add(waiter);
     });
   }
 
-  return { events, call, waitFor, end };
+  return { events, requests, call, waitFor, end };
 }
 
 /**
@@ -517,6 +580,8 @@ export type LaunchOptions = {
   mouse?: boolean;
   /** How long a start waits for Chrome's first answer: CALL_MS, unless a test of the start itself sets it shorter. */
   startMs?: number;
+  /** How long a page's load, and what is waited for after it, may take: LOAD_MS, unless a test of a load that never ends sets it shorter. */
+  loadMs?: number;
 };
 
 /**
@@ -600,6 +665,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
   const temp = path.resolve(tmpdir());
   const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
   const home = path.join(profile, "home");
+  const loadMs = options.loadMs ?? LOAD_MS;
   mkdirSync(home);
   writeProfilePreferences(profile);
   const child = spawn(program, chromeArguments(profile, options.hosts, options.mouse), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
@@ -798,6 +864,12 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
       return { events, issues, exceptions };
     }
 
+    /** The page's `document.readyState`, or null when it gives no answer. */
+    const readyState = () =>
+      pipe
+        .call<{ result?: { value?: unknown } }>("Runtime.evaluate", { expression: "document.readyState", returnByValue: true }, sessionId, STATE_MS)
+        .then((reply) => text(reply.result?.value), () => null);
+
     /** Polls `expression` until it is true, for up to `ms`. */
     async function until(expression: string, ms: number, what: string, since: number) {
       const deadline = Date.now() + ms;
@@ -807,7 +879,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         if (Date.now() > deadline) {
           const reports = reportsSince(since);
           const said = [...reports.events.map(describeEvent), ...reports.issues.map(describeIssue), ...reports.exceptions].join("\n  ");
-          throw new Error(`${what} within ${ms / 1000} seconds.${said ? `\nWhat the page reported:\n  ${said}` : ""}`);
+          throw new Error(`${what} within ${ms / 1000} seconds.\n${describeState(await readyState())}${said ? `\nWhat the page reported:\n  ${said}` : ""}`);
         }
         await sleep(POLL_MS);
       }
@@ -826,7 +898,14 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         message.params?.frameId === navigation.frameId &&
         message.params?.loaderId === navigation.loaderId &&
         message.params?.name === name;
-      await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, LOAD_MS);
+      try {
+        await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, loadMs);
+      } catch (error) {
+        if (!(error instanceof NoAnswer)) throw error;
+        // Before the page is asked, which takes time when it gives no answer.
+        const open = describeOpen(pipe.requests.of(sessionId, navigation.loaderId), Date.now());
+        throw new Error(`${error.message}\n${describeState(await readyState())}\n${open}`);
+      }
       return { since, ofThisLoad, frameId: navigation.frameId, loaderId: navigation.loaderId };
     }
 
@@ -890,13 +969,13 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
 
       async load(url, condition) {
         const { since } = await navigate(url);
-        await until(condition, LOAD_MS, `${url} did not reach ${condition}`, since);
+        await until(condition, loadMs, `${url} did not reach ${condition}`, since);
       },
 
       run: (expression) => evaluate(expression, true),
 
       async waitFor(expression, what) {
-        await until(expression, LOAD_MS, what, pipe.events.length);
+        await until(expression, loadMs, what, pipe.events.length);
       },
 
       async pressTab() {

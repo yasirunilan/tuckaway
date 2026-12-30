@@ -124,14 +124,11 @@ const emptyCounters = () => sql`select setval(format('private.write_pace_%s', i)
 /** Past the limit by five minutes, so that nothing fits again while a test runs, and a token can still be revoked. */
 const standAtLimit = (user: { id: string }) => stand(user, AT_ONCE + 500);
 
-/** The room of every table a request can reach, with its indexes and long values. */
-const filesSize = async () =>
-  Number((await sql`select sum(pg_total_relation_size(c.oid))::bigint as n from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.relkind = 'r' and n.nspname in ('public', 'private', 'storage')`)[0].n);
 /**
- * The room that rows take in each of those tables, with its indexes and long
- * values. Only the main part of each: the other parts are maps of the free
- * room, which the database's own clean-up adds when it first visits a table,
- * whatever anyone sends meanwhile.
+ * The room that rows take in every table a request can reach, with its indexes
+ * and long values. Only the main part of each: the other parts are small maps,
+ * which the database's own clean-up adds when it first visits a table, whatever
+ * anyone sends meanwhile.
  */
 async function rowsSize(): Promise<Record<string, number>> {
   const rows = await sql`
@@ -147,6 +144,8 @@ async function grownSince(before: Record<string, number>): Promise<Record<string
   const grown = Object.entries(await rowsSize()).map(([name, bytes]) => [name, bytes - (before[name] ?? 0)] as const);
   return Object.fromEntries(grown.filter(([, bytes]) => bytes > 0));
 }
+/** All of it together. A table that the database's own clean-up made smaller meanwhile takes nothing off (USE-419). */
+const total = (grown: Record<string, number>) => Object.values(grown).reduce((sum, bytes) => sum + bytes, 0);
 /**
  * How many rows were ever added, changed or deleted in each of those tables,
  * by Postgres's own count. A connection hands in its count within ten seconds,
@@ -302,7 +301,7 @@ describe("every way a person can write", () => {
     const token = await tokenOf(a);
     await stand(a, 0);
     await compact();
-    const [before, taken] = [await filesSize(), await stepsOf(a)];
+    const [before, taken] = [await rowsSize(), await stepsOf(a)];
     const requests = Math.min(40, Math.ceil(1_500 / way.steps));
     const answers: string[] = [];
     // One at a time, then ten at the same moment.
@@ -310,7 +309,7 @@ describe("every way a person can write", () => {
     for (let index = 0; index < alone; index++) answers.push(await way.ask(token, index));
     while (answers.length < requests) answers.push(...(await Promise.all(many(Math.min(10, requests - answers.length), (index) => way.ask(token, answers.length + index)))));
 
-    const [grown, steps] = [(await filesSize()) - before, (await stepsOf(a)) - taken];
+    const [grown, steps] = [total(await grownSince(before)), (await stepsOf(a)) - taken];
     expect(new Set(answers)).toEqual(new Set([way.answers]));
     // The clock goes on meanwhile, by 100 steps a minute.
     expect(steps).toBeGreaterThan(requests * way.steps - 20);
@@ -344,7 +343,7 @@ describe("every way a person can write", () => {
   it("many large saves at the same moment: counted up to 6 MB, and refused from there", async () => {
     const token = await tokenOf(a);
     await compact();
-    const before = await filesSize();
+    const before = await rowsSize();
     const answers: string[] = [];
     for (let round = 0; round < 4; round++) answers.push(...(await Promise.all(many(10, () => rest(token, "POST", "items?select=id", { body: many(5, largest), prefer: "return=representation", one: true })))));
     expect(new Set(answers)).toEqual(new Set([NOT_ONE, REFUSED]));
@@ -352,7 +351,7 @@ describe("every way a person can write", () => {
     const steps = await stepsOf(a);
     expect(steps).toBeLessThanOrEqual(AT_ONCE);
     expect(steps).toBeGreaterThan(AT_ONCE - 200);
-    const grown = (await filesSize()) - before;
+    const grown = total(await grownSince(before));
     expect(grown).toBeGreaterThan(5_000_000);
     expect(grown).toBeLessThan(8_000_000);
   }, 60_000);
