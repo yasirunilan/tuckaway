@@ -97,6 +97,19 @@ describe("a token's save at one of the account's limits (USE-102)", () => {
   });
 });
 
+describe("a token's save over the pace of its owner's writes (USE-398)", () => {
+  it("answers TI007 as slow_down, with nothing from the error, and asks nothing more", async () => {
+    replies.capture_with_token = { data: null, error: { code: "TI007", message: SENTINEL, details: SENTINEL } };
+    const ctx = await open();
+    expect(await ctx!.insertItem(note)).toEqual({ outcome: "slow_down" });
+    expect(calls.map((call) => call.name)).toEqual(["verify_capture_token", "capture_with_token"]);
+  });
+
+  it("has no question about the pace: a token's file isn't held to it", async () => {
+    expect((await open())!.overWritePace).toBeUndefined();
+  });
+});
+
 describe("openTokenContext", () => {
   it("asks the database whose token the hash is, with the capture limits to count against, and becomes that user", async () => {
     const ctx = await open();

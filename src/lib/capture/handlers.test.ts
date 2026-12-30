@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AccountKeyError, ContentKeyError, newWrappedCandidate, openAccountKey, openFile, openText, sealedFromDatabase, sealText, type AccountKey } from "@/lib/crypto";
 import { RequestCountError, type RequestVerdict } from "@/lib/limits/requests";
@@ -43,6 +43,8 @@ function fakeBackend() {
   const expired = new Set<string>();
   /** Owners at one of their limits (USE-102), and what the database answers them. */
   const limits = new Map<string, LimitReached>();
+  /** Owners whose large writes are over their pace (USE-398). */
+  const overPace = new Set<string>();
   /** Each owner's space used and its limit (USE-101). Absent: nothing used. */
   const space = new Map<string, FileSpace>();
   /** What the request count answers each owner (USE-116). Absent: let in. */
@@ -109,6 +111,8 @@ function fakeBackend() {
       // The composite reference: an item may only name its owner's own import.
       if (row.import_id !== undefined && imports.get(row.import_id) !== userId) return { outcome: "unknown_import" };
       if (row.import_id !== undefined && fullImports.has(row.import_id)) return { outcome: "import_full" };
+      // The pace (USE-398), before the repeat is seen, as the trigger is.
+      if (overPace.has(userId)) return { outcome: "slow_down" };
       const existing = items.get(row.id);
       if (existing) return existing.owner === userId ? { outcome: "duplicate", skipAi: stored(existing) } : { outcome: "conflict" };
       // The account's limits (USE-102), checked after the repeat, as the AFTER trigger is.
@@ -165,6 +169,7 @@ function fakeBackend() {
     deleted,
     expired,
     limits,
+    overPace,
     space,
     verdicts,
     asked,
@@ -1301,6 +1306,74 @@ describe("the account's limits (USE-102)", () => {
     expect(response.status).toBe(429);
     expect(await response.json()).toMatchObject({ error: "daily_limit", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" });
     expect(response.headers.get("retry-after")).toBe("9000");
+  });
+});
+
+describe("the pace of an account's large writes (USE-398)", () => {
+  const SLOW_DOWN = { error: "slow_down", message: "Too many requests. Try again after the number of seconds in Retry-After.", retryAfter: 60 };
+
+  async function expectSlowDown(response: Response) {
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual(SLOW_DOWN);
+    expect(response.headers.get("retry-after")).toBe("60");
+  }
+
+  /** A context whose storage refuses every file without a reason, as storage passes on its trigger's refusal. */
+  const refusing = (overWritePace: CaptureContext["overWritePace"]): CaptureContext => ({
+    ...backend.context(USER),
+    storeFile: async () => {
+      throw new CaptureBackendError("store");
+    },
+    overWritePace,
+  });
+
+  it.each([
+    ["a link", { kind: "link", url: "https://example.com/pace", id: ID }],
+    ["a note", { kind: "note", note: "one more", id: ID }],
+    ["an image's confirm", { kind: "image", id: ID, contentType: "image/png" }],
+  ])("answers %s with the request limits' own 429, one minute, and starts no run", async (_name, body) => {
+    backend.files.set(`${USER}/${ID}.png`, { size: 70, contentType: SEALED });
+    backend.overPace.add(USER);
+    const { response, startsRun } = await handleCaptureRequest(post("/api/capture", body), deps);
+    await expectSlowDown(response);
+    expect(startsRun).toBe(false);
+    expect(backend.items.size).toBe(0);
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({ event: "capture", outcome: "slow_down" }));
+    // Nothing is left of the refusal: the same save goes through once there is room.
+    backend.overPace.clear();
+    expect((await capture(body)).status).toBe(201);
+  });
+
+  it("gives a token's request the same answer", async () => {
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(OTHER), auth: "token" as const }) };
+    backend.overPace.add(OTHER);
+    await expectSlowDown(await capture({ kind: "note", note: "from a shortcut" }, { headers: { origin: null } }));
+  });
+
+  it("answers an upload that storage refused for the pace the same way, and stores nothing", async () => {
+    deps = { ...deps, authenticate: async () => refusing(async () => true) };
+    await expectSlowDown(await upload({ contentType: "image/png", size: 10, id: ID }));
+    expect(backend.storedPaths).toEqual([]);
+    expect(lines.map((line) => JSON.parse(line))).toContainEqual(expect.objectContaining({ event: "upload_store", outcome: "slow_down" }));
+  });
+
+  it("asks about the pace only after storage has refused the file, and after room and a stored file are ruled out", async () => {
+    const overWritePace = vi.fn(async () => true);
+    deps = { ...deps, authenticate: async () => ({ ...backend.context(USER), overWritePace }) };
+    expect((await upload({ contentType: "image/png", size: 10, id: ID })).status).toBe(201);
+    // The file above is found, so the refusal of a second one isn't put down to the pace.
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 409, "upload_exists");
+    backend.space.set(USER, { used: SPACE_MAX, max: SPACE_MAX });
+    expect(await (await upload({ contentType: "image/png", size: 10, id: OTHER_ID })).json()).toMatchObject({ error: "storage_full" });
+    expect(overWritePace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the pace has room", async () => false],
+    ["the caller is a token, which can't ask", undefined],
+  ])("still answers a storage failure 500 when %s", async (_name, overWritePace) => {
+    deps = { ...deps, authenticate: async () => refusing(overWritePace) };
+    await expectRefused(await upload({ contentType: "image/png", size: 10, id: ID }), 500, "server_error");
   });
 });
 

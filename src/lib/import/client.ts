@@ -13,8 +13,12 @@ import type { Fetcher } from "@/lib/save/client";
 const TIMEOUT_MS = 15_000;
 
 export type CallError = "signed_out" | "account_changed" | "failed";
-/** Starting an import can also meet Tuckaway busy (USE-226): then nothing was made, and the images stay chosen. */
-export type StartError = CallError | "session_busy";
+/**
+ * Starting an import can also meet Tuckaway busy (USE-226), or an account that
+ * has started too many of them (USE-395): then nothing was made, and the
+ * images stay chosen.
+ */
+export type StartError = CallError | "session_busy" | "import_limit";
 
 function post(fetcher: Fetcher, path: string, body: unknown, owner: string): Promise<Response> {
   return fetcher(path, {
@@ -38,6 +42,19 @@ async function errorOf(response: Response): Promise<CallError> {
   return "failed";
 }
 
+async function startErrorOf(response: Response): Promise<StartError> {
+  if (await readSessionBusy(response)) return "session_busy";
+  if (response.status === 429) {
+    try {
+      const code = ((await response.json()) as { error?: unknown } | null)?.error;
+      if (code === "import_limit") return "import_limit";
+    } catch {
+      // Not the app's reply.
+    }
+  }
+  return errorOf(response);
+}
+
 const created = z.object({ skipAi: z.boolean() });
 
 /**
@@ -51,7 +68,7 @@ export async function createImport(fetcher: Fetcher, id: string, skipAi: boolean
     const body: Record<string, unknown> = { id };
     if (skipAi !== undefined) body.skipAi = skipAi;
     const response = await post(fetcher, "/api/imports", body, owner);
-    if (response.status !== 201 && response.status !== 200) return { ok: false, error: (await readSessionBusy(response)) ? "session_busy" : await errorOf(response) };
+    if (response.status !== 201 && response.status !== 200) return { ok: false, error: await startErrorOf(response) };
     const parsed = created.safeParse(await response.json());
     return parsed.success ? { ok: true, skipAi: parsed.data.skipAi } : { ok: false, error: "failed" };
   } catch {

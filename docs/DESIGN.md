@@ -2228,7 +2228,7 @@ Hairlines start and end where they do on home, so the two pages line up.
 | Revoked | Label in `muted`, not struck through | 16px blocked icon (circle with a slash), then: Revoked 1 Dec 2026 · Last used 30 Nov 2026. Or "· Never used" | Empty |
 
 - **Order.** Active tokens first, newest created at the top. Revoked tokens below them, most recently revoked at the top. No heading between the two groups: the icon and the word "Revoked" mark the difference, so it does not rest on the muted colour.
-- **Revoked tokens stay in the list.** They cannot be removed in this issue.
+- **Revoked tokens stay in the list.** The 20 most recently revoked always stay, and so does every older one that saved an item still in the library. Any other goes when the next token is created. Nobody can remove one by hand.
 - **Reserved place.** The right side of a revoked row is kept for a later action, "delete what this token added", which will be an outlined list-row button in the position "Revoke" had. In this issue it is empty and the text uses the full width. Nothing else in the row moves when that button arrives.
 - **Dates.** "Created" and "Revoked" always show day, month and year, such as 5 Dec 2026. "Last used" follows the time wording on home (Just now, 5 minutes ago, Yesterday, then a date). Each is a `time` element with the full date and time. "Last used" shows the value from when the page loaded; it does not tick.
 - **The token is never in the row.** Not the token, not part of it, not its hash.
@@ -2417,7 +2417,7 @@ Not rendered.
 
 ### Open points for this issue
 
-- **Removing a revoked token for good** is not designed. It belongs with the later issue for "delete what this token added", because deleting a token row loses the trace to the items it saved.
+- **Removing a revoked token by hand** is not designed. It belongs with the later issue for "delete what this token added", because deleting a token row loses the trace to the items it saved. The tokens that go by themselves (USE-395) saved nothing that is still in the library.
 - **A long list of revoked tokens** is shown in full. If it grows past a screen, a later issue can fold revoked rows behind a "Show revoked" button.
 - **An upload link issued just before a revoke** stayed usable for up to two hours and could store one file that never becomes an item. Since USE-101 no upload links are issued. The confirmation says saving stops "starting now", which is true for items. The owner may want this mentioned in the documentation rather than on the screen.
 
@@ -3573,6 +3573,7 @@ Same page; the button and its line are replaced by a summary. Not rendered: it i
 | More than 1,000, error icon, `label` `danger` | You chose 1,240 images. Import up to 1,000 at a time: choose fewer, such as one folder or one month. |
 | Primary button while the import is being created (`aria-disabled`, keeps focus) | Starting… |
 | The import could not be created: error icon, `label` `danger`, in an alert region above the buttons | Couldn't start the import. Check your connection and try again. |
+| The account can't start another import yet (USE-395): as the row above | Couldn't start the import. Too many were started in the last 8 days. Try again in about a week. |
 
 - With none usable or more than 1,000, there is no primary button; "Choose again" is the only action, as a primary button.
 - The switch stays above and can still be changed. The note under it follows it.
