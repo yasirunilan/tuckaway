@@ -11,6 +11,7 @@ import { resetLiveHalt } from "@/lib/items/live";
 import { deletedFor, deletedNoticeFor, goneFor, noteOpened, resetOpened, seenFor } from "@/lib/items/opened";
 import { toListItem } from "@/lib/items/summary";
 
+import { keptText, shownText } from "../../../../../tests/kept-space";
 import { STEP_MARK } from "../../page-change";
 import { BACK_CHANGE } from "../../page-change-types";
 import { SaveProvider } from "../../save-provider";
@@ -475,7 +476,8 @@ describe.each([
       await wait(100);
       await user().click(within(confirmation()).getByRole("button", { name: "Delete" }));
       expect(network.stub).toHaveBeenCalledTimes(2);
-      expect(alertIn(confirmation()).textContent).toBe("");
+      expect(shownText(alertIn(confirmation()))).toBe("");
+      expect(keptText(alertIn(confirmation()))).toContain(BUSY_DELETE_ITEM_TEXT);
       await network.answer(reply({ result: "deleted", owner: OWNER }));
       expect(router.back).toHaveBeenCalledTimes(1);
     });
