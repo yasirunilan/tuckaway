@@ -1,8 +1,9 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SAID_AFTER_MS } from "@/components/late-alert";
 import { WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
 import { NO_ROOM_AT_CODE_MESSAGE } from "@/lib/auth/sign-up-state";
 
@@ -11,13 +12,14 @@ import { CodeStep } from "./code-step";
 
 // The code step itself, on a simulated page. The sign-in and create-account
 // forms reach these answers only through it, so each is checked here once:
-// the answer reaches the field's note, which describes the field and is an
-// alert, and focus goes to the button, since nothing typed needs changing.
+// the answer reaches the field's note, which describes the field, and focus
+// goes to the button, since nothing typed needs changing. When it is said is
+// in ../field-errors.page.test.ts.
 
 const auth = vi.hoisted(() => ({ verifyCode: vi.fn() }));
 vi.mock("@/lib/auth/actions", () => ({ verifyCode: auth.verifyCode }));
 
-const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
+const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.";
 const STOPPED = "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway.";
 
 beforeEach(() => {
@@ -31,7 +33,7 @@ describe("the code step, an answer that is no verdict on the code", () => {
     ["info", NO_ROOM_AT_CODE_MESSAGE],
     ["refusal", STOPPED],
     ["notice", BUSY],
-  ])("shows %s under the field, announced, with the field left valid and focus on Continue", async (kind, words) => {
+  ])("shows %s under the field, with the field left valid and focus on Continue", async (kind, words) => {
     auth.verifyCode.mockResolvedValue({ [kind]: words });
     const user = userEvent.setup();
     render(
@@ -54,14 +56,15 @@ describe("the code step, an answer that is no verdict on the code", () => {
     const field = screen.getByRole("textbox", { name: "10-digit code" });
     const note = document.getElementById(field.getAttribute("aria-describedby") ?? "");
     expect(note?.textContent).toBe(words);
-    expect(note?.getAttribute("role")).toBe("alert");
+    // Focus moves as it shows, so it is no alert itself: a hidden one says it later (USE-364).
+    expect(note?.closest("[role=alert], [aria-live]")).toBeNull();
     expect(note?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
     expect(field.hasAttribute("aria-invalid")).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Continue" }));
   });
 
-  // USE-362: once the error has gone, nothing says it, and the notice is the only alert.
-  it("after a wrong code, a notice leaves the field with no error, and is said at once", async () => {
+  // USE-362: once the error has gone, nothing says it.
+  it("after a wrong code, a notice leaves the field with no error, and only the notice is said", async () => {
     auth.verifyCode.mockResolvedValueOnce({ error: WRONG_CODE_MESSAGE }).mockResolvedValueOnce({ notice: BUSY });
     const user = userEvent.setup();
     render(createElement(CodeStep, { email: "someone@example.com", receivedAt: 1, next: "", message: "Look in your email.", submitLabel: "Sign in", busyLabel: "Signing in…", onChange: () => {} }));
@@ -75,7 +78,8 @@ describe("the code step, an answer that is no verdict on the code", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByText(BUSY);
     expect(field.hasAttribute("aria-invalid")).toBe(false);
-    expect(screen.getByRole("alert").textContent).toBe(BUSY);
+    expect(screen.getByRole("alert").textContent).toBe("");
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(BUSY), { timeout: SAID_AFTER_MS + 2_000 });
   });
 });
 

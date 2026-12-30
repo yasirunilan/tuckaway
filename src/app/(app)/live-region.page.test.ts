@@ -107,8 +107,8 @@ describe("the live region", () => {
 // (USE-336). It is emptied as a sheet opens and as home is left (USE-359).
 describe("the live region, held", () => {
   function Held({ held }: { held: boolean }) {
-    const [text, say] = useRegion(held);
-    Object.assign(controls, { say });
+    const [text, say, clear] = useRegion(held);
+    Object.assign(controls, { say, clear });
     return createElement("p", { role: "status" }, text);
   }
   const held = (value: boolean, mode = "visible") => createElement(Activity, { mode } as ActivityProps, createElement(Held, { held: value }));
@@ -174,6 +174,21 @@ describe("the live region, held", () => {
     await say("A note you saved is ready.");
     await wait(REGION_GAP_MS);
     expect(region()).toBe("A note you saved is ready.");
+  });
+
+  // "Loading…" is taken back when "Show more" is answered (USE-363).
+  it("clear drops what was waiting, and what is said next still waits until REGION_HOLD_MS after it was let go", async () => {
+    const view = render(held(true));
+    await say("Loading…");
+    view.rerender(held(false));
+    await wait(500);
+    act(() => controls.clear());
+    await say("More items loaded.");
+    const texts = heard();
+    await wait(REGION_HOLD_MS - 500 - 1);
+    expect(texts).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(texts).toEqual(["More items loaded."]);
   });
 
   it("is empty when home is shown again after a text was said, and the import and export pages' region isn't", async () => {

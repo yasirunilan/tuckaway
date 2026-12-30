@@ -4,6 +4,7 @@ import { unstable_rethrow } from "next/navigation";
 import { useActionState, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/button";
+import { LateAlert } from "@/components/late-alert";
 import { TextField } from "@/components/text-field";
 import { verifyAppCode } from "@/lib/auth/actions";
 import {
@@ -183,10 +184,9 @@ export function AppCodeForm({ next, email, timedOut, contactEmail }: { next: str
           inputClassName="font-mono text-code tracking-[0.12em]"
         />
         <div className="mt-6">
-          {/* Always present, so a screen reader announces a failure when it appears. */}
-          <div role="alert" className="mb-3 empty:hidden">
-            {failure ? <ErrorLine>{failure}</ErrorLine> : null}
-          </div>
+          {/* Said as the field's messages are: focus moves to the button as it shows, and it stays drawn while the next code is checked (USE-364, USE-230). */}
+          <div className="mb-3 empty:hidden">{failure ? <ErrorLine>{failure}</ErrorLine> : null}</div>
+          {failure ? <LateAlert words={failure} answer={state} /> : null}
           <Button ref={button} type="submit" variant="primary" aria-disabled={checking || undefined} className="aria-disabled:bg-disabled aria-disabled:text-muted">
             {checking ? "Signing in…" : "Sign in"}
           </Button>

@@ -78,7 +78,7 @@ export const CODE_FORMAT_MESSAGE = "Enter the 10-digit code from the email.";
 // The sign-in service turned the check away before looking at the code
 // (threat 146). The code may well be right, so this is a notice, not an error.
 export const SIGN_IN_BUSY_MESSAGE =
-  "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
+  "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.";
 
 /**
  * What the code field shows for the code request that is current. Each request

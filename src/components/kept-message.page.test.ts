@@ -173,8 +173,6 @@ describe("a text field whose button waits", () => {
     const [answer, setAnswer] = useState<Answer>(first);
     const [waiting, setWaiting] = useState(false);
     const [value, setValue] = useState("");
-    const { error, ...others } = answer;
-    const refused = error ? { error, answer } : {};
     return createElement(
       "form",
       null,
@@ -188,8 +186,8 @@ describe("a text field whose button waits", () => {
           setValue(event.target.value);
           setAnswer({});
         },
-        ...others,
-        ...refused,
+        ...answer,
+        answer,
       }),
       createElement("button", { type: "button", onClick: () => (setAnswer({}), setWaiting(true)) }, "Send"),
       createElement("button", { type: "button", onClick: () => (setAnswer(first), setWaiting(false)) }, "Answer"),

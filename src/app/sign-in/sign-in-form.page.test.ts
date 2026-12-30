@@ -341,7 +341,6 @@ describe("the sign-in form, the security check", () => {
     expect(line.parentElement?.className).toContain(look);
     expect(field.hasAttribute("aria-invalid")).toBe(false);
     const note = document.getElementById(field.getAttribute("aria-describedby") ?? "");
-    expect(note?.getAttribute("role")).toBe("alert");
     expect(note?.textContent).toBe(words);
     expect(document.activeElement).toBe(send);
     // Gone as soon as the field changes.
@@ -451,6 +450,28 @@ describe("the sign-in form, the security check", () => {
     expect(document.activeElement).toBe(resend);
     if (waitsAgain) await waitFor(() => expect(resend.textContent).toMatch(/^Send a new code in (1:00|0:59)$/));
     else expect(resend.textContent).toBe("Send a new code");
+    vi.restoreAllMocks();
+  });
+
+  // USE-230: the line goes at the press and comes back as a new one, which its alert region says again.
+  it("puts the answer to Send a new code in afresh when the next press gets the same one", async () => {
+    auth.requestCode.mockResolvedValueOnce({ step: "code", email: EMAIL, message: CODE_SENT_MESSAGE });
+    const fake = installFakeTurnstile({ tokens: ["token-1"] });
+    const user = userEvent.setup();
+    render(createElement(SignInForm, { next: "/", checkSiteKey: SITE_KEY }));
+    await waitFor(() => expect(fake.renders).toBe(1));
+    await toCodeStep(user);
+    fake.fail();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    auth.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE });
+    const resend = await screen.findByRole("button", { name: "Send a new code" });
+    await user.click(resend);
+    const region = (await screen.findByText(CHECK_UNAVAILABLE_MESSAGE)).closest("[role=alert]")!;
+    const held: string[] = [];
+    new MutationObserver(() => held.push(region.textContent ?? "")).observe(region, { childList: true, characterData: true, subtree: true });
+
+    await user.click(resend);
+    await waitFor(() => expect(held).toEqual(["", CHECK_UNAVAILABLE_MESSAGE]));
     vi.restoreAllMocks();
   });
 

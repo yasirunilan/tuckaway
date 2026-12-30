@@ -35,6 +35,7 @@ import { useHomeShares } from "./kept-shares";
 import { focusStillOn } from "./line-focus";
 import { ListSkeleton } from "./list-skeleton";
 import { useRegion } from "./live-region";
+import { firstNewRow, useMoreSaid } from "./more-said";
 import { NotSavedYet } from "./not-saved-yet";
 import { PlayTestInvitation } from "./play-test-invitation";
 import { ReviewNotice } from "./review-notice";
@@ -506,11 +507,7 @@ function LoadedList({
       return;
     }
     if (list.nextCursor) return;
-    // The page's rows are the ones at the end that weren't drawn before.
-    const shown = new Set(before.items.map((row) => row.id));
-    let start = items.length;
-    while (start > 0 && !shown.has(items[start - 1].id)) start -= 1;
-    const row = items[start] ?? items.at(-1);
+    const row = items[firstNewRow(before.items, items)] ?? items.at(-1);
     const path = row ? itemPath(row.id) : null;
     if (path) rowsRef.current?.querySelector<HTMLAnchorElement>(`li a[href="${path}"]`)?.focus();
   });
@@ -706,6 +703,7 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
   const takesFocus = answer !== null && endLine !== null && endLine.takesFocus;
   // A refusal that no press brought in this showing of the list isn't said here (USE-303).
   const quiet = typeof answer === "object" && answer !== null && !takesFocus && endLine?.by !== "press";
+  const { said, focused, pressed } = useMoreSaid({ loading: list.more === "loading", items });
   return (
     // The bottom space keeps the floating Save button off the last row.
     <section className="pb-24 md:pb-10">
@@ -740,12 +738,26 @@ function RecentList({ list, items, arrivals, importBacklog, importPaused, import
           ) : (
             // A button, never loading on scroll: the page does not move on its own.
             // Loading, it is only marked busy, so it keeps focus; `showMore` ignores a press meanwhile.
-            <Button ref={moreButtonRef} variant="outlined" onClick={onShowMore} aria-disabled={list.more === "loading" || undefined} className="aria-disabled:text-muted">
+            <Button
+              ref={moreButtonRef}
+              variant="outlined"
+              onFocus={(event) => focused(event.timeStamp)}
+              onClick={(event) => {
+                pressed(event.timeStamp);
+                onShowMore();
+              }}
+              aria-disabled={list.more === "loading" || undefined}
+              className="aria-disabled:text-muted"
+            >
               {list.more === "loading" ? "Loading…" : list.more === "failed" || list.more === "session_busy" || typeof list.more === "object" ? "Try again" : "Show more"}
             </Button>
           )}
         </div>
       ) : null}
+      {/* What a screen reader hears of "Show more" (USE-363). */}
+      <p role="status" className="sr-only">
+        {said}
+      </p>
     </section>
   );
 }

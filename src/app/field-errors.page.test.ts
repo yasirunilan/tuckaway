@@ -2,10 +2,18 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { APP_CODE_FORMAT_TEXT, APP_CODE_WRONG_TEXT, WRONG_CODE_TEXT } from "@/lib/account/delete-state";
-import { APP_CODE_FORMAT_MESSAGE, APP_CODE_WRONG_AGAIN_MESSAGE, APP_CODE_WRONG_MESSAGE, SETUP_CODE_WRONG_AGAIN_MESSAGE } from "@/lib/auth/second-step-state";
-import { CODE_FORMAT_MESSAGE, INVALID_EMAIL_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
-import { AGREE_LABEL, MUST_AGREE_MESSAGE } from "@/lib/auth/sign-up-state";
+import { APP_CODE_BUSY_TEXT, APP_CODE_FORMAT_TEXT, APP_CODE_WRONG_TEXT, BUSY_TEXT, WRONG_CODE_TEXT } from "@/lib/account/delete-state";
+import {
+  APP_CODE_BUSY_MESSAGE,
+  APP_CODE_FAILED_MESSAGE,
+  APP_CODE_FORMAT_MESSAGE,
+  APP_CODE_OFFLINE_MESSAGE,
+  APP_CODE_WRONG_AGAIN_MESSAGE,
+  APP_CODE_WRONG_MESSAGE,
+  SETUP_CODE_WRONG_AGAIN_MESSAGE,
+} from "@/lib/auth/second-step-state";
+import { CODE_FORMAT_MESSAGE, INVALID_EMAIL_MESSAGE, REQUEST_LATER_MESSAGE, SIGN_IN_BUSY_MESSAGE, STOPPED_ACCOUNT_MESSAGE, WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
+import { AGREE_LABEL, MUST_AGREE_MESSAGE, NO_ROOM_AT_CODE_MESSAGE } from "@/lib/auth/sign-up-state";
 import type { ItemDetail } from "@/lib/items/detail";
 
 import { DeleteAccountScreen } from "./(app)/delete-account/delete-account-screen";
@@ -17,16 +25,19 @@ import { CreateAccountForm } from "./sign-in/create/create-account-form";
 import { SignInForm } from "./sign-in/sign-in-form";
 
 // USE-362: every field in the app that can refuse what was typed
-// (docs/DESIGN.md, "When a field's error is said"). The error shows and takes
-// focus at once, and is no alert itself. 2 seconds after the answer a hidden
-// alert beside the field says it, once; the same answer to the next press is
-// said again. A new field that can be refused belongs in the list below.
+// (docs/DESIGN.md, "When a field's error is said"). The error shows and
+// takes focus at once, and is no alert itself. 2 seconds after the answer a
+// hidden alert beside the field says it, once; the same answer to the next
+// press is said again. A new field that can be refused belongs in the list
+// below. So it is with a message in the field's place that is no error, where
+// focus goes to the button (USE-364): those are in the second list.
 
 const server = vi.hoisted(() => ({
   requestCode: vi.fn(),
   verifyCode: vi.fn(),
   verifyAppCode: vi.fn(),
   deleteAccount: vi.fn(),
+  startSignUp: vi.fn(),
   startSecondStep: vi.fn(),
   confirmSecondStep: vi.fn(),
   turnOffSecondStep: vi.fn(),
@@ -37,7 +48,7 @@ vi.mock("next/link", () => ({ default: ({ href, children }: { href: unknown; chi
 vi.mock("next/font/google", () => ({ Google_Sans: () => ({ variable: "google-sans-variable", className: "google-sans" }) }));
 vi.mock("@/lib/auth/request-code", () => ({ requestCode: server.requestCode }));
 vi.mock("@/lib/auth/actions", () => ({ verifyCode: server.verifyCode, verifyAppCode: server.verifyAppCode, deleteAccount: server.deleteAccount, signOut: vi.fn(), signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
-vi.mock("@/lib/auth/sign-up-actions", () => ({ startSignUp: vi.fn() }));
+vi.mock("@/lib/auth/sign-up-actions", () => ({ startSignUp: server.startSignUp }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
 vi.mock("@/lib/limits/actions", () => ({ getMyLimits: vi.fn() }));
@@ -367,17 +378,135 @@ describe("a field that refuses what was typed", () => {
   });
 });
 
-// Line 4: what isn't an error is said at once, from the field's own region, as before.
-describe("a notice in the field's place", () => {
-  it("the app code at sign-in, busy: said when it shows, from the region under the field, and never by the hidden alert", async () => {
-    server.verifyAppCode.mockResolvedValue({ answer: "busy" });
-    render(createElement(AppCodeForm, { next: "/", email: EMAIL, timedOut: false, contactEmail: null }));
-    type(box(APP_CODE), "123456");
-    await press("Sign in");
-    const { note, later } = parts(box(APP_CODE));
-    expect(note.getAttribute("role")).toBe("alert");
-    expect(note.textContent).toMatch(/^Sign-in is busy right now/);
-    expect(later).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Sign in" }));
+// What is no verdict on what was typed: focus goes to the button that was
+// pressed, or stays on it, and TalkBack drops an alert that comes with that
+// too (USE-364). The same words after another press are said again (USE-230).
+describe("a message in the field's place that is no error", () => {
+  type Noticed = Omit<Refused, "again"> & {
+    /** The answer to every press. */
+    given(): void;
+    /** Focus goes to the field: the next try needs a new code there. */
+    toField?: true;
+    /** The second press is answered somewhere else. */
+    once?: true;
+  };
+  const NOTICES: Record<string, Noticed> = {
+    "sign in, no code sent just now": {
+      given: () => server.requestCode.mockResolvedValue({ step: "email", notice: REQUEST_LATER_MESSAGE }),
+      draw() {
+        render(createElement(SignInForm, { next: "/" }));
+        type(box("Email"), EMAIL);
+      },
+      field: () => box("Email"),
+      press: "Send code",
+      words: REQUEST_LATER_MESSAGE,
+    },
+    "sign in, busy": { given: () => server.verifyCode.mockImplementation(async () => ({ notice: SIGN_IN_BUSY_MESSAGE })), draw: () => signInCode("0123456789"), field: () => box("10-digit code"), press: "Sign in", words: SIGN_IN_BUSY_MESSAGE },
+    "sign in, a refusal": {
+      given: () => server.verifyCode.mockImplementation(async () => ({ refusal: STOPPED_ACCOUNT_MESSAGE })),
+      draw: () => signInCode("0123456789"),
+      field: () => box("10-digit code"),
+      press: "Sign in",
+      words: STOPPED_ACCOUNT_MESSAGE,
+    },
+    "sign in, no room for a new account": {
+      given: () => server.verifyCode.mockImplementation(async () => ({ info: NO_ROOM_AT_CODE_MESSAGE })),
+      draw: () => signInCode("0123456789"),
+      field: () => box("10-digit code"),
+      press: "Sign in",
+      words: NO_ROOM_AT_CODE_MESSAGE,
+    },
+    "create an account, no code sent just now": {
+      given: () => server.startSignUp.mockResolvedValue({ step: "refused", reason: "later" }),
+      draw() {
+        createAccount();
+        type(box("Email"), EMAIL);
+        fireEvent.click(screen.getByRole("checkbox"));
+      },
+      field: () => box("Email"),
+      press: "Send code",
+      words: REQUEST_LATER_MESSAGE,
+    },
+    "the app code at sign-in, busy": { given: () => server.verifyAppCode.mockImplementation(async () => ({ answer: "busy" })), draw: () => signInAppCode("123456"), field: () => box(APP_CODE), press: "Sign in", words: APP_CODE_BUSY_MESSAGE },
+    "Settings, turning the authenticator app on, busy": {
+      given: () => server.confirmSecondStep.mockResolvedValue({ ok: false, error: "busy" }),
+      draw: () => turnOnCode("123456"),
+      field: () => box(APP_CODE),
+      press: "Turn on",
+      words: APP_CODE_BUSY_MESSAGE,
+    },
+    "delete account, busy": {
+      given: () => server.deleteAccount.mockResolvedValue({ ok: false, error: "busy" }),
+      draw() {
+        deleteAccount(false);
+        type(box("10-digit code"), "0123456789");
+      },
+      field: () => box("10-digit code"),
+      press: "Delete account",
+      words: BUSY_TEXT,
+    },
+    "delete account, the app code, busy": {
+      given: () => server.deleteAccount.mockResolvedValue({ ok: false, error: "app_busy" }),
+      draw() {
+        deleteAccount(true);
+        type(box("10-digit code"), "0123456789");
+        type(box(DELETE_APP_CODE), "123456");
+      },
+      field: () => box(DELETE_APP_CODE),
+      press: "Delete account",
+      words: APP_CODE_BUSY_TEXT,
+      toField: true,
+      once: true,
+    },
+  };
+
+  it.each(Object.entries(NOTICES))("%s: shows at once, and is said 2 seconds later, at each press", async (_name, { given, draw, field, press: button, words, toField, once }) => {
+    given();
+    await draw();
+    for (let presses = once ? 1 : 2; presses > 0; presses -= 1) {
+      // As a press in a browser does, which leaves it there on the email step.
+      act(() => screen.getByRole("button", { name: button }).focus());
+      await press(button);
+      const { note, later } = parts(field());
+      expect(document.activeElement).toBe(toField ? field() : screen.getByRole("button", { name: button }));
+      expect(field().hasAttribute("aria-invalid")).toBe(false);
+      expect(note.textContent).toBe(words);
+      expect(note.closest('[role="alert"], [aria-live]')).toBeNull();
+      expect(later.getAttribute("role")).toBe("alert");
+      expect(later.className).toBe("sr-only");
+      expect(later.closest("dialog")).toBe(field().closest("dialog"));
+
+      await settle(1_999);
+      expect(later.textContent).toBe("");
+      await settle(1);
+      expect(later.textContent).toBe(words);
+      await settle(1_500);
+      expect(later.textContent).toBe("");
+      expect(note.textContent).toBe(words);
+    }
+  });
+
+  // This page's one message with a place of its own, above the button that takes focus.
+  it.each([
+    ["no connection", () => Promise.reject(new TypeError("Failed to fetch")), APP_CODE_OFFLINE_MESSAGE],
+    ["our side", async () => ({ answer: "failed" }), APP_CODE_FAILED_MESSAGE],
+  ])("the app code at sign-in, a check that failed for %s: said 2 seconds after it shows, at each press", async (_name, reply, words) => {
+    server.verifyAppCode.mockImplementation(reply);
+    signInAppCode("123456");
+    for (let presses = 2; presses > 0; presses -= 1) {
+      await press("Sign in");
+      const button = screen.getByRole("button", { name: "Sign in" });
+      expect(document.activeElement).toBe(button);
+      const later = button.previousElementSibling!;
+      expect(later.previousElementSibling?.textContent).toBe(words);
+      expect(later.previousElementSibling?.closest('[role="alert"], [aria-live]')).toBeNull();
+      expect(later.getAttribute("role")).toBe("alert");
+      await settle(1_999);
+      expect(later.textContent).toBe("");
+      await settle(1);
+      expect(later.textContent).toBe(words);
+      await settle(1_500);
+      expect(later.textContent).toBe("");
+    }
   });
 });

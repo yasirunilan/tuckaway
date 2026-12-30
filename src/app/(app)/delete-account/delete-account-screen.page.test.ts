@@ -313,7 +313,7 @@ describe("the code view", () => {
 
   it.each([
     ["wrong", "That code is wrong or has expired. Your account wasn't deleted.", "field"],
-    ["busy", "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again.", "button"],
+    ["busy", "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.", "button"],
     ["failed", "Couldn't delete your account. Nothing was deleted. Something went wrong on our side. Send a new code, then try again.", "button"],
   ] as const)("after `%s` says so, keeps the code, and puts focus on the %s", async (error, words, focus) => {
     mocks.deleteAccount.mockResolvedValue({ ok: false, error });
@@ -396,7 +396,7 @@ describe("the code view", () => {
     await user.type(screen.getByLabelText("10-digit code"), CODE);
     const asked = sent.length;
     await user.click(screen.getByRole("button", { name: "Delete account" }));
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again."));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”."));
     expect(screen.getByLabelText<HTMLInputElement>("10-digit code").value).toBe(CODE);
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Delete account" }));
     expect(sent.length).toBe(asked);

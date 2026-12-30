@@ -19,12 +19,12 @@ import { TextArea, TextField } from "./text-field";
 const draw = (props: { helper?: string; error?: string; notice?: string; refusal?: string; info?: string; inputClassName?: string }) =>
   renderToStaticMarkup(createElement(TextField, { id: "code", label: "10-digit code", value: "1234567890", onChange: () => {}, ...props, error: props.error, answer: null }));
 
-const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.";
+const BUSY = "Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.";
 
 describe("TextField", () => {
   it("shows a notice with a clock in the pending colour, and leaves the field valid with its usual border", () => {
     const html = draw({ notice: BUSY, helper: "A helper" });
-    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-pending">');
+    expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-pending">');
     expect(html).toContain("Sign-in is busy right now, so your code wasn&#x27;t checked.");
     // The clock's hands.
     expect(html).toContain('<path d="M10 6v4l2.5 1.5"></path>');
@@ -38,7 +38,7 @@ describe("TextField", () => {
 
   it("shows a refusal with the error's icon and colour, but leaves the field valid with its usual border (USE-116)", () => {
     const html = draw({ refusal: "This account can't sign in. If you think this is a mistake, ask whoever runs this Tuckaway." });
-    expect(html).toContain('<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">');
+    expect(html).toContain('<div id="code-note" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-danger">');
     expect(html).toContain("This account can&#x27;t sign in.");
     expect(html).not.toContain("aria-invalid");
     expect(html).not.toContain("border-danger");
@@ -59,7 +59,7 @@ describe("TextField", () => {
   it("shows info with the info icon in the text colour, and leaves the field valid with its usual border", () => {
     const html = draw({ info: "Tuckaway couldn't sign you in just now.", helper: "A helper" });
     expect(html).toContain(
-      `<div id="code-note" role="alert" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(BesideLine, null, createElement(InfoIcon)))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
+      `<div id="code-note" class="mt-2 empty:hidden"><p data-fade-in="true" class="flex items-start gap-2 text-label text-foreground">${renderToStaticMarkup(createElement(BesideLine, null, createElement(InfoIcon)))}<span class="min-w-0 wrap-break-word">Tuckaway couldn&#x27;t sign you in just now.</span></p></div>`,
     );
     // 16px, and hidden from screen readers: the words carry the meaning.
     expect(html).toMatch(/<svg width="16" height="16" [^>]*aria-hidden="true"/);
@@ -80,20 +80,20 @@ describe("TextField", () => {
     expect(html).not.toContain("text-pending");
   });
 
-  // USE-362: with TalkBack the move to the field drops an alert that comes
-  // with it, so the error is the field's description only, and a second
+  // USE-362, USE-364: with TalkBack the move of focus drops an alert that
+  // comes with it, so a message is the field's description only, and a second
   // region, empty at first, says it later (late-alert.page.test.ts).
   const LATER = '<div role="alert" class="sr-only"></div>';
-  it("describes the field by its error, which is no alert itself, and has an empty hidden alert after it", () => {
-    const html = draw({ error: "That code is wrong or has expired.", helper: "A helper" });
+  it.each(["error", "refusal", "notice", "info"] as const)("describes the field by its %s, which is no alert itself, and has an empty hidden alert after it", (kind) => {
+    const html = draw({ [kind]: "That code is wrong or has expired.", helper: "A helper" });
     expect(html).toMatch(/<input [^>]*aria-describedby="code-note"/);
     expect(html).toMatch(/<div id="code-note" class="mt-2 empty:hidden">.*That code is wrong or has expired\..*<\/div>/);
     expect(html.endsWith(`</p></div>${LATER}</div>`)).toBe(true);
     expect(html).not.toContain("aria-errormessage");
   });
 
-  it("has no hidden alert for a notice, a refusal, info, a helper or nothing", () => {
-    for (const props of [{ notice: BUSY }, { refusal: "This account can't sign in." }, { info: "No room." }, { helper: "A helper" }, { error: "" }, {}]) {
+  it("has no hidden alert for a helper or nothing", () => {
+    for (const props of [{ helper: "A helper" }, { error: "" }, { notice: "" }, {}]) {
       expect(draw(props), JSON.stringify(props)).not.toContain("sr-only");
     }
   });

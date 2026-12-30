@@ -8,11 +8,12 @@ export const SAID_AFTER_MS = 2000;
 export const SAID_FOR_MS = 1500;
 
 /**
- * The visually hidden alert region beside a field, which says the field's
- * error 2 seconds after it shows (docs/DESIGN.md, "When a field's error is
- * said", USE-362). As an error shows, focus goes to its field, and TalkBack
- * lands there, and often on the pressed button or the keyboard too. Each
- * landing drops what was waiting to be said, so words said at once are lost.
+ * The visually hidden alert region beside a field, which says the message
+ * under the field 2 seconds after it shows (docs/DESIGN.md, "When a field's
+ * error is said", USE-362, USE-364). As it shows, focus goes to the field,
+ * or to the button after a notice, and TalkBack lands there, and often on the
+ * pressed button or the keyboard too. Each landing drops what was waiting to
+ * be said, so words said at once are lost.
  * Settings, import and export use it too, for a message whose answer moves
  * focus to a button or link (USE-392).
  *

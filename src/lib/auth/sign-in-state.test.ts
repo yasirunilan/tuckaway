@@ -104,7 +104,7 @@ describe("the code step's words", () => {
   });
 
   it("says the busy check was not a verdict on the code", () => {
-    expect(SIGN_IN_BUSY_MESSAGE).toBe("Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again.");
+    expect(SIGN_IN_BUSY_MESSAGE).toBe("Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.");
   });
 
   it("asks for 10 digits", () => {

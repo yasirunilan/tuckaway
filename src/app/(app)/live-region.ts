@@ -28,12 +28,16 @@ export const REGION_GAP_MS = 50;
  * "Saved.", is heard first (USE-336), and TalkBack, landing on the Save
  * button, drops nothing (USE-359). A region given `held` is also emptied as a
  * sheet opens and as the page is left, because a screen reader reads again
- * what it still holds when the sheet closes, or the page is shown.
+ * what it still holds when the sheet closes, or the page is shown. `clear`
+ * leaves the wait after a sheet running: what is said next still needs it
+ * (USE-363).
  */
 export function useRegion(held?: boolean): [string, (text: string, lasting?: boolean) => void, () => void] {
   const [text, setText] = useState("");
   const queue = useRef<{ text: string; lasting: boolean }[]>([]);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The timer that waits after a sheet has closed. */
+  const landing = useRef<ReturnType<typeof setTimeout> | null>(null);
   const shown = useRef(false);
   const holding = useRef(held === true);
   const home = held !== undefined;
@@ -75,7 +79,7 @@ export function useRegion(held?: boolean): [string, (text: string, lasting?: boo
     timer.current = null;
     return () => {
       holding.current = false;
-      if (shown.current) timer.current = setTimeout(next, REGION_HOLD_MS);
+      if (shown.current) landing.current = timer.current = setTimeout(next, REGION_HOLD_MS);
     };
   }, [held, next]);
 
@@ -89,9 +93,10 @@ export function useRegion(held?: boolean): [string, (text: string, lasting?: boo
 
   const clear = useCallback(() => {
     queue.current = [];
+    setText("");
+    if (timer.current !== null && timer.current === landing.current) return;
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    setText("");
   }, []);
 
   return [text, say, clear];
