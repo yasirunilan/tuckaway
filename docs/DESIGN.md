@@ -1790,7 +1790,7 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 
 * **The last page comes:** the button goes, and focus moves to the first new row, where the rows just loaded start. If that page brought no row, focus moves to the last row.
 * **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
-* **The day's line** takes the button's place and its focus, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says.
+* **The day's line** takes the button's place. It takes focus too if focus was on the button or on nothing, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says (USE-254). Focus moved elsewhere while it loaded stays there, and the line is announced instead. When home's own read was turned away, it takes focus only if focus was on the button ([When home shown again is turned away (USE-303)](#when-home-shown-again-is-turned-away-use-303)).
 * **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
 * Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
 
@@ -2763,7 +2763,7 @@ For image items, in every status.
 | The answer | Shows in that space, in its own words and style. It is announced from the alert region, even when its words are the same as before. If it takes more or fewer lines than the message before it, what is below moves then, once |
 
 * **The words go** so that a press is seen to do something by more than colour. Until now, "Try again" turning `muted` was the only sign apart from the jump.
-* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and 8px: 28px for "Couldn't show this image." at 320px, and 86px with 200% text.
+* **The space stays** so that "Try again", and everything below it, doesn't jump up under the finger. Until now it moved up by the message's height and the 0.5rem above it: 28px for "Couldn't show this image." at 320px, and 94px with 200% text.
 * **A repeated answer is announced again,** because it is put in afresh, not left in place. Someone using a screen reader then hears that the press was answered.
 
 **2. Signed out after a press: only "Sign in again".**
@@ -3328,6 +3328,7 @@ Chrome on Android offers installation itself. The app adds a way to find it, in 
 | Desktop | Saving from other apps' Share menu works on Android. Open Tuckaway in Chrome on your phone to install it there. | None |
 
 - If the person dismisses Chrome's prompt, the button stays while Chrome still offers it, and is replaced by the second row's text when Chrome stops offering it.
+- **Focus** (USE-399): pressing "Install Tuckaway" moves focus to the section's heading before Chrome's prompt opens, without scrolling, because the button may go. In row 1 of the guide it is the row's heading. It stays there if the person says no. Once Tuckaway is installed, it moves to the sentence that says so.
 - Whether Chrome also shows its own small install bar is the developer's call; the design works either way.
 - Since USE-107, the section ends with the link "All the ways to save" to `/guide`.
 
@@ -4528,10 +4529,10 @@ For a device whose main pointer is fine and can hover (`(hover: hover) and (poin
 | Keyboard focus | The usual 2px `accent` outline with a 2px offset |
 | No swipe | A drag with a mouse drags the link, as today |
 
-**On a very narrow row** (USE-379). With a mouse or trackpad, a row that has a thumbnail and is narrower than 128px + 7.24rem puts the Delete's space under the thumbnail, so the words beside it always have room for their longest word.
+**On a very narrow row** (USE-379). With a mouse or trackpad, a row that has a thumbnail and is narrower than 128px + 7.24rem puts the Delete's space under the thumbnail, so the words beside it have room for their longest word.
 
 - **Where things stand.** The thumbnail is at the row's end. The Delete is centred under it, 0.25rem below. The two together are centred against the words, or start at the top in a row that isn't saved. The words take the rest of the row, with the usual 0.75rem gap.
-- **The width is the row's own,** its side padding included, not the window's. It is the two paddings (2rem), the thumbnail (64px), the Delete (48px), the two gaps (1.5rem) and the longest word a row can show with its icon: "analyzed", 16px + 3.68rem. The last 0.06rem is for "imported" in the import row, which is a little longer at 200% text. If those words or sizes change, the width is worked out again. At 200% text it is just under 360px, and at the default text size 244px.
+- **The width is the row's own,** its side padding included, not the window's. It is the two paddings (2rem), the thumbnail (64px), the Delete (48px), the two gaps (1.5rem) and the longest word a saved item's row shows with its icon: "analyzed", 16px + 3.68rem. The last 0.06rem is for "imported" in the import row, which is a little longer at 200% text. One word is longer still and isn't counted: "yesterday" in the import row's "Imported yesterday". In a row only just wider than this, such as 360px to 367px at 200% text, it reaches up to 8px into the gap before the thumbnail. No letter is lost or covered. If those words or sizes change, the width is worked out again. At 200% text it is just under 360px, and at the default text size 244px.
 - **What stays.** The Delete keeps its size, look, focus ring and place in the Tab order. Its space is kept on every row, shown or not, so nothing moves when it shows. A row with no Delete leaves the same space empty. A note's row has no thumbnail and doesn't change. On a touch screen nothing changes.
 
 ### Keyboard, screen readers and switches
@@ -5157,6 +5158,7 @@ One polite status region and one alert region, as on the import page. Nothing el
 - Shown again by Back, Forward or a link, the page counts afresh: focus goes to the `h1` once counting is drawn, as on arrival, whatever state was left, Done or a build included (USE-149).
 - Counting finished: focus stays where it is; the status region says so.
 - Counting's "Try again": focus goes to the `h1` as counting is drawn, as on arrival, and stays there once it has counted. Another failure puts it back on "Try again" (USE-250, **"Try again" for something that couldn't be read** in [Components](#components)).
+- "Stop export", and "Cancel export" on the "Export stopped" screen: focus goes to the `h1` as counting is drawn, and stays there once it has counted (USE-399).
 - "Start export", "Build part n", "Try part n again", "Try the 3 again": focus goes to the `h1`, whose text has changed.
 - **A part becomes ready:** focus goes to "Save part n of M". It is the only thing to do, its name says what it does, and the status region has just said why.
 - After "Save part n of M": focus goes to "Build part n+1 of M" (Part saved), or to the `h1` "Export finished" (Done).
@@ -6167,7 +6169,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - **Phone.** The section is near the end of settings, in thumb reach. The sheets keep their buttons at the bottom. The keyboard comes up for the field in 2c and the turn-off sheet, and the sheet scrolls so that the field and the primary button stay in view.
 - **Desktop.** Settings in the 640px column, with "Turn on" and "Turn off" as wide as their labels. The sheets are the 480px dialog: 20px radius, 24px padding, a 1px `border` on all sides, fading in as it rises 8px (moment 4), with buttons full width inside it. Stitch: Settings - Add to authenticator app, desktop. The app-code step is in the sign-in page's 400px column.
 - **Dark theme.** Tokens only. The QR plate stays white: it is the one light square in the sheet, and scanners need it. Stitch: Sign in - App code, service busy, dark, where the busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1.
-- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 48px and its 12px gap in px; at 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
+- **320px and 200% text.** Every paragraph, line and done line wraps, and icons stay 16px, aligned with the first line. Buttons grow and never clip their labels. The key box wraps between groups only: four groups a line at 390px and three at 320px; at 200% text, two from 390px and one at 320px. The sheets' headings: a word too long for the line breaks only at a syllable, with a visible hyphen, at most once, with at least 4 letters on each side, never without a hyphen (`hyphens: auto; hyphenate-limit-chars: 8 4 4; overflow-wrap: break-word`), and the close button keeps 48px and its 12px gap in px. Only below 360px the gap shrinks at large text, to 6px at 200% (`clamp(6px, 38px - 1rem, 12px)`), so that "Tuckaway", 208px wide there, stays whole (USE-387). At 320px with 200% text that gives "Add / Tuckaway / to your / authenti- / cator app" and "Turn on / the / authenti- / cator / app?". The QR plate keeps 216px, which fits at 320px. The app code field shows its 6 digits whole at 200%. On the app-code page, "Use a different account" drops below the address when the two do not fit on one line. A sheet taller than the screen less 24px scrolls inside its frame, header row included.
 
 ### 11. Accessibility
 
@@ -7198,7 +7200,12 @@ The stopped account is not a limit state: it uses the error icon in `danger`, as
 * **The minute in an existing error slot** keeps that slot's error icon and `danger`, as section 0 allows: search's error block, the add sheet, the item data's slots, and the export's counting line. The day's sentence in the same slots has the pause-circle in `pending` and `foreground` text, and where the table says "No button", the slot's button (Check now, Show all, Show more, the image's Try again, the export's Try again) is not drawn.
 * **Waiting by itself.** The import and the export wait out the `Retry-After` and send the same request again, spending none of their tries; while any lane waits, the note shows under the counts, and the status says it once each time a wait starts. The share page saves again after the wait, staying in "Saving".
 * **Search's pace** (fix round 1 of PR #120). A slow typist's search runs after each key, so while search is turned away for a minute the page sends nothing, not by typing, Enter or "Try again" (disabled until then); what is typed shows the same block at once. When `Retry-After` has passed, the text in the box is searched once, after the usual pause. After a refusal for the day nothing is sent until the page is loaded again. A refusal holds even when it answers a search typed over since, and leaving home and coming back while it holds sends nothing either. The default limit is 30 searches a minute, not the owner's 20, recommended on 10 December 2026 and standing, since the owner did not object (USE-116): natural typing measured 16 searches in 49 seconds, and "invoice from the plumber" typed at 600 ms a key sends 20.
-* **Focus.** When a day's refusal takes away the button that was pressed ("Show more", "Check now", "Show all", and the picture's "Try again" or "View full size"), focus moves to the line that replaces it, which takes `tabindex="-1"`. "Check now"'s line then sits 8px under the paragraph.
+* **Focus** (USE-254). When a day's refusal takes away the button that was pressed ("Show more", "Check now", "Show all", and the picture's "Try again" or "View full size"), the line takes the button's place. "Check now"'s line then sits 8px under the paragraph. The picture's allowance line ("This image loads again from …") follows the same rule. One rule decides where focus goes:
+  * **If focus is still on the pressed button, or on nothing,** it moves to the line, which takes `tabindex="-1"` and no outline. It moves in the same task as the change, before anything is painted. The line is then not announced by the alert region, so a screen reader reads it once, because it has focus.
+  * **If focus was moved elsewhere while the press waited,** to a row, the wordmark or anything else, it stays there. The line is announced once by the alert region it appears in, as "Couldn't load more." is.
+  * **Touch works as before.** Scrolling doesn't move focus, so someone who tapped the button and then scrolled away is still on it. The line takes focus and scrolls into view, clear of the floating Save button, as a focused row does (USE-184).
+  * **Without a press,** as when the page asks for the picture by itself, the line never takes focus, and the alert region announces it, as today.
+  * The line looks the same and sits in the same place in every case, and its words don't change.
 * **After Google**, the stopped account's words are the sign-in page's Google notice ("stopped"): first line "This account can't sign in.", second line "If you think this is a mistake, ask whoever runs this Tuckaway.", with the error icon, as "Google sign-in didn't work." has. The code step shows the one sentence in the code field's error slot, with the error icon, but the field keeps its usual border and is not marked invalid; focus goes to "Sign in", as for "Sign-in is busy".
 
 ## This item can't be read (USE-136)
@@ -7405,7 +7412,7 @@ The USE-130 flow is unchanged: a picture that does not load is asked for once mo
 | Line, 8px below | A 16px pause-circle in `pending`, 8px gap, text in `label`, `foreground`. This is the slot and style of the day's image limit (Limits, section 7) |
 | Exact words | Your image allowance for this month is reached. This image loads again from 5:30 on 24 January. |
 | Buttons | **No "Try again"** and no "View full size" |
-| Focus | Unchanged when the page asked without a press. When the person pressed "Try again" and this is the answer, the button goes and focus moves to the line (`tabindex="-1"`), as for the day's limit (USE-116) |
+| Focus | Unchanged when the page asked without a press. When the person pressed "Try again" and this is the answer, the button goes. The line takes focus by the day's-limit rule ([Limits](#limits-use-100-use-101-use-102-use-116-use-189), "Focus", USE-254): only if focus is still on the button or on nothing, and before anything is painted. Otherwise focus stays where the person put it, and the alert region announces the line |
 
 - A picture the browser already holds shows as usual. No line appears, which is true.
 - The `{time}` comes from the 429's `resetsAt`, so this works even when the page was drawn before the allowance was reached.
@@ -9196,6 +9203,7 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 - The waiting "Send a new code" label uses `muted`, not a lighter grey.
 - A field in error still shows focus: the `danger` border stays and the `accent` outline is added.
 - A button that shows a busy label, such as "Loading…" or "Checking…", is a **Busy button** ([Components](#components)). It is marked `aria-disabled`, never `disabled`, from the press until the answer. Focus and a screen reader stay on it through the wait, and a second press sends nothing. After the answer, focus goes where the screen's design says.
+- When the app moves focus, it does so in the same task as the change, before anything is painted (USE-240, USE-251). So focus never rests on the page in between, where a screen reader could land. The rule is for every screen; each screen's design says where focus goes.
 - A link that leaves the app says so in its name: where it goes and that it opens a new tab.
 - A first screen that says what is sent to an AI provider says it before the ways to save, and is built without storing whether it was seen.
 - A box that records agreement is never ticked for the person, and its links are outside its label.

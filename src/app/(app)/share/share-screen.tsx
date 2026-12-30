@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
@@ -202,8 +202,9 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Every new state starts at its heading, for a screen reader too.
-  useEffect(() => {
+  // Every new state starts at its heading, for a screen reader too. In the
+  // task that draws it: "Discard" has gone by then (USE-399).
+  useLayoutEffect(() => {
     if (phase.name !== "loading") heading.current?.focus();
   }, [phase.name]);
 

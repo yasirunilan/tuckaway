@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { createElement, type ReactNode } from "react";
+import { Activity, createElement, type ActivityProps, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,8 +9,10 @@ import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { itemPath, noteDeleted, noteLeftBy, noteOpened, notePictureShape, pictureShapeFor, resetOpened } from "@/lib/items/opened";
 import { toListItem, unreadableListItem, type ListItem } from "@/lib/items/summary";
 
+import { focusWhenDrawn } from "../../../tests/focus-when-gone";
+import { renderKept } from "../../../tests/kept-page";
 import { ItemList } from "./item-list";
-import { HomeHeading, ItemRow } from "./item-row";
+import { DeletedLine, HomeHeading, ItemRow } from "./item-row";
 import { SaveProvider } from "./save-provider";
 import { SettingsLink } from "./top-bar-actions";
 
@@ -129,6 +131,23 @@ describe("coming back to home from an item", () => {
     await showHome(home([B]));
     expect(screen.queryAllByRole("link").filter((link) => link.getAttribute("href")?.startsWith("/items/"))).toEqual([]);
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Save your first item" }));
+  });
+});
+
+// USE-251: home shown in a deleted item's place. The line by itself: all of
+// home sets a state as it is shown, which makes React run every effect at once.
+describe('"Item deleted.", focused as home is shown in the item\'s place', () => {
+  it("has focus by the end of the task that shows it, without scrolling", async () => {
+    const show = renderKept((mode) => createElement("main", null, createElement(Activity, { mode } as ActivityProps, createElement(DeletedLine, { owner: OWNER, className: "" }))));
+    act(() => show("hidden"));
+    noteDeleted(OWNER, B.id, "focus");
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    const line = () => screen.queryByText("Item deleted.")?.closest("p") ?? null;
+    const focused = await focusWhenDrawn(() => line() !== null && line()!.style.display !== "none", () => show("visible"));
+    expect(focused).toBe(line());
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    focus.mockRestore();
+    expect(document.activeElement).toBe(focused);
   });
 });
 

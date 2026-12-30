@@ -15,6 +15,8 @@ import { forgetRefusals, noteRefusal } from "@/lib/search/refusal";
 import { SEARCH_PAUSE_MS, SEARCHING_LABEL, SEARCHING_LABEL_MS, startSearch, type SearchState } from "@/lib/search/state";
 import type { SearchItem } from "@/lib/search/types";
 
+import { focusWhenDrawn } from "../../../tests/focus-when-gone";
+import { renderKept } from "../../../tests/kept-page";
 import { AddControl } from "./add-control";
 import { ItemList } from "./item-list";
 import { HomeHeading } from "./item-row";
@@ -824,6 +826,22 @@ describe("home that was empty, shown again by Back", () => {
     await back(view, { ...EMPTY, serverNow: LOADED_AT + 60_000 });
     expect(loading()).toBeNull();
     expect(nothing()).not.toBeNull();
+  });
+
+  // USE-251: the item page went, and its Delete with it. A page that is shown
+  // draws in a task of its own, and what runs after its change comes later still.
+  it("has focus on Item deleted. by the end of the task that shows home in the deleted item's place", async () => {
+    server(firstPage(pageOf([2])));
+    const start = { initial: pageOf([1, 2]) };
+    const show = renderKept((mode) => home(mode, start));
+    await act(async () => show("hidden"));
+    noteDeleted(OWNER, item(1).id, "focus");
+    const main = document.querySelector<HTMLElement>("main")!;
+    expect(main.style.display).toBe("none");
+    const focused = await focusWhenDrawn(() => main.style.display !== "none", () => show("visible"));
+    expect(focused?.textContent).toBe("Item deleted.");
+    await settle();
+    expect(document.activeElement).toBe(focused);
   });
 
   it("says so at once, with focus on it, when the item page deleted the last item", async () => {

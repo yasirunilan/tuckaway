@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
 import { Button, ROW_BUTTON } from "@/components/button";
 import { BlockedIcon, InfoIcon, PlusIcon } from "@/components/icons";
@@ -327,17 +327,20 @@ function Settings({
 
   const open = screen.sheet.step !== "closed";
   // The sheet is a native dialog: it keeps focus inside while open. Whether
-  // it is open follows the state and nothing else.
-  useEffect(() => {
+  // it is open follows the state and nothing else. In a layout effect, as the
+  // focus below is, which needs the dialog open or closed.
+  useLayoutEffect(() => {
     const element = dialog.current;
     if (!element) return;
     if (open && !element.open) element.showModal();
     else if (!open && element.open) element.close();
   }, [open]);
 
-  // Focus goes where the design says after each step, once the dialog has opened or closed.
+  // Focus goes where the design says after each step, once the dialog has
+  // opened or closed, in the task that draws the step: what had focus went
+  // with the step before, or with the sheet (USE-399).
   const focus = screen.focus;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focus) return;
     const ids: Record<typeof focus.target, string[]> = {
       label: ["token-label"],

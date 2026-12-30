@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, DownloadIcon, InfoIcon, KeyIcon, ListIcon, PhoneIcon, WarningIcon } from "@/components/icons";
@@ -191,8 +191,8 @@ function DeleteAccount({
     return () => document.removeEventListener("click", onClick, true);
   }, [deleting]);
 
-  // Where focus goes after an answer, and the button kept in view.
-  useEffect(() => {
+  // Where focus goes after an answer, in the task that draws it (USE-251), and the button kept in view.
+  useLayoutEffect(() => {
     if (!problem) return;
     if (problem.place === "code" && problem.kind === "error") codeField.current?.focus();
     // A wrong or busy app code has used up the email code too; the next thing to type is a new app code.

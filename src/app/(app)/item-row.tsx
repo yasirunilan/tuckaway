@@ -239,12 +239,13 @@ export function DeletedLine({ owner, className }: { owner: string; className: st
   // Leaving home clears it (`useClearDeletedOnLeave`).
 
   const mode = notice?.mode ?? null;
+  // Focused in the task that shows home (USE-251). Noted as focused later: a
+  // state set in a layout effect would cut the change between pages short.
+  useLayoutEffect(() => {
+    if (mode === "focus") line.current?.focus({ preventScroll: true });
+  }, [mode]);
   useEffect(() => {
-    if (mode === "focus") {
-      line.current?.focus({ preventScroll: true });
-      noticeShown(owner);
-      return;
-    }
+    if (mode === "focus") return noticeShown(owner);
     if (mode !== "announce") return;
     // Filled a moment after the region is in the page, so it is read out.
     const timer = setTimeout(() => noticeShown(owner), 100);
