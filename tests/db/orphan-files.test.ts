@@ -1060,14 +1060,16 @@ describe("the listing's plan", () => {
     // deployment might hold: on a nearly empty bucket any plan is cheap and
     // says nothing. The files and the column statistics are rolled back; the
     // table's row estimate, which analyze writes in place, stays raised on
-    // this local stack until its next automatic analyze.
+    // this local stack until its next automatic analyze. The folders are in
+    // capitals, so no account's: the upload check counts an account's files
+    // for each row put into its folder, and here it would do so 20,000 times.
     class RolledBack {
       constructor(readonly plan: string) {}
     }
     const outcome = await sql
       .begin(async (tx) => {
         await tx`insert into storage.objects (bucket_id, name, created_at)
-                 select 'items', gen_random_uuid()::text || '/' || gen_random_uuid()::text || '.png', now() - interval '2 days'
+                 select 'items', upper(gen_random_uuid()::text) || '/' || gen_random_uuid()::text || '.png', now() - interval '2 days'
                    from generate_series(1, 20000)`;
         await tx`analyze storage.objects`;
         // A plan made once for any account, as a long-lived connection keeps.
