@@ -5,6 +5,7 @@ import { Fragment, useEffect, useId, useRef, useState, type MouseEvent, type Rea
 
 import { Button, BUTTON_LINK, TEXT_LINK } from "@/components/button";
 import { ClockIcon, DownloadIcon, InfoIcon, KeyIcon, ListIcon, PhoneIcon, WarningIcon } from "@/components/icons";
+import { KeptMessage, KeptSize } from "@/components/kept-message";
 import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
 import {
@@ -312,13 +313,17 @@ function DeleteAccount({
         <Fragment key="ask-lower">
           {/* Always present, so a screen reader announces a problem when it appears. */}
           <div role="alert" className={AREA}>
-            {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} busy={sendProblem.problem === "session_busy"} /> : null}
-            {signInWait ? (
-              <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-                <InfoIcon className="mt-0.5" />
-                <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
-              </p>
-            ) : null}
+            <KeptMessage waiting={sending} shown={sendProblem}>
+              {(trouble) => <SendProblemLines trouble={trouble} />}
+            </KeptMessage>
+            <KeptMessage waiting={sending} shown={signInWait}>
+              {() => (
+                <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
+                  <InfoIcon className="mt-0.5" />
+                  <span>{SIGNED_IN_JUST_NOW_TEXT}</span>
+                </p>
+              )}
+            </KeptMessage>
           </div>
           <div className={BUTTONS}>
             {/* Not the danger colour: sending a code deletes nothing. Tabular figures, so the countdown does not jitter. */}
@@ -328,7 +333,7 @@ function DeleteAccount({
               aria-disabled={sending || signInWaitLeft > 0 || undefined}
               className={`tabular-nums ${BUSY} ${PAIR}`}
             >
-              {sending ? "Sending…" : emailMeLabel(signInWaitLeft)}
+              <KeptSize waiting={sending}>{sending ? "Sending…" : emailMeLabel(signInWaitLeft)}</KeptSize>
             </Button>
             <Link href="/settings" prefetch={false} className={`${BUTTON_LINK.outlined} ${PAIR}`}>
               Cancel
@@ -372,6 +377,7 @@ function DeleteAccount({
             error={codeProblem?.kind === "error" ? codeProblem.text : undefined}
             answer={codeProblem}
             notice={codeProblem?.kind === "notice" ? codeProblem.text : undefined}
+            waiting={deleting}
             value={code}
             // Spaces and invisible characters, typed or pasted, are dropped as
             // they arrive. No maxLength: a paste with a space at either end must
@@ -399,6 +405,7 @@ function DeleteAccount({
               error={appCodeProblem?.kind === "error" ? appCodeProblem.text : undefined}
               answer={appCodeProblem}
               notice={appCodeProblem?.kind === "notice" ? appCodeProblem.text : undefined}
+              waiting={deleting}
               value={appCode}
               onChange={(event) => setAppCode(removeCodeSpacing(event.target.value))}
               onFocus={selectOnFocus}
@@ -419,12 +426,17 @@ function DeleteAccount({
       {check.slot}
       <Fragment key="code-lower">
         <div role="alert" className={AREA}>
-          {areaProblem?.info ? <InfoLine>{areaProblem.text}</InfoLine> : areaProblem ? <Problem text={areaProblem.text} signInAgain={areaProblem.signInAgain === true} /> : null}
-          {sendProblem ? <Problem text={sendProblem.text} signInAgain={sendProblem.problem === "signed_out"} busy={sendProblem.problem === "session_busy"} /> : null}
+          {/* "Delete account" takes both messages away at its press, "Send a new code" only its own. */}
+          <KeptMessage waiting={deleting} shown={areaProblem}>
+            {(area) => (area.info ? <InfoLine>{area.text}</InfoLine> : <Problem text={area.text} signInAgain={area.signInAgain === true} />)}
+          </KeptMessage>
+          <KeptMessage waiting={deleting || sending} shown={sendProblem}>
+            {(trouble) => <SendProblemLines trouble={trouble} />}
+          </KeptMessage>
         </div>
         <div className={`${BUTTONS} md:flex-wrap`}>
           <Button ref={deleteButton} variant="danger" onClick={() => void confirm()} aria-disabled={deleting || undefined} className={`${BUSY} ${PAIR}`}>
-            {deleting ? "Deleting…" : "Delete account"}
+            <KeptSize waiting={deleting}>{deleting ? "Deleting…" : "Delete account"}</KeptSize>
           </Button>
           {/* Tabular figures, so the button's width does not jitter as the seconds change. */}
           <Button
@@ -435,7 +447,7 @@ function DeleteAccount({
             aria-disabled={deleting || sending || secondsLeft > 0 || undefined}
             className={`tabular-nums aria-disabled:text-muted ${PAIR}`}
           >
-            {sending ? "Sending…" : resendLabel(secondsLeft)}
+            <KeptSize waiting={deleting || sending}>{sending ? "Sending…" : resendLabel(secondsLeft)}</KeptSize>
           </Button>
           <Link
             href="/settings"
@@ -508,6 +520,11 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
       <span>{children}</span>
     </li>
   );
+}
+
+/** Why "Email me a code" or "Send a new code" sent none. */
+function SendProblemLines({ trouble }: { trouble: SendTrouble }) {
+  return <Problem text={trouble.text} signInAgain={trouble.problem === "signed_out"} busy={trouble.problem === "session_busy"} />;
 }
 
 /** A failure in the error area, and "Sign in again" under it when the session is gone, leading back here. */

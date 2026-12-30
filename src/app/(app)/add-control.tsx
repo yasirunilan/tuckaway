@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 
 import { Button, FOCUS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { Switch } from "@/components/switch";
 import { TextArea } from "@/components/text-field";
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
@@ -339,6 +340,47 @@ export function AddControl() {
   );
 }
 
+/** What stands above "Save": the icon and colour it is drawn with, its words, and the way out offered with them. */
+type SheetMessage = { look: "error" | "limit" | "pause"; text: string; way: SaveError | null } | { look: "busy"; way: SaveError | null };
+
+function SheetMessageLines({ message }: { message: SheetMessage }) {
+  return (
+    <>
+      {message.look === "busy" ? (
+        <p data-fade-in className="flex items-start gap-2 text-label text-pending">
+          <ClockIcon className="mt-0.5" />
+          {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
+          <span>
+            Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
+            <span className="max-md:hidden">{BUSY_SHEET_TEXT.tab}</span>
+          </span>
+        </p>
+      ) : message.look === "error" ? (
+        <p data-fade-in className="flex items-start gap-2 text-label text-danger">
+          <ErrorIcon className="mt-0.5" />
+          <span>{message.text}</span>
+        </p>
+      ) : (
+        <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
+          {message.look === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
+          <span>{message.text}</span>
+        </p>
+      )}
+      {message.way === "signed_out" ? (
+        // A plain link, so the sign-in page loads as a new document.
+        <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+          Sign in again
+        </a>
+      ) : null}
+      {message.way === "account_changed" ? (
+        <Button variant="text" onClick={() => window.location.reload()}>
+          Reload
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 type AddFormProps = {
   initial: Draft;
   /** The owner's "Don't analyze new items", or null when not known. */
@@ -404,6 +446,9 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
   // The way out that goes with the message, only in the last sheet that
   // comes back: it loses whatever hasn't been shown yet.
   const way = imageError || !last ? null : error;
+  // One value for all that is drawn above "Save", so that its space stays as it was while the save waits (USE-241).
+  const message: SheetMessage | null =
+    shownError !== null ? { look: "error", text: shownError, way } : busyLine ? { look: "busy", way } : limit ? { look: limit.icon === "pause" ? "pause" : "limit", text: limit.text, way } : null;
 
   useEffect(() => {
     onDraft({ id: attemptId, text, image, skipAiChoice });
@@ -554,39 +599,9 @@ function AddForm({ initial, setting, error, busy, last, onSubmit, onDraft, onClo
 
       {/* Always present, so a screen reader announces an error when it appears. */}
       <div role="alert" className="mt-2 empty:hidden">
-        {shownError ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-            <ErrorIcon className="mt-0.5" />
-            <span>{shownError}</span>
-          </p>
-        ) : null}
-        {busyLine ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-            <ClockIcon className="mt-0.5" />
-            {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
-            <span>
-              Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
-              <span className="max-md:hidden">{BUSY_SHEET_TEXT.tab}</span>
-            </span>
-          </p>
-        ) : null}
-        {limit ? (
-          <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-            {limit.icon === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
-            <span>{limit.text}</span>
-          </p>
-        ) : null}
-        {way === "signed_out" ? (
-          // A plain link, so the sign-in page loads as a new document.
-          <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-            Sign in again
-          </a>
-        ) : null}
-        {way === "account_changed" ? (
-          <Button variant="text" onClick={() => window.location.reload()}>
-            Reload
-          </Button>
-        ) : null}
+        <KeptMessage waiting={busy} shown={message}>
+          {(said) => <SheetMessageLines message={said} />}
+        </KeptMessage>
       </div>
 
       {/* The sheet closes at the press, so Save waits only in a sheet that came back to copy first.

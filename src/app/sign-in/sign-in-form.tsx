@@ -4,6 +4,7 @@ import { useActionState, useEffect, useLayoutEffect, useRef, useState, useSyncEx
 
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
+import { KeptSpace, useKept } from "@/components/kept-message";
 import { NO_POLICY_LINKS, PolicyLinksLine } from "@/components/policy-link";
 import { useSecurityCheck } from "@/components/security-check";
 import { TextField } from "@/components/text-field";
@@ -113,6 +114,9 @@ export function SignInForm({
   // is pressed.
   const notice = useSyncExternalStore(noSubscription, signInNoticeOnce, () => null);
   const [noticeGone, setNoticeGone] = useState(false);
+  const shownNotice = noticeGone ? null : notice;
+  // The line's space, and the smaller gap under it, stay until the answer (USE-241).
+  const keptNotice = useKept(requesting, shownNotice);
 
   const emailField = useRef<HTMLInputElement>(null);
   const googleLink = useRef<HTMLAnchorElement>(null);
@@ -199,14 +203,18 @@ export function SignInForm({
     );
   }
 
-  const showNotice = notice !== null && !noticeGone;
   const answer = request.step === "email" && answerGone !== request ? request.answer : undefined;
   return (
     <>
       <div key="email-upper">
         {/* Filled after the page loads, so its line is announced once. */}
         <div role="status">
-          <SignInNoticeLine notice={showNotice ? notice : null} signUps={signUps} />
+          {keptNotice ? (
+            <KeptSpace>
+              <SignInNoticeLine notice={keptNotice} signUps={signUps} />
+            </KeptSpace>
+          ) : null}
+          <SignInNoticeLine notice={shownNotice} signUps={signUps} />
         </div>
         <form
           id={EMAIL_FORM}
@@ -219,7 +227,7 @@ export function SignInForm({
             setAnswerGone(request);
           }}
           noValidate
-          className={showNotice ? "mt-6" : "mt-10"}
+          className={shownNotice || keptNotice ? "mt-6" : "mt-10"}
         >
           <h1 className="font-serif text-heading font-medium">Sign in</h1>
           {fromShare ? <p className="mt-2 text-body-sm text-muted">Sign in to see what was shared. Nothing is saved until you choose Save.</p> : null}
@@ -237,6 +245,7 @@ export function SignInForm({
               notice={answer?.kind === "notice" ? answer.text : undefined}
               info={answer?.kind === "info" ? answer.text : undefined}
               refusal={answer?.kind === "refusal" ? answer.text : undefined}
+              waiting={requesting}
               value={email}
               onChange={(event) => {
                 setEmail(event.target.value);

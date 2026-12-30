@@ -4,11 +4,13 @@ import { Activity, createElement, type ActivityProps } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import type { ShrunkImage } from "@/lib/save/shrink";
 import { EMPTY_DRAFT, INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 import { warmSave } from "@/lib/save/warm";
 
 import { focusWhenGone } from "../../../tests/focus-when-gone";
+import { keptText, shownText } from "../../../tests/kept-space";
 import { AddControl, TopBarSave } from "./add-control";
 import { LANDING_MS } from "./answer-region";
 import { SaveProvider } from "./save-provider";
@@ -634,8 +636,9 @@ describe("the add sheet that came back to copy first, while it saves", () => {
     expect(save.className).toContain("aria-disabled:text-muted");
     // What is being saved is what the field holds.
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).readOnly).toBe(true);
-    // Its words go while it saves.
-    expect(screen.getByRole("alert").textContent).toBe("");
+    // Its words go while it saves, and their space stays (USE-241).
+    expect(shownText(screen.getByRole("alert"))).toBe("");
+    expect(keptText(screen.getByRole("alert"))).toContain(SIGNED_OUT);
 
     await user.click(save);
     await user.keyboard(" ");
@@ -654,6 +657,57 @@ describe("the add sheet that came back to copy first, while it saves", () => {
     expect(document.activeElement).toBe(save);
     expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" }).readOnly).toBe(false);
     expect(network.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  // USE-241: the space above Save holds what was there, its way out included,
+  // until the answer, which is put in afresh. The way out is the last draft's.
+  it.each([
+    ["the person signed out", () => new Response(null, { status: 401 }), `${SIGNED_OUT}Sign in again`],
+    ["another account signed in", () => Response.json({ error: "account_changed" }, { status: 409 }), /Reload$/],
+    ["Tuckaway busy", () => sessionBusyResponse(), /^Couldn't save\. /],
+    ["a server error", () => new Response(null, { status: 500 }), "Couldn't save. Something went wrong on our side. Try again."],
+    ["the day's saves used up", () => Response.json({ error: "daily_limit", message: "m", limit: 50, resetsAt: "2026-12-30T00:00:00.000Z" }, { status: 429 }), /50/],
+  ])("keeps the space of its message while it saves, and says the answer afresh: %s, twice", async (_how, refusal, words) => {
+    const { network, user, save } = await saving();
+    const area = screen.getByRole("alert");
+    await network.answer(refusal());
+    const before = area.querySelector("p")!;
+    const text = shownText(area);
+    if (typeof words === "string") expect(text).toBe(words);
+    else expect(text).toMatch(words);
+    expect(keptText(area)).toBeNull();
+
+    await user.click(save);
+    expect(save.textContent).toBe("Saving…");
+    expect(before.isConnected).toBe(false);
+    expect(shownText(area)).toBe("");
+    expect(keptText(area)).toBe(text);
+    const kept = area.querySelector("p")!;
+    // Drawn just as it was, so it is just as tall.
+    expect(kept.outerHTML).toBe(before.outerHTML);
+
+    await network.answer(refusal());
+    expect(shownText(area)).toBe(text);
+    expect(keptText(area)).toBeNull();
+    expect(area.querySelector("p")).not.toBe(kept);
+  });
+
+  it("keeps no second space under a line that stays while it saves: the one about an image that can't be used", async () => {
+    const { network, user, page, save } = await saving();
+    await network.answer(new Response(null, { status: 500 }));
+    fireEvent.change(page.dialog.querySelector<HTMLInputElement>('input[type="file"]')!, { target: { files: [new File(["x"], "made-up.png", { type: "image/png" })] } });
+    await act(async () => {
+      shrink.waiting.shift()?.(null);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const area = screen.getByRole("alert");
+    const line = area.querySelector("p");
+    expect(shownText(area)).toBe("That file can't be saved as an image. Choose a different one.");
+    await user.click(save);
+    expect(save.textContent).toBe("Saving…");
+    expect(area.querySelector("p")).toBe(line);
+    expect(shownText(area)).toBe("That file can't be saved as an image. Choose a different one.");
+    expect(keptText(area)).toBeNull();
   });
 
   it("locks the switch and the image button: marked, doing nothing, keeping focus, and working again after the answer", async () => {

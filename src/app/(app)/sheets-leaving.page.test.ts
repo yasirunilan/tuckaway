@@ -281,13 +281,18 @@ describe("what changes as a sheet closes is not drawn while it slides out (USE-3
     expect(seen.at(-1)).toBeNull();
   });
 
-  it('the delete confirmation, deleted, reads "Deleting…" at every commit until the sheet has gone', async () => {
+  it.each([
+    ["", null],
+    // Pressed again after a refusal, whose space it keeps (USE-241).
+    [" at a second press, with the space of its problem line,", "failed"],
+  ] as const)('the delete confirmation, deleted%s reads "Deleting…" at every commit until the sheet has gone', async (_press, problem) => {
     let answer: (result: Awaited<ReturnType<typeof deleteItem>>) => void = noop;
     vi.mocked(deleteItem).mockImplementation(() => new Promise((resolve) => (answer = resolve)));
-    const view = recorded(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true } }), words);
+    const view = recorded(createElement(DeleteItem, { item: item(), owner: OWNER, onDeleted: noop, onAccountChanged: noop, initial: { open: true, problem } }), words);
     render(view.element);
     await act(async () => press("Delete"));
     const before = drawn();
+    expect(before.includes("Couldn't delete this item.")).toBe(problem !== null);
     expect(before).toMatch(/Deleting…Cancel$/);
     view.seen.length = 0;
     await act(async () => answer("deleted"));
