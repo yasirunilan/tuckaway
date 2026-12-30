@@ -63,8 +63,8 @@ describe("the lint rule for those modules", () => {
     return result.messages.filter((message) => message.ruleId === RULE).map((message) => message.message);
   }
 
-  // The first case starts ESLint, which a busy machine stretches past the
-  // usual limit of five seconds (USE-158).
+  // The first case starts ESLint, which a busy machine stretched past the
+  // five seconds a test then had (USE-158).
   it.each([
     ["a page", "src/app/(app)/page.tsx", `import { openTokenContext } from "@/lib/capture/token-context";\nexport default openTokenContext;`],
     ["another endpoint", "src/app/api/items/route.ts", `import { authenticate } from "@/lib/capture/authenticate";\nexport const GET = authenticate;`],

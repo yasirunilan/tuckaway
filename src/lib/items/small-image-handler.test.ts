@@ -469,11 +469,13 @@ describe("storeSmallWithSession (USE-115)", () => {
     expect(await storeSmallWithSession(client({ data: null, error: { statusCode: "400", message: "x" } }), "p", SEALED, async () => 99)).toBe("full");
   });
 
+  // Its own limit is part of the test: with the 20 ms ignored, the store would
+  // still give up, after its usual 5 seconds (USE-234).
   it("throws on any other failure, the space being enough or unknown, and when storage does not answer", async () => {
     await expect(storeSmallWithSession(client({ data: null, error: { statusCode: "400" } }), "p", SEALED, async () => 100)).rejects.toThrow();
     await expect(storeSmallWithSession(client({ data: null, error: { statusCode: "500" } }), "p", SEALED, async () => null)).rejects.toThrow();
     await expect(storeSmallWithSession(client("hangs"), "p", SEALED, noSpaceAsked, 20)).rejects.toThrow();
-  });
+  }, 3_000);
 });
 
 describe("attachSmallWithSession (USE-115)", () => {

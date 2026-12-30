@@ -60,11 +60,13 @@ describe("removing a page of unconfirmed uploads", () => {
     expect(String((error as Error).message)).toBe("queue remove_orphans failed");
   });
 
+  // The test's limit is part of it: with the 20 ms ignored, the removal would
+  // still give up, after its usual 10 seconds (USE-234).
   it("gives up at its own time limit, 10 seconds by default", async () => {
     expect(DEFAULT_ORPHAN_REMOVE_TIMEOUT_MS).toBe(10_000);
     const { queue } = service(() => new Promise<Response>(() => {}), { orphanRemoveTimeoutMs: 20 });
     await expect(queue.removeFiles(owner, [PATH])).rejects.toBeInstanceOf(QueueError);
-  });
+  }, 3_000);
 });
 
 describe("listing", () => {

@@ -54,8 +54,8 @@ const SPELLINGS: [name: string, file: string, source: string][] = [
 ];
 
 describe("the service-key client", () => {
-  // The first case starts ESLint, which a busy machine stretches past the
-  // usual limit of five seconds (USE-158).
+  // The first case starts ESLint, which a busy machine stretched past the
+  // five seconds a test then had (USE-158).
   it.each(SPELLINGS)("cannot be loaded outside the worker through %s", async (_name, file, source) => {
     expect(await violations(file, source)).toEqual(["restricted"]);
   }, 60_000);
@@ -240,6 +240,8 @@ describe("the service-key client", () => {
     expect(results.some((result) => result.filePath.endsWith(path.join("src", "lib", "worker", "queue.ts")))).toBe(true);
     // Lints the whole tree. With every rule it took 11 s at a load of 16 and
     // went past 60 s at a load of about 57 (USE-200); with this rule alone it
-    // takes 4 s at a load of 25, and the limit allows for a machine far busier.
-  }, 120_000);
+    // takes 4 s at a load of 25. At the lowest priority, within the whole test
+    // run, it took up to 90 s (USE-234). The tree keeps growing, and the limit
+    // guards no speed, so it is set far beyond that.
+  }, 240_000);
 });

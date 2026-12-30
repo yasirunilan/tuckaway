@@ -110,8 +110,8 @@ describe("past a column's limit", () => {
     expect(named(headTerms({ title: null, summary: note, tags: [] }))).toEqual(named(terms).map((name) => name.replace("note", "about")));
   });
 
-  // A whole page's text: 274 ms at a load of 16, and past the usual limit of
-  // five seconds at a load of about 57 (USE-200).
+  // A whole page's text: 274 ms at a load of 16, and past the five seconds a
+  // test then had at a load of about 57 (USE-200).
   it("keeps the first 16,384 words of a page", () => {
     const text = cyrillicProse(TEXT_CHARS);
     const terms = textTerms(text);

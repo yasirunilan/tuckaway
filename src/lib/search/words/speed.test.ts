@@ -50,8 +50,8 @@ function cuttingRounds(text: string, ...others: string[]): number[][] {
 const least = (rounds: number[][], index: number) => Math.min(...rounds.map((round) => round[index]));
 
 // Each measurement cuts its text again and again, for at least 50 ms of CPU
-// time, and a test takes up to twelve; a busy machine stretches that past
-// the usual limit of five seconds. The time that matters is checked in CPU
+// time, and a test takes up to twelve; a busy machine stretched that past
+// the five seconds a test then had. The time that matters is checked in CPU
 // time; each test's own limit, which is wall-clock time, is set well beyond
 // it.
 describe("cutting the longest page text", () => {

@@ -2215,6 +2215,14 @@ describe("an image while the image allowance is reached", () => {
         expect(screen.queryByText(/image allowance/)).toBeNull();
       }
     });
+
+    // It is never read, so the allowance holds nothing back: no time to wait for, and a clock that stands still would say there is one.
+    it('says nothing of the allowance for an image saved "Don\'t analyze": the usual paragraph, and the clock turning', () => {
+      drawWith(detail({ kind: "image", status: "pending", skipAi: true, note: null }));
+      expect(document.body.textContent).not.toMatch(/paused|image allowance/i);
+      expect(screen.getByText(PENDING_PARAGRAPH)).toBeTruthy();
+      expect(document.querySelector(".animate-spin")).not.toBeNull();
+    });
   });
 
   describe('"Try again" and "Analyze this" on an image (section 5)', () => {

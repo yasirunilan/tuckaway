@@ -497,7 +497,7 @@ describe("a 10 MB file built to make the walk expensive (threat 49)", () => {
   };
 
   // Walks of a 10 MB file, again and again for each measurement, which a
-  // busy machine stretches past the usual five seconds (USE-158). The checks
+  // busy machine stretched past the five seconds a test then had (USE-158). The checks
   // below bound the walk; the test's own limit is wall-clock time, so it is
   // set well beyond them.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {

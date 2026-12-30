@@ -553,7 +553,7 @@ describe("a 10 MB file built to make the walk expensive", () => {
   };
 
   // Building a 10 MB file and walking it twice, which a busy machine
-  // stretches past the usual limit of five seconds (USE-158). The walk is
+  // stretched past the five seconds a test then had (USE-158). The walk is
   // bounded below in CPU time; the test's own limit is set well beyond it.
   it.each(FILES)("%s: bounded memory and time", (_name, make, expected) => {
     const file = make();

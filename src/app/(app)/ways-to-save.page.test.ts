@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { EyeOffIcon, InfoIcon } from "@/components/icons";
 import type { AiNoteFacts } from "@/lib/guide/ai-note";
 import { resetOpened } from "@/lib/items/opened";
 
@@ -12,10 +13,10 @@ import { LANDING_MS } from "./answer-region";
 // The guide (USE-107) on a simulated page: what a screen reader meets and in
 // which order, the first row by device, "Save something" and where focus goes
 // after the first save, and that nothing is stored to show it. Since USE-175
-// also the AI note's search sentence in every state, and which action may
-// hyphenate its label. How it looks
-// at each width and text size is checked by hand in a browser
-// (docs/ARCHITECTURE.md, "How behaviour is tested").
+// also the AI note's search sentence and icon in every state, and which
+// action may hyphenate its label. How it looks at each width and text size
+// is checked by hand in a browser (docs/ARCHITECTURE.md, "How behaviour is
+// tested").
 
 // Opening the sheet warms the save's function with a request of its own
 // (USE-172), which these tests leave out.
@@ -390,5 +391,25 @@ describe("the AI note in every state, on home and on /guide (USE-175)", () => {
   it.each(STATES)("on /guide, setting $skipAi, search sent $searchSendsQueries, policy $privacyUrl: says what is typed in search is sent exactly when it is", async (facts) => {
     await drawGuide("page", facts);
     expect(namesSearch()).toBe(facts.searchSendsQueries);
+  });
+
+  // The crossed eye says that new items stay out of AI, so it stands only
+  // while the setting is known to be on.
+  const drawing = (icon: Element) => [...icon.children].map((shape) => shape.outerHTML).join("");
+  const noteIcon = () => drawing(screen.getByRole("heading", { name: "What's sent to an AI provider" }).parentElement!.previousElementSibling!.querySelector("svg")!);
+  const PLACES = [
+    ["on home", drawHome],
+    ["on /guide", (facts: AiNoteFacts) => drawGuide("page", facts)],
+  ] as const;
+
+  describe.each(PLACES)("%s", (_place, draw) => {
+    it.each(STATES)("setting $skipAi, search sent $searchSendsQueries, policy $privacyUrl: shows the crossed eye exactly while the setting is on, else the i", async (facts) => {
+      await draw(facts);
+      const shown = noteIcon();
+      cleanup();
+      const [eye, info] = [EyeOffIcon, InfoIcon].map((icon) => drawing(render(createElement(icon)).container.querySelector("svg")!));
+      expect(eye).not.toBe(info);
+      expect(shown).toBe(facts.skipAi === true ? eye : info);
+    });
   });
 });

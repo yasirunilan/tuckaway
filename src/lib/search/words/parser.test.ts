@@ -45,7 +45,7 @@ describe("parseTokens", () => {
 
   // Slow on purpose: without its memo the parser takes time in the square of
   // the length on these texts, over a second in all, which a busy machine
-  // stretched past the usual limit of five seconds (USE-158). Nothing here is
+  // stretched past the five seconds a test then had (USE-158). Nothing here is
   // timed, so the limit is set well beyond it.
   it("finds the same tokens with its memo off, including on text that makes it guess", () => {
     const hostile = GUESS_UNITS.map((unit) => repeatTo(unit, 3000));

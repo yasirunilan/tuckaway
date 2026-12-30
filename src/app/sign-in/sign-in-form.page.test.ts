@@ -49,6 +49,20 @@ function expectFieldInError(field: HTMLElement, error: string) {
   expect(note?.textContent).toBe(error);
 }
 
+/**
+ * Once `error` is on the page, waits for focus to reach the field named
+ * `name`, then checks it as above. React draws the answer first and moves
+ * focus in an effect that runs in a task of its own after it
+ * (tests/focus-when-gone.ts), so on a busy machine focus can come a moment
+ * after the words.
+ */
+async function expectFocusInError(name: string, error: string) {
+  await screen.findByText(wholeText(error));
+  const field = screen.getByRole("textbox", { name });
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expectFieldInError(field, error);
+}
+
 describe("the sign-in form, a field in error", () => {
   it("puts focus back in the email field after the address is refused", async () => {
     auth.requestCode.mockResolvedValue({ step: "email", error: INVALID_EMAIL_MESSAGE });
@@ -62,7 +76,7 @@ describe("the sign-in form, a field in error", () => {
     await user.click(screen.getByRole("button", { name: "Send code" }));
     // An address the browser refuses takes no security-check token (USE-103).
     expect(auth.requestCode).toHaveBeenCalledWith("not an address", { captchaToken: undefined });
-    expectFieldInError(await screen.findByRole("textbox", { name: "Email" }), INVALID_EMAIL_MESSAGE);
+    await expectFocusInError("Email", INVALID_EMAIL_MESSAGE);
   });
 
   it("puts focus back in the code field after a wrong code", async () => {
@@ -77,8 +91,7 @@ describe("the sign-in form, a field in error", () => {
     await user.type(code, "0123456789");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(auth.verifyCode).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText(WRONG_CODE_MESSAGE)).toBeTruthy();
-    expectFieldInError(screen.getByRole("textbox", { name: "10-digit code" }), WRONG_CODE_MESSAGE);
+    await expectFocusInError("10-digit code", WRONG_CODE_MESSAGE);
   });
 });
 

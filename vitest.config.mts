@@ -15,6 +15,14 @@ const alias = {
   "server-only": fileURLToPath(new URL("./node_modules/server-only/empty.js", import.meta.url)),
 };
 
+// What a unit or page test may take, in every time zone it runs in. Vitest's
+// own 5 s was too close to real work: on a busy machine at the lowest
+// priority, tests that take under a second otherwise took over 3 s, and some
+// over 5 (USE-234). This limit is there to stop a test that hangs, not to
+// time the code. A test that is there to catch slow code says so itself, with
+// a bound it checks or a limit of its own. The hook limit stays vitest's 10 s.
+const TEST_LIMIT_MS = 30_000;
+
 // scripts/: the rules that decide which CI checks a change runs.
 // android/: the example manifest of the Android app (USE-74).
 // tests/*.test.ts: checks of the test set-up itself that need no
@@ -30,6 +38,7 @@ const unit = {
   environment: "node",
   // A made-up content main key (USE-134) for every file.
   setupFiles: ["tests/next-globals.ts", "tests/content-key-setup.ts"],
+  testTimeout: TEST_LIMIT_MS,
 };
 
 // A simulated page: focus, presses, typing and live regions in one
@@ -53,6 +62,7 @@ const page = {
     },
   },
   setupFiles: ["tests/page-setup.ts"],
+  testTimeout: TEST_LIMIT_MS,
 };
 
 const root = fileURLToPath(new URL(".", import.meta.url));

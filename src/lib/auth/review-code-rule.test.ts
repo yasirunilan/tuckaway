@@ -29,8 +29,8 @@ async function violations(file: string, source: string): Promise<string[]> {
 }
 
 describe("the review code's setting", () => {
-  // The first case starts ESLint, which a busy machine stretches past the
-  // usual limit of five seconds (USE-158).
+  // The first case starts ESLint, which a busy machine stretched past the
+  // five seconds a test then had (USE-158).
   it.each([
     ["a property of process.env", `export const code = process.env.${NAME};`],
     ["a string in brackets", `export const code = process.env["${NAME}"];`],

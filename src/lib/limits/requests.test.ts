@@ -352,6 +352,8 @@ describe("the file's count (USE-183)", () => {
     expect(asked).toEqual([]);
   });
 
+  // Its own limit is part of the test: with the 20 ms ignored, the call would
+  // still give up, after its usual 5 seconds (USE-234).
   it("fails when the call itself throws, and gives up on a database that does not answer in time", async () => {
     const throwing = () => {
       throw new Error(SENTINEL);
@@ -363,7 +365,7 @@ describe("the file's count (USE-183)", () => {
       }),
     } as unknown as SupabaseClient;
     await expect(takeImageFile(hanging, ITEM, null, LIMIT, 20)).rejects.toBeInstanceOf(RequestCountError);
-  });
+  }, 3_000);
 
   it("reads the deployment's image limit for each request in the app's own count", async () => {
     vi.stubEnv("REQUEST_LIMIT_IMAGE", "50/100");
@@ -445,6 +447,8 @@ describe("a small copy's count (USE-115)", () => {
     expect(asked).toEqual([]);
   });
 
+  // Its own limit is part of the test: with the 20 ms ignored, the call would
+  // still give up, after its usual 5 seconds (USE-234).
   it("fails when the call itself throws, and gives up on a database that does not answer in time", async () => {
     const throwing = () => {
       throw new Error(SENTINEL);
@@ -456,7 +460,7 @@ describe("a small copy's count (USE-115)", () => {
       }),
     } as unknown as SupabaseClient;
     await expect(takeSmallImageFile(hanging, ITEM, null, 20)).rejects.toBeInstanceOf(RequestCountError);
-  });
+  }, 3_000);
 });
 
 describe("the replies", () => {

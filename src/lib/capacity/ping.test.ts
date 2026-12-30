@@ -76,6 +76,8 @@ describe("sending the ping", () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
+  // Its own limit is part of the test: with the 20 ms ignored, the request would
+  // still be aborted, after its usual 5 seconds (USE-234).
   it("aborts the request at the timeout", async () => {
     let aborted = false;
     const slow: typeof fetch = (_input, init) =>
@@ -87,5 +89,5 @@ describe("sending the ping", () => {
       });
     expect(await sendCapacityPing(BASE, UNDER, slow, 20)).toBe("failed");
     expect(aborted).toBe(true);
-  });
+  }, 3_000);
 });

@@ -1103,6 +1103,8 @@ describe("home shown again while imported images are read", () => {
     }
 
     // Done when 1 and 4: 15 Backs in a minute are 15 of the item page's 60 requests.
+    // Each Back draws the whole long list again: a second or two in all, but
+    // over half a minute on a busy machine at the lowest priority (USE-234).
     it("asks once for each Back while the same imported images wait, and keeps the place and focus each time", async () => {
       const { network, view } = await longList(...Array.from({ length: 15 }, () => first(3)));
       for (let times = 1; times <= 15; times++) {
@@ -1111,7 +1113,7 @@ describe("home shown again while imported images are read", () => {
         expect(network.asked).toHaveLength(times);
       }
       expect(new Set(network.asked.map(({ url }) => url))).toEqual(new Set(["/api/items"]));
-    }, 30_000);
+    }, 90_000);
 
     // Done when 2: an image read between two Backs shows in its place.
     it("reads on once an image has been read, shows it in its place, and asks once on the next Back", async () => {

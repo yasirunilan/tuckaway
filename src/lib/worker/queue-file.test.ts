@@ -280,6 +280,8 @@ describe("readFile's egress count", () => {
     expect(empty.counts).toEqual([]);
   });
 
+  // The limit is part of the last case: with its 50 ms ignored, the count would
+  // still be given up, after its usual 5 seconds (USE-234).
   it.each([
     ["a database error", { count: () => Response.json({ code: "22023", message: `SENTINEL ${PATH} ${A}` }, { status: 400 }) }],
     [
@@ -297,7 +299,7 @@ describe("readFile's egress count", () => {
     expect(counts).toHaveLength(1);
     expect(lines).toEqual([FAILED]);
     expect(lines.join("")).not.toMatch(/SENTINEL|file\.png|00000000-/);
-  });
+  }, 3_000);
 
   it("is the queue's own countFileRead, which sends nothing for 0 bytes and never throws", async () => {
     const { queue, counts, lines } = storage(() => new Response(""), 2000, { count: () => Response.json({ code: "42501" }, { status: 401 }) });
@@ -335,6 +337,8 @@ describe("readFile and the image allowance", () => {
     expect(order).toEqual([]);
   });
 
+  // The limit is part of the last case: with the 50 ms ignored, the check would
+  // still be given up, after its usual 5 seconds (USE-234).
   it.each([
     ["an error", () => Response.json({ code: "XX000", message: "boom" }, { status: 500 })],
     ["an answer that is not a time", () => Response.json("soon")],
@@ -344,5 +348,5 @@ describe("readFile and the image allowance", () => {
     await expect(queue.readFile(job, PATH, { maxBytes: 100 })).rejects.toBeInstanceOf(QueueError);
     expect(requests).toEqual([]);
     expect(counts).toEqual([]);
-  });
+  }, 3_000);
 });
