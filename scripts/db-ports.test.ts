@@ -325,18 +325,24 @@ describe("in CI", () => {
     expect(steps[check]).toMatch(/^ {8}if: needs\.secrets\.outputs\.built != 'false'$/m);
   });
 
-  // USE-294 and USE-345: the database tests' job and the built-app tests' jobs
-  // each start a stack of their own on their own runner, so each runs the check
-  // too. The other built-app tests' jobs run the first one's steps.
+  // USE-294, USE-345 and USE-418: the database tests' jobs and the built-app
+  // tests' jobs each start a stack of their own on their own runner, so each
+  // runs the check too. The other jobs of each kind run the first one's steps.
   it("runs the check in every job that starts a stack", () => {
     const workflow = readFileSync(path.join(process.cwd(), ".github", "workflows", "ci.yml"), "utf8");
     const jobs = workflow.slice(workflow.indexOf("\njobs:\n")).split(/\n(?= {2}[\w-]+:\n)/).slice(1);
     const starting = jobs.filter((job) => /^ {8}run: node scripts\/db-start\.mjs /m.test(job));
-    expect(starting.map((job) => job.slice(2, job.indexOf(":")))).toEqual(["built-app-tests-1", "database-tests"]);
-    expect(starting[0]).toMatch(/^ {4}steps: &built-app-tests$/m);
-    const others = jobs.filter((job) => /^ {2}built-app-tests-(?!1:)\d+:\n/.test(job));
-    expect(others.map((job) => job.slice(2, job.indexOf(":")))).toEqual(["built-app-tests-2", "built-app-tests-3", "built-app-tests-4"]);
-    for (const job of others) expect(job).toMatch(/^ {4}steps: \*built-app-tests$/m);
+    const nameOf = (job: string) => job.slice(2, job.indexOf(":"));
+    expect(starting.map(nameOf)).toEqual(["built-app-tests-1", "database-tests-1"]);
+    for (const [first, steps, others] of [
+      [starting[0], "built-app-tests", ["built-app-tests-2", "built-app-tests-3", "built-app-tests-4"]],
+      [starting[1], "database-tests", ["database-tests-2"]],
+    ] as const) {
+      expect(first).toMatch(new RegExp(`^ {4}steps: &${steps}$`, "m"));
+      const sharing = jobs.filter((job) => new RegExp(`^ {2}${steps}-(?!1:)\\d+:\n`).test(job));
+      expect(sharing.map(nameOf)).toEqual(others);
+      for (const job of sharing) expect(job).toMatch(new RegExp(`^ {4}steps: \\*${steps}$`, "m"));
+    }
     for (const job of starting) {
       const steps = job.split(/\n(?= {6}- )/);
       const start = steps.findIndex((step) => /^ {8}run: node scripts\/db-start\.mjs /m.test(step));
