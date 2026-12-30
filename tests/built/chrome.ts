@@ -323,13 +323,19 @@ export type OpenRequest = { url: string; type: string; sentAt: number; answered:
  * since nothing else reads how a request ended.
  */
 export function openRequests() {
-  const open = new Map<string, OpenRequest & { sessionId?: string; loaderId: string }>();
+  const open = new Map<string, OpenRequest & { sessionId?: string; frameId: string; loaderId: string }>();
   return {
     take({ method, sessionId, params }: Message, now: number) {
+      // Chrome says nothing of the requests that a page leaves behind when another takes its place: they go with it,
+      // and so do those of every frame in it. A frame that moves on by itself leaves only its own.
+      if (method === "Page.frameNavigated") {
+        const frame = record(params?.frame);
+        for (const [key, request] of open) if (request.sessionId === sessionId && request.loaderId !== frame.loaderId && (!frame.parentId || request.frameId === frame.id)) open.delete(key);
+      }
       if (!method?.startsWith("Network.")) return;
       const key = `${sessionId} ${text(params?.requestId)}`;
       // A redirect sends the same request again, to its next address.
-      if (method === "Network.requestWillBeSent") open.set(key, { url: text(record(params?.request).url), type: text(params?.type), sentAt: now, answered: false, sessionId, loaderId: text(params?.loaderId) });
+      if (method === "Network.requestWillBeSent") open.set(key, { url: text(record(params?.request).url), type: text(params?.type), sentAt: now, answered: false, sessionId, frameId: text(params?.frameId), loaderId: text(params?.loaderId) });
       else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") open.delete(key);
       // Chrome gives the first event only once a script's first part is in hand, so a script that stopped early shows by the second,
       // which comes with the headers. Of those only the status is read: a redirect's answer isn't one to the address it leads to.
@@ -338,8 +344,12 @@ export function openRequests() {
         if (request) request.answered = true;
       }
     },
-    /** Those of the load `loaderId` in the tab `sessionId`, oldest first. */
-    of: (sessionId: string, loaderId: string): OpenRequest[] => [...open.values()].filter((request) => request.sessionId === sessionId && request.loaderId === loaderId),
+    /**
+     * Those that the tab `sessionId` has sent from `since` on, oldest first: the page's own request, also before Chrome
+     * has said which load it belongs to, and those of the page, of the frames in it and of a page it has moved on to.
+     * Of a frame from another site only the frame's own page shows: the rest goes to a session of its own, which isn't read.
+     */
+    of: (sessionId: string, since: number): OpenRequest[] => [...open.values()].filter((request) => request.sessionId === sessionId && request.sentAt >= since),
   };
 }
 
@@ -361,7 +371,7 @@ export function describeState(state: string | null): string {
 
 /** The requests that a load which didn't end was still waiting for. */
 export function describeOpen(open: readonly OpenRequest[], now: number): string {
-  if (open.length === 0) return "Every request it had sent had ended.";
+  if (open.length === 0) return "No request was open.";
   const lines = open.slice(0, NAMED).map(({ url, type, sentAt, answered }) => `  ${pathOf(url)} (${type || "no type"}), open for ${((now - sentAt) / 1000).toFixed(1)} s, ${answered ? "its answer had begun" : "no answer seen"}`);
   const more = open.length > NAMED ? [`  and ${open.length - NAMED} more`] : [];
   return ["Requests that hadn't ended:", ...lines, ...more].join("\n");
@@ -582,6 +592,8 @@ export type LaunchOptions = {
   startMs?: number;
   /** How long a page's load, and what is waited for after it, may take: LOAD_MS, unless a test of a load that never ends sets it shorter. */
   loadMs?: number;
+  /** How long Chrome may take to answer a navigation: CALL_MS, unless a test of a page that the server never answers sets it shorter. */
+  navigateMs?: number;
 };
 
 /**
@@ -888,7 +900,20 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
     /** Starts loading `url` and waits for its load event; returns where its events start and a matcher for them. */
     async function navigate(url: string) {
       const since = pipe.events.length;
-      const navigation = await send<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url });
+      const startedAt = Date.now();
+      /** The error of a wait that ran out, with what the load was still waiting for. `begun`: the tab shows the page. */
+      const explained = async (error: unknown, begun: boolean) => {
+        if (!(error instanceof NoAnswer)) return error;
+        // Before the page is asked, which takes time when it gives no answer.
+        const open = describeOpen(pipe.requests.of(sessionId, startedAt), Date.now());
+        // Until the page has begun, Chrome passes no question on to the tab, so asking would only cost the time.
+        const state = begun ? describeState(await readyState()) : "The page wasn't asked how far it had loaded: it hadn't begun.";
+        return new Error(`${error.message}\n${state}\n${open}`);
+      };
+      // Chrome answers only once the server's answer to the page has begun.
+      const navigation = await pipe
+        .call<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url }, sessionId, options.navigateMs)
+        .catch(async (error: unknown) => Promise.reject(await explained(error, false)));
       if (navigation.errorText) throw new Error(`Chrome could not load ${url}: ${navigation.errorText}`);
       if (!navigation.loaderId) throw new Error(`Chrome loaded ${url} without a new document.`);
       // This navigation's own events: an earlier document's would end the wait too early.
@@ -901,10 +926,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
       try {
         await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, loadMs);
       } catch (error) {
-        if (!(error instanceof NoAnswer)) throw error;
-        // Before the page is asked, which takes time when it gives no answer.
-        const open = describeOpen(pipe.requests.of(sessionId, navigation.loaderId), Date.now());
-        throw new Error(`${error.message}\n${describeState(await readyState())}\n${open}`);
+        throw await explained(error, true);
       }
       return { since, ofThisLoad, frameId: navigation.frameId, loaderId: navigation.loaderId };
     }

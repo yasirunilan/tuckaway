@@ -612,12 +612,14 @@ describe("what a page open waits for once the page has loaded", () => {
 // real Chrome reports is in ./built/chrome-load.test.ts.
 describe("a page load that never ends", () => {
   const TAB = "tab-1";
-  const sent = (requestId: string, url: string, { type = "Script", loaderId = "load-1", sessionId = TAB } = {}) => ({
+  const sent = (requestId: string, url: string, { type = "Script", frameId = "page", loaderId = "load-1", sessionId = TAB } = {}) => ({
     method: "Network.requestWillBeSent",
     sessionId,
-    params: { requestId, loaderId, type, request: { url, headers: { cookie: "MADE-UP-COOKIE" } } },
+    params: { requestId, frameId, loaderId, type, request: { url, headers: { cookie: "MADE-UP-COOKIE" } } },
   });
   const then = (what: "responseReceived" | "loadingFinished" | "loadingFailed" | "dataReceived", requestId: string, sessionId = TAB) => ({ method: `Network.${what}`, sessionId, params: { requestId } });
+  const shows = (loaderId: string, { id = "page", parentId = undefined as string | undefined, sessionId = TAB } = {}) => ({ method: "Page.frameNavigated", sessionId, params: { frame: { id, parentId, loaderId } } });
+  const paths = (open: { url: string }[]) => open.map(({ url }) => new URL(url).pathname);
   const headers = (requestId: string, statusCode: number) => ({ method: "Network.responseReceivedExtraInfo", sessionId: TAB, params: { requestId, statusCode, headers: { "set-cookie": "MADE-UP-COOKIE" }, headersText: "MADE-UP-HEADERS" } });
 
   it("names what hasn't ended by its path and type alone, with how long it has been open and whether its answer had begun", () => {
@@ -626,7 +628,7 @@ describe("a page load that never ends", () => {
     requests.take(then("responseReceived", "1"), 1_050);
     requests.take(sent("2", "http://127.0.0.1:3000/_next/static/a.js"), 1_100);
     requests.take(sent("3", "data:text/css,MADE-UP-DATA", { type: "Stylesheet" }), 1_100);
-    const said = describeOpen(requests.of(TAB, "load-1"), 21_000);
+    const said = describeOpen(requests.of(TAB, 0), 21_000);
     expect(said.split("\n")).toEqual([
       "Requests that hadn't ended:",
       "  /settings (Document), open for 20.0 s, its answer had begun",
@@ -640,20 +642,45 @@ describe("a page load that never ends", () => {
     const requests = openRequests();
     requests.take(sent("1", "http://127.0.0.1:3000/a.js"), 0);
     requests.take(headers("1", 200), 10);
-    expect(describeOpen(requests.of(TAB, "load-1"), 20_000)).toBe("Requests that hadn't ended:\n  /a.js (Script), open for 20.0 s, its answer had begun");
+    expect(describeOpen(requests.of(TAB, 0), 20_000)).toBe("Requests that hadn't ended:\n  /a.js (Script), open for 20.0 s, its answer had begun");
   });
 
-  it("leaves out what ended, well or badly, another load's and another tab's", () => {
+  it("leaves out what ended, well or badly, and another tab's", () => {
     const requests = openRequests();
     for (const id of ["1", "2", "3"]) requests.take(sent(id, `http://127.0.0.1:3000/${id}.js`), 0);
-    requests.take(sent("4", "http://127.0.0.1:3000/4.js", { loaderId: "load-0" }), 0);
     // Another tab's own request may have the same number, and its end ends only that one.
     requests.take(sent("3", "http://127.0.0.1:3000/3.js", { sessionId: "tab-2" }), 0);
     requests.take(then("loadingFinished", "1"), 5);
     requests.take(then("loadingFailed", "2"), 5);
     requests.take(then("loadingFinished", "3", "tab-2"), 5);
     requests.take(then("dataReceived", "3"), 6);
-    expect(requests.of(TAB, "load-1").map(({ url }) => url)).toEqual(["http://127.0.0.1:3000/3.js"]);
+    expect(paths(requests.of(TAB, 0))).toEqual(["/3.js"]);
+  });
+
+  it("leaves out what the page before had sent, and what it leaves behind when the new one takes its place", () => {
+    const requests = openRequests();
+    requests.take(sent("1", "http://127.0.0.1:3000/before.js"), 0);
+    requests.take(sent("2", "http://127.0.0.1:3000/new", { type: "Document", loaderId: "load-2" }), 1_000);
+    requests.take(sent("3", "http://127.0.0.1:3000/late.js"), 1_001);
+    requests.take(sent("4", "http://127.0.0.1:3000/framed.js", { frameId: "frame", loaderId: "load-1f" }), 1_002);
+    // Never answered: the page before is still there, and goes on sending.
+    expect(paths(requests.of(TAB, 1_000))).toEqual(["/new", "/late.js", "/framed.js"]);
+    // Another tab's page takes nothing of this one's with it.
+    requests.take(shows("load-9", { sessionId: "tab-2" }), 1_003);
+    expect(paths(requests.of(TAB, 0))).toHaveLength(4);
+    // Its answer has begun, so the new page is shown.
+    requests.take(shows("load-2"), 1_004);
+    expect(paths(requests.of(TAB, 0))).toEqual(["/new"]);
+  });
+
+  it("names what the frames in the page wait for, until a frame moves on", () => {
+    const requests = openRequests();
+    requests.take(sent("1", "http://127.0.0.1:3000/a.js"), 0);
+    requests.take(sent("2", "http://127.0.0.1:3000/frame.js", { frameId: "frame", loaderId: "load-1f" }), 0);
+    requests.take(sent("3", "http://127.0.0.1:3000/other.js", { frameId: "other", loaderId: "load-1o" }), 0);
+    expect(paths(requests.of(TAB, 0))).toEqual(["/a.js", "/frame.js", "/other.js"]);
+    requests.take(shows("load-2f", { id: "frame", parentId: "page" }), 10);
+    expect(paths(requests.of(TAB, 0))).toEqual(["/a.js", "/other.js"]);
   });
 
   it("follows a redirect to its next address, which hasn't been answered", () => {
@@ -663,11 +690,11 @@ describe("a page load that never ends", () => {
     requests.take(sent("1", "http://127.0.0.1:3000/sign-in", { type: "Document" }), 1_000);
     // The redirect's own headers can be told after the next request.
     requests.take(headers("1", 307), 1_001);
-    expect(describeOpen(requests.of(TAB, "load-1"), 21_000)).toContain("  /sign-in (Document), open for 20.0 s, no answer seen");
+    expect(describeOpen(requests.of(TAB, 0), 21_000)).toContain("  /sign-in (Document), open for 20.0 s, no answer seen");
   });
 
   it("says when nothing was open, and how many more there were than it names", () => {
-    expect(describeOpen([], 0)).toBe("Every request it had sent had ended.");
+    expect(describeOpen([], 0)).toBe("No request was open.");
     const many = Array.from({ length: 23 }, (_, at) => ({ url: `http://127.0.0.1:3000/${at}.js`, type: "Script", sentAt: 0, answered: false }));
     const lines = describeOpen(many, 1_000).split("\n");
     expect(lines).toHaveLength(1 + 20 + 1);
