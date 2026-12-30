@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
+import { KeptMessage } from "@/components/kept-message";
 import { signOutEverywhere } from "@/lib/auth/actions";
 import { BUSY_SIGN_OUT_EVERYWHERE_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
@@ -51,6 +52,21 @@ export function SignOutEverywhereLoading() {
       {/* Whether the authenticator app is on is not known yet, so the words promise neither. */}
       <p className={PARAGRAPH_CLASS}>{pageParagraph("unknown")}</p>
       <div aria-hidden="true" className="mx-4 mt-3 h-[3.25rem] w-48 max-w-[calc(100%-2rem)] rounded-control bg-sunken md:mx-0 md:max-w-full" />
+    </>
+  );
+}
+
+/** Why the last press signed nothing out. */
+function ProblemWords({ problem }: { problem: Problem }) {
+  if (problem === "session_busy") return <BusyLine>{BUSY_SIGN_OUT_EVERYWHERE_TEXT}</BusyLine>;
+  if (problem !== "signed_out") return <ErrorLine>{PROBLEM_TEXT[problem]}</ErrorLine>;
+  return (
+    <>
+      <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
+      {/* A plain link, so the sign-in page loads as a new document. */}
+      <a href={SIGN_IN_PATH} className={TEXT_LINK}>
+        Sign in again
+      </a>
     </>
   );
 }
@@ -311,19 +327,9 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
             <div className="mt-6">
               {/* Always present, so a screen reader announces a problem when it appears. */}
               <div role="alert" className="mb-3 empty:hidden">
-                {quiet ? null : shown.problem === "signed_out" ? (
-                  <>
-                    <ErrorLine>{SIGNED_OUT_TEXT}</ErrorLine>
-                    {/* A plain link, so the sign-in page loads as a new document. */}
-                    <a href={SIGN_IN_PATH} className={TEXT_LINK}>
-                      Sign in again
-                    </a>
-                  </>
-                ) : shown.problem === "session_busy" ? (
-                  <BusyLine>{BUSY_SIGN_OUT_EVERYWHERE_TEXT}</BusyLine>
-                ) : shown.problem ? (
-                  <ErrorLine>{PROBLEM_TEXT[shown.problem]}</ErrorLine>
-                ) : null}
+                <KeptMessage waiting={shown.busy} shown={quiet ? null : shown.problem}>
+                  {(problem) => <ProblemWords problem={problem} />}
+                </KeptMessage>
               </div>
               <Button ref={danger} variant="danger" onClick={() => void confirm()} aria-disabled={shown.busy || undefined} className={BUSY}>
                 {shown.busy ? "Signing out…" : "Sign out everywhere"}

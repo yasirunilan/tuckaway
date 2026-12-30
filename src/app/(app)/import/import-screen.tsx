@@ -1,10 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
+import { KeptMessage, KeptSize } from "@/components/kept-message";
 import { Switch } from "@/components/switch";
 import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
@@ -201,7 +202,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   const { dispatch: tell } = useSave();
   const [view, setView] = useState<View>({ kind: "loading" });
   const [setting, setSetting] = useState<boolean | null>(skipAiByDefault);
-  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null }>({ busy: false, error: null });
+  // `answers` counts the answers to "Try again".
+  const [settingLoad, setSettingLoad] = useState<{ busy: boolean; error: CallError | "session_busy" | null; answers: number }>({ busy: false, error: null, answers: 0 });
   // Where focus goes from the setting's "Try again" (USE-250).
   const tryAgain = useRef<HTMLButtonElement>(null);
   const signInAgain = useRef<HTMLAnchorElement>(null);
@@ -531,14 +533,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
 
   async function reloadSetting() {
     if (settingLoad.busy) return;
-    setSettingLoad({ busy: true, error: null });
+    // The line above the button is still true while it loads, so it stays as it is (USE-241).
+    setSettingLoad((now) => ({ ...now, busy: true }));
     const result = await callServer(() => getSkipAiByDefault(owner), fetcher, owner);
     // Another failure leaves "Try again" there, with focus on it.
     handOver(tryAgain.current, () => (document.getElementById(SWITCH_ID) ?? signInAgain.current)?.focus());
     if (result.ok) {
       setSetting(result.value);
       setSkipAi(result.value);
-      setSettingLoad({ busy: false, error: null });
+      setSettingLoad((now) => ({ busy: false, error: null, answers: now.answers + 1 }));
       return;
     }
     if (result.error === "account_changed") {
@@ -546,7 +549,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       tell({ type: "account_changed" });
       return setView({ kind: "account_changed" });
     }
-    setSettingLoad({ busy: false, error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
+    const error = result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed";
+    setSettingLoad((now) => ({ busy: false, error, answers: now.answers + 1 }));
   }
 
   if (view.kind === "batch") {
@@ -701,13 +705,16 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       ) : (
         <div className="mt-6">
           <div role="alert">
-            {settingLoad.error === "signed_out" ? (
-              <SignedOutLine />
-            ) : settingLoad.error === "session_busy" ? (
-              <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
-            ) : (
-              <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
-            )}
+            {/* Each answer's line is a new one, so it is said even when its words are the same. */}
+            <Fragment key={settingLoad.answers}>
+              {settingLoad.error === "signed_out" ? (
+                <SignedOutLine />
+              ) : settingLoad.error === "session_busy" ? (
+                <BusyLine>{BUSY_IMPORT_SETTING_TEXT}</BusyLine>
+              ) : (
+                <ErrorLine>Couldn&apos;t load your setting for new items. Check your connection and try again.</ErrorLine>
+              )}
+            </Fragment>
           </div>
           {settingLoad.error === "signed_out" ? (
             <SignInAgain ref={signInAgain} />
@@ -957,13 +964,17 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
       ) : null}
       {/* Always present, so a failure is announced when it appears. */}
       <div role="alert" className="mt-3 empty:hidden">
-        {error === "signed_out" ? (
-          <SignedOut />
-        ) : error === "session_busy" ? (
-          <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
-        ) : error ? (
-          <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
-        ) : null}
+        <KeptMessage waiting={starting} shown={error}>
+          {(said) =>
+            said === "signed_out" ? (
+              <SignedOut />
+            ) : said === "session_busy" ? (
+              <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
+            ) : (
+              <ErrorLine>Couldn&apos;t start the import. Check your connection and try again.</ErrorLine>
+            )
+          }
+        </KeptMessage>
       </div>
       <div className={BUTTONS}>
         {choice.kind === "ok" && !blocked ? (
@@ -976,7 +987,7 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
               aria-describedby={buttonNotes || undefined}
               className={`aria-disabled:bg-disabled aria-disabled:text-muted ${BUTTON_WIDTH}`}
             >
-              {starting ? "Starting…" : `Import ${images(usable)}`}
+              <KeptSize waiting={starting}>{starting ? "Starting…" : `Import ${images(usable)}`}</KeptSize>
             </Button>
             <Button variant="outlined" onClick={onChooseAgain} className={BUTTON_WIDTH}>
               Choose again
