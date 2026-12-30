@@ -1,8 +1,10 @@
 import { act, render, screen } from "@testing-library/react";
-import { Activity, createElement, type ActivityProps } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Activity, createElement, useEffect, type ActivityProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FakeLocks } from "@/lib/import/fake-locks";
 import { recordOf } from "@/lib/import/manifest";
+import { sendingOf } from "@/lib/import/sending";
 import { entryFor, newBatch, type Entry } from "@/lib/import/state";
 
 import { ImportSection, useUnfinishedImport } from "./import-section";
@@ -95,5 +97,49 @@ describe("the Import section, left and shown again", () => {
     expect(line()).toBe("Your last import didn't finish: 1 of 3 saved.");
     await leaveAndComeBack(view, () => {});
     expect(records.has("unreadable")).toBe(true);
+  });
+});
+
+describe("the Import section while an import is being sent (USE-155)", () => {
+  const browser = new FakeLocks();
+  const [here, other] = [browser.tab(), browser.tab()];
+  beforeEach(() => void Object.defineProperty(navigator, "locks", { configurable: true, value: here }));
+  afterEach(() => void Reflect.deleteProperty(navigator, "locks"));
+
+  /** What the settings page is told, beside what the section shows. */
+  let told: ReturnType<typeof useUnfinishedImport> = null;
+  function Told() {
+    const unfinished = useUnfinishedImport(OWNER);
+    useEffect(() => void (told = unfinished));
+    return createElement(ImportSection, { unfinished, headingClassName: "" });
+  }
+
+  it("doesn't call it unfinished while another tab sends it, and does once that tab has stopped", async () => {
+    unfinishedImport(1);
+    await sendingOf(OWNER, other).take();
+    const drawn = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement(Told));
+    const view = render(drawn("visible"));
+    await settle();
+    expect(line()).toBe("Bring in screenshots you already have, hundreds at a time.");
+    expect(screen.getByRole("link").textContent).toBe("Import screenshots");
+    expect(screen.getByRole("link").getAttribute("href")).toBe("/import");
+    // "Sign out everywhere" still says that the import stops.
+    expect(told).toEqual({ saved: 1, total: 3, elsewhere: true });
+
+    sendingOf(OWNER, other).release();
+    view.rerender(drawn("hidden"));
+    await settle();
+    view.rerender(drawn("visible"));
+    await settle();
+    expect(line()).toBe("Your last import didn't finish: 1 of 3 saved.");
+  });
+
+  it("isn't misled by this tab's own import page, which may still have the lock as it is left", async () => {
+    unfinishedImport(1);
+    await sendingOf(OWNER, here).take();
+    render(page("visible"));
+    await settle();
+    expect(line()).toBe("Your last import didn't finish: 1 of 3 saved.");
+    sendingOf(OWNER, here).release();
   });
 });

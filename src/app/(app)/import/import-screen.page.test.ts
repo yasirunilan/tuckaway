@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
+import { FakeLocks, type FakeTab } from "@/lib/import/fake-locks";
 import { recordOf } from "@/lib/import/manifest";
+import { sendingOf } from "@/lib/import/sending";
 import { entryFor, newBatch, type Entry } from "@/lib/import/state";
 import { markSignedOut, SIGNED_OUT_KEY } from "@/lib/import/writer";
 import type { SaveResult } from "@/lib/save/client";
@@ -2235,5 +2237,409 @@ describe('"Import 2 images" after another tab carried the import on (USE-155)', 
     expect(saves).toHaveLength(0);
     expect(heading()).toBe("These are all imported already");
     expect(savedIn(held())).toBe(2);
+  });
+});
+
+// One tab of a browser sends an account's import at a time (USE-155). The
+// browser's locks are made up here; a real browser's are tested in the built
+// app (tests/built/import-elsewhere.test.ts).
+describe("while another tab sends an import (USE-155)", () => {
+  const OTHER = "33333333-3333-4333-8333-333333333333";
+  const ELSEWHERE = "Importing in another tab";
+  const NOT_HERE = "Another tab is importing now, so nothing was imported here. Try again once it's done.";
+  type Row = { importId: string; entries: { state: string }[] };
+
+  let browser: FakeLocks;
+  let other: FakeTab;
+  beforeEach(() => {
+    browser = new FakeLocks();
+    other = browser.tab();
+    Object.defineProperty(navigator, "locks", { configurable: true, value: browser.tab() });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, "locks");
+  });
+
+  const h1 = () => screen.getByRole("heading", { level: 1 });
+  const paragraph = () => h1().nextElementSibling?.textContent;
+  const bar = () => document.querySelector<HTMLElement>('[aria-hidden="true"].overflow-hidden > div')!.style.width;
+  const importLock = `tuckaway-import:${OWNER}`;
+
+  /** The other tab sends the import, whose record says that shot 1 is saved. */
+  async function otherSends() {
+    recordOfShots();
+    expect(await sendingOf(OWNER, other).take()).toBe(true);
+  }
+  /** The other tab saves `count` of the three shots in all. */
+  function otherSaves(count: number) {
+    const row = structuredClone([...records.values()][0]) as Row;
+    row.entries.forEach((entry, n) => (entry.state = n < count ? "saved" : "waiting"));
+    records.set(row.importId, row);
+  }
+  const otherStops = () => sendingOf(OWNER, other).release();
+  /** This tab goes behind another, or comes to the front. */
+  function tab(state: "visible" | "hidden") {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+  }
+  /** Two seconds: how soon this page follows the other tab. */
+  async function twoSeconds() {
+    for (let passed = 0; passed < 2000; passed += 100) await settle();
+  }
+
+  async function arrived() {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const network = serverStarts();
+    prepare.answer = async () => ready;
+    const view = render(page("visible"));
+    await settle();
+    return { user, network, view };
+  }
+
+  it("says so on arrival, with the saved count and nothing to press, and asks the server nothing", async () => {
+    await otherSends();
+    const { network } = await arrived();
+    expect(heading()).toBe(ELSEWHERE);
+    expect(paragraph()).toBe("1 of 3 saved. To pause or cancel the import, go to that tab. You can't start another import until it's done.");
+    expect(screen.getByText("Importing…")).toBeTruthy();
+    expect(bar()).toBe("33.33%");
+    expect(document.activeElement).toBe(h1());
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it("follows the saved count within 2 seconds, and says and moves nothing", async () => {
+    await otherSends();
+    const { network } = await arrived();
+    const before = h1();
+    otherSaves(2);
+    await twoSeconds();
+    expect(paragraph()).toMatch(/^2 of 3 saved\./);
+    expect(bar()).toBe("66.67%");
+    expect(h1()).toBe(before);
+    expect(document.activeElement).toBe(before);
+    expect(status()).toBe("");
+    expect(network).not.toHaveBeenCalled();
+    // A record that can't be found for a moment changes nothing while the other tab sends.
+    const row = [...records.values()][0] as Row;
+    records.clear();
+    await twoSeconds();
+    expect(paragraph()).toMatch(/^2 of 3 saved\./);
+    records.set(row.importId, row);
+  });
+
+  it.each<[string, () => void]>([
+    ["is paused or left", otherStops],
+    ["is closed", () => other.close()],
+  ])("when the other tab %s with something left, shows 'Your last import didn't finish' within 2 seconds, with focus on its heading", async (_how, ends) => {
+    await otherSends();
+    await arrived();
+    const before = h1();
+    otherSaves(2);
+    ends();
+    await twoSeconds();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(paragraph()).toMatch(/^2 of 3 images were saved/);
+    expect(before.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1());
+  });
+
+  it.each<[string, () => void, string]>([
+    ["finishes it", () => otherSaves(3), ENDED],
+    ["stops it", () => records.clear(), ENDED],
+    ["is stopped by a sign-out on this device", () => (markSignedOut(Date.now()), records.clear()), SIGNED_OUT],
+  ])("when the other tab %s, shows Start within 2 seconds, with the line that says why", async (_how, ends, why) => {
+    await otherSends();
+    await arrived();
+    const before = h1();
+    await twoSeconds();
+    ends();
+    otherStops();
+    await twoSeconds();
+    expect(heading()).toBe("Import screenshots");
+    expect(line(why)).toBeTruthy();
+    expect(before.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1());
+    await until(() => status() === why);
+    expect(status()).toBe(why);
+  });
+
+  it("looks no more while this tab is behind another, and at once when it comes to the front", async () => {
+    await otherSends();
+    await arrived();
+    tab("hidden");
+    await twoSeconds();
+    otherSaves(2);
+    await twoSeconds();
+    expect(paragraph()).toMatch(/^1 of 3 saved\./);
+    tab("visible");
+    await settle();
+    expect(paragraph()).toMatch(/^2 of 3 saved\./);
+  });
+
+  it("starts nothing on Import, keeps the images and focus, says why, and starts once the other tab is done", async () => {
+    const { user, network } = await arrived();
+    await user.upload(picker(), shots(4));
+    await settle();
+    await otherSends();
+    network.mockClear();
+    await user.click(button("Import 3 images"));
+    await settle();
+    const notice = screen.getByText(NOT_HERE);
+    expect(notice.closest('[role="alert"]')).toBeTruthy();
+    expect(notice.closest("p")!.className).toContain("text-pending");
+    expect(screen.getByText("3 images chosen")).toBeTruthy();
+    expect(document.activeElement).toBe(button("Import 3 images"));
+    expect(network).not.toHaveBeenCalled();
+    expect([...records.keys()]).toEqual([IMPORT_ID]);
+
+    otherSaves(3);
+    otherStops();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+    expect(saves).toHaveLength(2);
+    // Now this tab sends, and the other one can't.
+    expect(await sendingOf(OWNER, other).take()).toBe(false);
+  });
+
+  it("keeps the images chosen when the page is shown again meanwhile", async () => {
+    const { user, view } = await arrived();
+    await user.upload(picker(), shots());
+    await settle();
+    view.rerender(page("hidden"));
+    await settle();
+    await otherSends();
+    view.rerender(page("visible"));
+    await settle();
+    expect(screen.getByText("3 images chosen")).toBeTruthy();
+    expect(button("Import 3 images")).toBeTruthy();
+  });
+
+  it("carries nothing on after 'Import 2 images' on 'Continue your last import', and shows the other tab's import", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.upload(picker(), shots());
+    await settle();
+    expect(heading()).toBe("Continue your last import");
+    await otherSends();
+    const before = JSON.stringify([...records.values()]);
+    await user.click(button("Import 2 images"));
+    await settle();
+    expect(heading()).toBe(ELSEWHERE);
+    expect(document.activeElement).toBe(h1());
+    expect(saves).toHaveLength(0);
+    expect(JSON.stringify([...records.values()])).toBe(before);
+  });
+
+  it("discards nothing: 'Discard' shows the other tab's import, and its record stays", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.click(button("Discard this import"));
+    await otherSends();
+    await user.click(button("Discard"));
+    await settle();
+    expect(heading()).toBe(ELSEWHERE);
+    expect(document.activeElement).toBe(h1());
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("discards as before when no tab sends, and lets go of the lock", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.click(button("Discard this import"));
+    await user.click(button("Discard"));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(records.size).toBe(0);
+    expect(browser.names()).toEqual([]);
+  });
+
+  it("keeps the record at 'Start a new import' and 'Done', which go on as before", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.upload(picker(), shots(4));
+    await settle();
+    expect(heading()).toBe("None of these were in your last import");
+    await otherSends();
+    await user.click(button("Start a new import"));
+    await settle();
+    expect(screen.getByText("3 images chosen")).toBeTruthy();
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("keeps the record at 'Done' on images that are imported already", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.upload(picker(), shots()[0]);
+    await settle();
+    expect(heading()).toBe("This image is imported already");
+    await otherSends();
+    await user.click(button("Done"));
+    await settle();
+    expect(router.push).toHaveBeenCalledWith("/");
+    expect(records.has(IMPORT_ID)).toBe(true);
+  });
+
+  it("shows it when this tab comes to the front on Start, and on 'Your last import didn't finish'", async () => {
+    await arrived();
+    expect(heading()).toBe("Import screenshots");
+    const before = h1();
+    tab("hidden");
+    await otherSends();
+    tab("visible");
+    await settle();
+    expect(heading()).toBe(ELSEWHERE);
+    expect(before.isConnected).toBe(false);
+    expect(document.activeElement).toBe(h1());
+
+    otherStops();
+    await twoSeconds();
+    expect(heading()).toBe("Your last import didn't finish");
+    tab("hidden");
+    expect(await sendingOf(OWNER, other).take()).toBe(true);
+    tab("visible");
+    await settle();
+    expect(heading()).toBe(ELSEWHERE);
+  });
+
+  it("closes 'Discard this import?' when it turns to the other tab's import, for good", async () => {
+    recordOfShots();
+    const { user } = await arrived();
+    await user.click(button("Discard this import"));
+    tab("hidden");
+    await otherSends();
+    tab("visible");
+    await settle();
+    expect(heading()).toBe(ELSEWHERE);
+    otherStops();
+    await twoSeconds();
+    expect(heading()).toBe("Your last import didn't finish");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+  });
+
+  it("leaves images chosen as they are when this tab comes to the front", async () => {
+    const { user } = await arrived();
+    await user.upload(picker(), shots());
+    await settle();
+    await otherSends();
+    tab("visible");
+    await settle();
+    expect(screen.getByText("3 images chosen")).toBeTruthy();
+  });
+
+  it("on 'Your last import didn't finish', takes in at the front what another tab did with it, and moves nothing when nothing changed", async () => {
+    recordOfShots();
+    await arrived();
+    const before = h1();
+    tab("visible");
+    await settle();
+    expect(h1()).toBe(before);
+    otherSaves(2);
+    tab("visible");
+    await settle();
+    expect(h1()).toBe(before);
+    expect(paragraph()).toMatch(/^2 of 3 images were saved/);
+    records.clear();
+    tab("visible");
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+  });
+
+  it("neither shows nor waits for another account's import", async () => {
+    expect(await sendingOf(OTHER, other).take()).toBe(true);
+    recordOfShots();
+    const { user } = await arrived();
+    expect(heading()).toBe("Your last import didn't finish");
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 2 images"));
+    await settle();
+    expect(heading()).toBe("Importing 3 screenshots");
+  });
+
+  it("lets the other tab send again when the server can't start the import", async () => {
+    const { user } = await arrived();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "failed" }, { status: 500 })));
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(screen.getByText("Couldn't start the import. Check your connection and try again.")).toBeTruthy();
+    expect(browser.names()).toEqual([]);
+  });
+
+  it("lets the other tab send when the page is left while the server creates the import", async () => {
+    const { user, view } = await arrived();
+    let reply = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (reply = () => resolve(Response.json({ skipAi: true }, { status: 201 }))))));
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(browser.names()).toEqual([importLock]);
+    view.rerender(page("hidden"));
+    await settle();
+    await act(async () => reply());
+    await settle();
+    expect(browser.names()).toEqual([]);
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+  });
+
+  it("lets the other tab send when the page is left just as the import starts, before it is drawn", async () => {
+    const { user, view } = await arrived();
+    let reply = () => {};
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => (reply = () => resolve(Response.json({ skipAi: true }, { status: 201 }))))));
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    // React draws once this has ended: the import and the page's hide together.
+    await act(async () => {
+      reply();
+      await vi.advanceTimersByTimeAsync(10);
+      expect(browser.names()).toEqual([importLock]);
+      view.rerender(page("hidden"));
+    });
+    await settle();
+    expect(browser.names()).toEqual([]);
+    expect(saves).toHaveLength(0);
+  });
+
+  it("has the lock while it sends, and lets it go as the page is left", async () => {
+    const { user, view } = await arrived();
+    await user.upload(picker(), shots());
+    await settle();
+    await user.click(button("Import 3 images"));
+    await settle();
+    expect(browser.names()).toEqual([importLock]);
+    view.rerender(page("hidden"));
+    await settle();
+    expect(browser.names()).toEqual([]);
+    // Shown again and paused, it doesn't have it either: another tab can carry the import on.
+    view.rerender(page("visible"));
+    await settle();
+    expect(heading()).toBe("Import paused");
+    expect(browser.names()).toEqual([]);
+  });
+});
+
+// Threat 106: a page drawn for an account deletes every other account's
+// record, once for each account it is drawn for (USE-155, from USE-149's review).
+describe("an import page given another account", () => {
+  it("deletes the record of the account it was drawn for before, and shows it no more", async () => {
+    const BOB = "33333333-3333-4333-8333-333333333333";
+    const drawnFor = (owner: string) => createElement(SaveProvider, null, createElement(ImportScreen, { owner, skipAiByDefault: false, backlogWaiting: 0, budget: null, serverNow: NOW, limits: null }));
+    recordOfShots();
+    const view = render(drawnFor(OWNER));
+    await settle();
+    expect(heading()).toBe("Your last import didn't finish");
+    view.rerender(drawnFor(BOB));
+    await settle();
+    expect(heading()).toBe("Import screenshots");
+    expect(records.size).toBe(0);
   });
 });

@@ -16,7 +16,9 @@ import { allowanceTime, importStartNote } from "@/lib/limits/data-budget-words";
 import { createImport, type CallError, type StartError } from "@/lib/import/client";
 import { createUploadGate, type Press } from "@/lib/import/gate";
 import { browserRecordStore, clearOtherImportRecords, entriesOf, findImport, readImport, readUnfinished, type ImportRecord, type Unfinished } from "@/lib/import/manifest";
+import { sendingOf } from "@/lib/import/sending";
 import { batchReducer, classifyChoice, continueRoom, countsOf, entryFor, matchChosen, MAX_FILES, newBatch, type Batch, type Choice, type Entry, type Match, type Phase, type Plan } from "@/lib/import/state";
+import { signedOutSince } from "@/lib/import/writer";
 import { getMyLimits } from "@/lib/limits/actions";
 import { importDay, importFit, planStop, type Fit, type ImportDay, type MyLimits } from "@/lib/limits/limits";
 import { fitNote, spaceNote } from "@/lib/limits/words";
@@ -184,9 +186,19 @@ type View =
   | { kind: "loading" }
   | { kind: "start"; chosen: Chosen | null }
   | { kind: "interrupted"; record: ImportRecord }
+  /** Another tab sends this import now (USE-155). `since`: when this page began to say so. */
+  | { kind: "elsewhere"; record: ImportRecord; since: number }
   | { kind: "rechosen"; record: ImportRecord; files: File[]; match: Match }
   | { kind: "batch"; started: Started }
   | { kind: "account_changed" };
+
+/** This account's unfinished import, as the page shows it: another tab may be sending it (USE-155). */
+const unfinishedView = (record: ImportRecord, elsewhere: boolean): View => (elsewhere ? { kind: "elsewhere", record, since: Date.now() } : { kind: "interrupted", record });
+
+/** While "Importing in another tab" shows, how often the page looks at the other tab's import (USE-155). */
+const LOOK_MS = 1000;
+
+const savedIn = (record: ImportRecord) => countsOf(entriesOf(record)).saved;
 
 export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = null, dataBudget = null, serverNow = 0, limits: firstLimits = null }: Props) {
   const clock = usePauseClock(serverNow);
@@ -212,7 +224,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // The switch starts at the owner's setting; turning it off here never changes the setting.
   const [skipAi, setSkipAi] = useState(skipAiByDefault ?? false);
   const [withExtras, setWithExtras] = useState(false);
-  const [startError, setStartError] = useState<StartError | null>(null);
+  const [startError, setStartError] = useState<StartError | "elsewhere" | null>(null);
   const [starting, setStarting] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // An earlier import's record on this device could not be read, and was deleted.
@@ -249,10 +261,18 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // layout effect, so a hide closes it before anything that answers later,
   // such as the server creating an import, can find it open.
   const [gate] = useState(createUploadGate);
+  // Only one tab sends this account's import at a time (USE-155, `@/lib/import/sending`).
+  const sending = sendingOf(owner);
+  // An import starts here, and BatchView, which lets the lock go again, hasn't been shown yet.
+  const starts = useRef(false);
   useLayoutEffect(() => {
     gate.show();
-    return () => gate.hide();
-  }, [gate]);
+    return () => {
+      gate.hide();
+      if (starts.current) sending.release();
+      starts.current = false;
+    };
+  }, [gate, sending]);
   // The owner the page was drawn for, once it has cleared the other accounts' records (below).
   const clearedFor = useRef<string | null>(null);
 
@@ -285,18 +305,21 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
   // rather than imported again (USE-149). Images chosen are matched with it,
   // as when they are chosen on "Your last import didn't finish". A summary of
   // another import gives way to that screen. A record that couldn't be read
-  // was deleted only by a read whose screen says so (not a summary's).
-  const takeOver = useEffectEvent((found: Unfinished) => {
+  // was deleted only by a read whose screen says so (not a summary's). While
+  // another tab sends that import, images chosen stay as they are, and Import
+  // says why nothing starts (USE-155).
+  const takeOver = useEffectEvent((found: Unfinished, elsewhere: boolean) => {
     if (found.unreadable) setUnreadable(true);
     const record = found.record;
     if (!record) return;
     if (view.kind === "start" && view.chosen) {
+      if (elsewhere) return;
       focusNext.current = "heading";
       setWithExtras(false);
       setView({ kind: "rechosen", record, files: view.chosen.files, match: matchChosen(entriesOf(record), view.chosen.files) });
     } else if (view.kind === "batch" && ended(batchPhase.current) && record.importId !== view.started.batch.importId) {
       focusNext.current = "heading";
-      setView({ kind: "interrupted", record });
+      setView(unfinishedView(record, elsewhere));
     }
   });
 
@@ -330,10 +353,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         clearedFor.current = owner;
         await clearOtherImportRecords(owner);
       }
+      // Looked at before the record: a tab lets the lock go only after its last write.
+      const elsewhere = await sending.elsewhere();
       const found = await unfinishedOn(owner, declined.current, keepUnreadable);
       const mine = own === null ? "held" : fromRecord(await findImport(browserRecordStore(), owner, own));
       if (!live) return;
-      if (kept === "check" && mine === "held") return takeOver(found);
+      if (kept === "check" && mine === "held") return takeOver(found, elsewhere);
       const gave = after.current;
       after.current = null;
       readFor.current = owner;
@@ -342,13 +367,86 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       const line = gave && gave.why !== "unreadable" ? { why: gave.why, total: gave.total } : null;
       setGaveWay(line);
       if (line) say(gaveWayText(line));
-      setView(found.record ? { kind: "interrupted", record: found.record } : { kind: "start", chosen: null });
+      setView(found.record ? unfinishedView(found.record, elsewhere) : { kind: "start", chosen: null });
     })();
     return () => {
       live = false;
     };
     // `say` is the same for the page's life: it doesn't read the record again by itself.
-  }, [owner, arrivals, say]);
+  }, [owner, sending, arrivals, say]);
+
+  // The tab comes back to the front (USE-155): Start without images, and
+  // "Your last import didn't finish", look at the device again. Another tab
+  // may be sending an import by now, or have carried this one on. Nothing
+  // moves unless that is so.
+  const idle = useEffectEvent(() => (view.kind === "interrupted" || (view.kind === "start" && !view.chosen) ? view : null));
+  const lookedAgain = useEffectEvent((record: ImportRecord | null, elsewhere: boolean) => {
+    if (record && elsewhere) {
+      setConfirmDiscard(false);
+      focusNext.current = "heading";
+      setView(unfinishedView(record, true));
+    } else if (view.kind === "interrupted" && record?.importId !== view.record.importId) {
+      setConfirmDiscard(false);
+      arriveAgain();
+    } else if (view.kind === "interrupted" && record && savedIn(record) !== savedIn(view.record)) {
+      setView({ kind: "interrupted", record });
+    }
+  });
+  useEffect(() => {
+    let live = true;
+    const look = async () => {
+      const before = document.visibilityState === "visible" ? idle() : null;
+      if (!before) return;
+      const elsewhere = await sending.elsewhere();
+      const { record } = await unfinishedOn(owner, declined.current, true);
+      if (live && idle() === before) lookedAgain(record, elsewhere);
+    };
+    const onVisible = () => void look();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [owner, sending]);
+
+  // "Importing in another tab" follows that tab (USE-155): once a second
+  // while it is on screen, and at once when this tab comes to the front. When
+  // the other tab sends no more, the page shows what the device's record
+  // holds, as on arrival. The server is never asked (threat 104).
+  const following = view.kind === "elsewhere" ? view.record.importId : null;
+  const followed = useEffectEvent((found: Awaited<ReturnType<typeof readImport>>, elsewhere: boolean) => {
+    if (view.kind !== "elsewhere") return;
+    if (!elsewhere) return arriveAgain(found === "gone" ? { why: signedOutSince(view.since) ? "signed_out" : "ended", total: view.record.entries.length } : null);
+    if (typeof found !== "string" && savedIn(found) !== savedIn(view.record)) setView({ ...view, record: found });
+  });
+  useEffect(() => {
+    if (following === null) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const look = async () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      const elsewhere = await sending.elsewhere();
+      const found = await readImport(browserRecordStore(), owner, following);
+      if (!live) return;
+      followed(found, elsewhere);
+      wait();
+    };
+    const wait = () => {
+      if (timer) clearTimeout(timer);
+      timer = document.visibilityState === "visible" ? setTimeout(() => void look(), LOOK_MS) : null;
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void look();
+    };
+    wait();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      live = false;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [owner, sending, following]);
 
   // An import that is over is not shown again: as the router hides the page,
   // it goes back to loading, so it reads the device's record when shown, as on
@@ -422,7 +520,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (result.ok) setLimits(result.value);
   }
 
-  async function dropRecord(importId: string) {
+  async function deleteRecord(importId: string) {
     try {
       await browserRecordStore()?.delete(importId);
     } catch {
@@ -430,14 +528,32 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     }
   }
 
+  /** While another tab sends an import, its record stays (USE-155). */
+  const dropRecord = (importId: string) => sending.only(() => deleteRecord(importId));
+
+  /** "Discard" on "Discard this import?". While another tab sends the import, nothing is discarded, and the page says so (USE-155). */
+  async function discard(importId: string) {
+    setConfirmDiscard(false);
+    const discarded = await sending.only(() => {
+      declined.current.add(importId);
+      focusNext.current = "heading";
+      setView({ kind: "start", chosen: null });
+      return deleteRecord(importId);
+    });
+    if (!discarded) arriveAgain();
+  }
+
   /**
-   * The batch as it starts (USE-149): sending, when the press that started it
-   * opens the upload gate because the page has stayed shown since. Otherwise,
-   * as when the page was left while the server created the import, it starts
-   * paused, and waits for "Resume" and its checks.
+   * Shows the batch as it starts (USE-149): sending, when the press that
+   * started it opens the upload gate because the page has stayed shown since.
+   * Otherwise, as when the page was left while the server created the import,
+   * it starts paused, and waits for "Resume" and its checks. Returns whether
+   * it sends.
    */
-  function begin(batch: Batch, press: Press): Batch {
-    return gate.arm(press) ? batch : batchReducer(batch, { type: "pause" });
+  function begin(batch: Batch, press: Press, started: Omit<Started, "batch" | "since">): boolean {
+    starts.current = gate.arm(press);
+    setView({ kind: "batch", started: { ...started, batch: starts.current ? batch : batchReducer(batch, { type: "pause" }), since: press.at } });
+    return starts.current;
   }
 
   /** USE-25's rule: true when on, false only when turned off against the setting, otherwise left to the server. */
@@ -461,10 +577,21 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     const fit = fitNow(limits, chosen.choice.usable.length, Date.now());
     if (fit && fit.fit.fits === 0) return;
     const press = gate.press();
-    // As it stands when Import is pressed: shown word for word while uploading.
-    const note = noteFor(!skipAi, fit ? fit.fit.fits : chosen.choice.usable.length);
     setStarting(true);
     setStartError(null);
+    // While another tab sends an import, nothing starts here, and the images stay chosen (USE-155).
+    if (!(await sending.take())) {
+      setStarting(false);
+      setStartError("elsewhere");
+      return;
+    }
+    if (!(await sendNew(chosen, chosen.choice.usable, fit, press))) sending.release();
+  }
+
+  /** Starts an import of `chosen` images with the lock taken. Returns whether it sends now. */
+  async function sendNew(chosen: Chosen, usableAt: readonly number[], fit: FitNow | null, press: Press): Promise<boolean> {
+    // As it stands when Import is pressed: shown word for word while uploading.
+    const note = noteFor(!skipAi, fit ? fit.fit.fits : usableAt.length);
     // Another tab may have left an import unfinished since the page last read
     // the device's record. These images then carry it on, as when they are
     // chosen on "Your last import didn't finish", rather than start another
@@ -476,12 +603,12 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       focusNext.current = "heading";
       setWithExtras(false);
       setView({ kind: "rechosen", record: found.record, files: chosen.files, match: matchChosen(entriesOf(found.record), chosen.files) });
-      return;
+      return false;
     }
     // A record that couldn't be read was deleted: the page says so, and nothing starts until the next press.
     if (found.unreadable) {
       setStarting(false);
-      return;
+      return false;
     }
     const importId = crypto.randomUUID();
     const created = await createImport(fetcher, importId, wireSkipAi(), owner);
@@ -493,25 +620,35 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         setView({ kind: "account_changed" });
       }
       else setStartError(created.error);
-      return;
+      return false;
     }
-    const usable = chosen.choice.usable.map((index) => chosen.files[index]);
+    const usable = usableAt.map((index) => chosen.files[index]);
     const entries = usable.map((file) => entryFor(file, crypto.randomUUID()));
     // The server fixed the batch's choice; a batch it made "don't analyze" has no note.
     // Only what fits is sent now; the rest stays in the device's record for another day (USE-102).
-    const batch = begin(newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null, fit?.day ?? null), press);
-    setView({ kind: "batch", started: { batch, files: usable, note: created.skipAi ? null : batchNote(note), since: press.at } });
+    const batch = newBatch(importId, created.skipAi, Date.now(), entries, false, fit?.plan ?? null, fit?.day ?? null);
+    return begin(batch, press, { files: usable, note: created.skipAi ? null : batchNote(note) });
   }
 
   async function continueOld(drawn: ImportRecord, files: File[], shown: Match) {
+    const press = gate.press();
+    // Before the record is read, so that no other tab saves an image between the two (USE-155).
+    if (!(await sending.take())) return arriveAgain();
+    if (!(await sendOld(drawn, files, shown, press))) sending.release();
+  }
+
+  /** Carries an import on from its record with the lock taken. Returns whether it sends now. */
+  async function sendOld(drawn: ImportRecord, files: File[], shown: Match, press: Press): Promise<boolean> {
     // Another tab may have discarded or finished this import since the page
     // read the device's record, and imported the same images again. Carried
     // on here, they would be stored twice: the page shows what the record
     // holds now, as on arrival (USE-149, QA fix round 3). A record that can't
     // be read fails the same way, and the page says so.
-    const press = gate.press();
     const record = await readImport(browserRecordStore(), owner, drawn.importId);
-    if (typeof record === "string") return arriveAgain(record === "gone" ? null : { why: "unreadable", total: drawn.entries.length });
+    if (typeof record === "string") {
+      arriveAgain(record === "gone" ? null : { why: "unreadable", total: drawn.entries.length });
+      return false;
+    }
     // Or it carried the import on and paused it: what it saved is taken from
     // the record as it is now, so it isn't sent again or written back as
     // waiting (USE-155). The entries may have changed too, so the images are
@@ -523,7 +660,8 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
     if (match.toImport.size + joining.length === 0 || match.extras.length > shown.extras.length) {
       focusNext.current = "heading";
       setWithExtras(false);
-      return setView({ kind: "rechosen", record, files, match });
+      setView({ kind: "rechosen", record, files, match });
+      return false;
     }
     const entries: Entry[] = [];
     const aligned: (File | null)[] = [];
@@ -543,13 +681,13 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
       entries.push(entryFor(files[index], crypto.randomUUID()));
       aligned.push(files[index]);
     }
-    if (entries.length > MAX_FILES) return;
-    const sending = aligned.filter((file) => file !== null).length;
-    const fit = fitNow(limits, sending, Date.now());
-    if (fit && fit.fit.fits === 0) return;
-    const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : sending);
-    const batch = begin(newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null, fit?.day ?? null), press);
-    setView({ kind: "batch", started: { batch, files: aligned, note: batchNote(note), since: press.at, recorded: true } });
+    if (entries.length > MAX_FILES) return false;
+    const left = aligned.filter((file) => file !== null).length;
+    const fit = fitNow(limits, left, Date.now());
+    if (fit && fit.fit.fits === 0) return false;
+    const note = noteFor(!record.skipAi && record.analysisStopped !== true, fit ? fit.fit.fits : left);
+    const batch = newBatch(record.importId, record.skipAi, record.createdAt, entries, record.analysisStopped === true, fit?.plan ?? null, fit?.day ?? null);
+    return begin(batch, press, { files: aligned, note: batchNote(note), recorded: true });
   }
 
   async function reloadSetting() {
@@ -592,9 +730,10 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         onOver={() => {
           over.current = true;
         }}
-        onGone={(why) => arriveAgain({ why, total: view.started.batch.entries.length })}
+        onGone={(why) => arriveAgain(why && { why, total: view.started.batch.entries.length })}
         onPhase={(phase) => {
           batchPhase.current = phase;
+          starts.current = false;
         }}
       />
     );
@@ -632,6 +771,15 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
         <div className={BUTTONS}>
           <ReloadOrHome variant="primary" className={BUTTON_WIDTH} />
         </div>
+      </Page>
+    );
+  }
+
+  if (view.kind === "elsewhere") {
+    return (
+      <Page>
+        <Elsewhere record={view.record} headingRef={heading} notes={notes} />
+        {region}
       </Page>
     );
   }
@@ -675,13 +823,7 @@ export function ImportScreen({ owner, skipAiByDefault, backlogWaiting, budget = 
           primary="Discard"
           secondary="Keep it"
           safe="secondary"
-          onPrimary={() => {
-            setConfirmDiscard(false);
-            declined.current.add(record.importId);
-            void dropRecord(record.importId);
-            focusNext.current = "heading";
-            setView({ kind: "start", chosen: null });
-          }}
+          onPrimary={() => void discard(record.importId)}
           onSecondary={() => setConfirmDiscard(false)}
           onDismiss={() => setConfirmDiscard(false)}
         />
@@ -865,6 +1007,31 @@ export function Interrupted({ record, headingRef, notes = null, onChoose, onDisc
   );
 }
 
+/**
+ * "Importing in another tab" (docs/DESIGN.md, USE-155): laid out as the
+ * screen above, with nothing to press. The heading has a key of its own, so
+ * it is a new element, and a screen reader reads it as focus lands on it
+ * (USE-253).
+ */
+function Elsewhere({ record, headingRef, notes }: Pick<InterruptedProps, "record" | "headingRef" | "notes">) {
+  const counts = countsOf(entriesOf(record));
+  return (
+    <>
+      <StatusLine icon={<Spinner size={20} />} tone="pending">
+        Importing…
+      </StatusLine>
+      <Heading key="heading-elsewhere" headingRef={headingRef} afterStatus>
+        Importing in another tab
+      </Heading>
+      <p className="mt-3 text-body-sm text-muted">
+        {n(counts.saved)} of {n(counts.total)} saved. To pause or cancel the import, go to that tab. You can&apos;t start another import until it&apos;s done.
+      </p>
+      {notes}
+      <ProgressBar done={counts.saved} total={counts.total} paused={false} />
+    </>
+  );
+}
+
 type AnalyzeChoiceProps = {
   /** The owner's "Don't analyze new items" setting. */
   setting: boolean;
@@ -907,11 +1074,11 @@ export function AnalyzeChoice({ setting, skipAi, onChange, count, children }: An
   );
 }
 
-function Spinner() {
+function Spinner({ size }: { size?: 16 | 20 }) {
   return (
     <>
-      <SpinnerIcon className="animate-spin motion-reduce:hidden" />
-      <ClockIcon className="hidden motion-reduce:block" />
+      <SpinnerIcon size={size} className="animate-spin motion-reduce:hidden" />
+      <ClockIcon size={size} className="hidden motion-reduce:block" />
     </>
   );
 }
@@ -924,7 +1091,8 @@ type ChosenProps = {
   note: ImportNote | null;
   summaryRef: RefObject<HTMLParagraphElement | null>;
   starting: boolean;
-  error: StartError | null;
+  /** "elsewhere": another tab sends an import now (USE-155). */
+  error: StartError | "elsewhere" | null;
   onImport(): void;
   onChooseAgain(): void;
 };
@@ -993,6 +1161,8 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
               <SignedOut />
             ) : said === "session_busy" ? (
               <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
+            ) : said === "elsewhere" ? (
+              <BusyLine>Another tab is importing now, so nothing was imported here. Try again once it&apos;s done.</BusyLine>
             ) : said === "import_limit" ? (
               <ErrorLine>Couldn&apos;t start the import. Too many were started in the last 8 days. Try again in about a week.</ErrorLine>
             ) : (
