@@ -8,11 +8,14 @@ import { resetOpened } from "@/lib/items/opened";
 import { toListItem, type ItemsPage, type ListItem } from "@/lib/items/summary";
 import { MINUTE_TEXT } from "@/lib/limits/slow-down";
 import type { ShrunkImage } from "@/lib/save/shrink";
+import { INITIAL_SAVE_STATE, type SaveState } from "@/lib/save/state";
 import { SEARCH_PAUSE_MS } from "@/lib/search/state";
 
 import { focusWhenClosed, focusWhenGone, whenGone } from "../../../tests/focus-when-gone";
 import { AddControl } from "./add-control";
-import { ItemList } from "./item-list";
+import { ItemList, LoadError } from "./item-list";
+import { REGION_GAP_MS, REGION_HOLD_MS } from "./live-region";
+import { LOADING, LOADING_SAID_AFTER_MS, MORE_LOADED } from "./more-said";
 import { SaveProvider } from "./save-provider";
 import { HomeTopBar } from "./top-bar";
 
@@ -26,6 +29,7 @@ import { HomeTopBar } from "./top-bar";
 vi.mock("next/link", () => ({
   default: ({ href, children, className }: { href: unknown; children?: ReactNode; className?: string }) => createElement("a", { href: String(href), className }, children),
 }));
+vi.mock("next/navigation", async (original) => ({ ...(await original<typeof import("next/navigation")>()), useRouter: () => ({ refresh() {} }) }));
 // Opening the sheet warms the save's function with a request of its own
 // (USE-172), which these tests leave out.
 vi.mock("@/lib/save/warm", () => ({ warmSave: () => {} }));
@@ -415,6 +419,220 @@ describe("home's Show more, when the list starts over while it loads", () => {
   });
 });
 
+// What a screen reader hears of "Show more" (USE-363, docs/DESIGN.md "Home").
+// TalkBack reads "Loading…" from the button only when the press moves focus to
+// it, so on a button that had focus the list's own region says it, once the
+// answer has taken a second. The same region says that a page has come. What
+// TalkBack makes of it is heard on an emulator; these tests check the words
+// the region is given, and when.
+describe("home's Show more, said", () => {
+  const { setTimeout: realSetTimeout } = globalThis;
+
+  beforeEach(() => {
+    resetOpened();
+    // The events' own time too: it tells a press that moved focus from one on a button that had it.
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    // React reads an event's time of 0 as none, and gives today's date in its place.
+    vi.advanceTimersByTime(1_000);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** In steps, so that each text the region is given is drawn: `act` draws only the last of its changes. */
+  async function wait(ms: number) {
+    for (let left = ms; left > 0; left -= REGION_GAP_MS) await act(async () => void (await vi.advanceTimersByTimeAsync(Math.min(left, REGION_GAP_MS))));
+  }
+  /** Longer than anything the region was given takes. */
+  const LONG_MS = 4_000;
+  /** The next answer, read and drawn, with no time gone by on the page's clock. */
+  async function answer(network: ReturnType<typeof server>) {
+    await act(async () => {
+      network.release();
+      await new Promise((resolve) => realSetTimeout(resolve, 20));
+    });
+  }
+  const press = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(button());
+    expectBusy(button());
+  };
+  const region = () => document.querySelector("main section > p[role=status]")!;
+  /** Every text the list's region is given from now on. */
+  function heard(): string[] {
+    const element = region();
+    const texts: string[] = [];
+    new MutationObserver(() => element.textContent && texts.push(element.textContent)).observe(element, { childList: true, characterData: true, subtree: true });
+    return texts;
+  }
+  const typist = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  const page = (mode: "visible" | "hidden") =>
+    createElement(
+      SaveProvider,
+      null,
+      createElement(Activity, { mode } as ActivityProps, createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), createElement(AddControl))),
+    );
+
+  it("says nothing of its own for a press that moved focus to the button, and Loading… once for each later press, a second after it", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5], "after-5"), FAILED, PAGE([4], "after-4"));
+    const user = typist();
+    home();
+    const texts = heard();
+    await press(user);
+    await wait(LONG_MS);
+    expect(texts).toEqual([]);
+    await answer(network);
+    await wait(REGION_GAP_MS);
+    expect(texts).toEqual([MORE_LOADED]);
+
+    // The second press, the third, and one on "Try again" after a failure.
+    for (const words of [MORE_LOADED, "", MORE_LOADED]) {
+      await wait(LONG_MS);
+      texts.length = 0;
+      await press(user);
+      await wait(LOADING_SAID_AFTER_MS + REGION_GAP_MS - 1);
+      expect(texts).toEqual([]);
+      await wait(1);
+      expect(texts).toEqual([LOADING]);
+      await wait(LONG_MS);
+      await answer(network);
+      // The words are over with the wait, so nobody comes upon them later.
+      expect(region().textContent).toBe("");
+      await wait(REGION_HOLD_MS + REGION_GAP_MS);
+      expect(texts).toEqual(words === "" ? [LOADING] : [LOADING, words]);
+      if (words === "") expect(shownLines().map((line) => line.textContent)).toEqual(["Couldn't load more."]);
+      expect(document.activeElement).toBe(button());
+    }
+  });
+
+  it("doesn't say Loading… when the answer comes within a second", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5], "after-5"));
+    const user = typist();
+    home();
+    await press(user);
+    await answer(network);
+    await wait(LONG_MS);
+    const texts = heard();
+    await press(user);
+    await wait(LOADING_SAID_AFTER_MS - 1);
+    await answer(network);
+    await wait(LONG_MS);
+    expect(texts).toEqual([MORE_LOADED]);
+    // Taken out again: after the button there is nothing to come upon.
+    expect(region().textContent).toBe("");
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+  });
+
+  it("says nothing after the last page, where the first new row takes focus and is read", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5, 4], null));
+    const user = typist();
+    home();
+    await press(user);
+    await answer(network);
+    await wait(LONG_MS);
+    const texts = heard();
+    await press(user);
+    await wait(LOADING_SAID_AFTER_MS + REGION_GAP_MS);
+    await answer(network);
+    expect(document.activeElement).toBe(rowLink(5));
+    expect(region().textContent).toBe("");
+    await wait(LONG_MS);
+    expect(texts).toEqual([LOADING]);
+  });
+
+  it("says that the last page has come when focus moved elsewhere while it loaded, as no row takes focus then", async () => {
+    const network = server(PAGE([6, 5], null));
+    const user = typist();
+    home();
+    const texts = heard();
+    await press(user);
+    act(() => rowLink(8).focus());
+    await answer(network);
+    await wait(LONG_MS);
+    expect(document.activeElement).toBe(rowLink(8));
+    expect(texts).toEqual([MORE_LOADED]);
+  });
+
+  it("says nothing of a list that started over while a page loaded", async () => {
+    const network = server(PAGE([6], "after-6"));
+    const user = typist();
+    const at = (minutes: number, initial: ItemsPage) =>
+      createElement(SaveProvider, null, createElement("main", null, createElement(ItemList, { owner: OWNER, initial, serverNow: LOADED_AT + minutes * 60_000, importBacklog: null })));
+    const view = render(at(0, pageOf([9, 8, 7], "after-7")));
+    const texts = heard();
+    await press(user);
+    view.rerender(at(1, pageOf([30, 29, 28], "after-28")));
+    await answer(network);
+    await wait(LONG_MS);
+    expect(titles()).toEqual(["Item 30", "Item 29", "Item 28"]);
+    expect(texts).toEqual([]);
+  });
+
+  it("waits until the add sheet has closed, and then says only that the page has come", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5], "after-5"));
+    const user = typist();
+    render(page("visible"));
+    await press(user);
+    await answer(network);
+    await wait(LONG_MS);
+    const texts = heard();
+    await press(user);
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const dialog = document.querySelector("dialog")!;
+    expect(dialog.open).toBe(true);
+    await wait(LONG_MS);
+    expect(texts).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(dialog.open).toBe(false);
+    // The page comes while TalkBack may still be landing on the Save button (USE-359).
+    await wait(500);
+    await answer(network);
+    await wait(REGION_HOLD_MS - 500 - 1);
+    expect(texts).toEqual([]);
+    await wait(1 + REGION_GAP_MS);
+    expect(texts).toEqual([MORE_LOADED]);
+  });
+
+  it("doesn't say Loading… once a sheet has opened over home, nor when it has closed", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5], "after-5"));
+    const user = typist();
+    render(page("visible"));
+    await press(user);
+    await answer(network);
+    await wait(LONG_MS);
+    const texts = heard();
+    await press(user);
+    await user.click(document.querySelector<HTMLButtonElement>("main > button")!);
+    const dialog = document.querySelector("dialog")!;
+    await wait(LONG_MS);
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await wait(LONG_MS);
+    expect(button().textContent).toBe("Loading…");
+    expect(texts).toEqual([]);
+    await answer(network);
+    await wait(REGION_GAP_MS);
+    expect(texts).toEqual([MORE_LOADED]);
+  });
+
+  it("says nothing on a Back to home of a page that came while home was hidden", async () => {
+    const network = server(PAGE([6], "after-6"), PAGE([5], "after-5"));
+    const user = typist();
+    const view = render(page("visible"));
+    await press(user);
+    await answer(network);
+    await wait(LONG_MS);
+    const texts = heard();
+    await press(user);
+    await act(async () => view.rerender(page("hidden")));
+    await answer(network);
+    await wait(LONG_MS);
+    // Home asks for its first page again as it is shown, and gets no answer here.
+    await act(async () => view.rerender(page("visible")));
+    await wait(LONG_MS);
+    expect(titles()).toEqual(["Item 9", "Item 8", "Item 7", "Item 6", "Item 5"]);
+    expect(texts).toEqual([]);
+  });
+});
+
 // A line drawn above "Try again" never leaves it under the floating Save
 // button (USE-258, docs/DESIGN.md "Save button"). happy-dom has no layout, so
 // these tests put the button on screen or below it, say whether the page keeps
@@ -580,15 +798,8 @@ describe("the out-of-date notice on home", () => {
   });
 
   /** Home as the app draws it: the top bar, then the list and the add control after it. */
-  function wholeHome() {
-    render(
-      createElement(
-        SaveProvider,
-        null,
-        createElement(HomeTopBar),
-        createElement("main", null, createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), createElement(AddControl)),
-      ),
-    );
+  function wholeHome(list: ReactNode = createElement(ItemList, { owner: OWNER, initial: pageOf([9, 8, 7], "after-7"), serverNow: LOADED_AT, importBacklog: null }), initial?: SaveState) {
+    render(createElement(SaveProvider, { initial }, createElement(HomeTopBar), createElement("main", null, list, createElement(AddControl))));
   }
 
   const heading = () => screen.getByRole("heading", { name: "This tab is out of date" });
@@ -596,11 +807,11 @@ describe("the out-of-date notice on home", () => {
   const told = () => ({ focused: document.activeElement, alert: document.querySelector("main section[role='alert']") });
 
   /** Focused on its heading, which is described by the paragraph, and no alert besides. */
-  function expectReadFromHeading(focused: Element | null) {
+  function expectReadFromHeading(focused: Element | null, added = "") {
     const own = heading();
     expect(focused).toBe(own);
     expect(document.activeElement).toBe(own);
-    expect(screen.getByRole("heading", { name: "This tab is out of date", description: PARAGRAPH })).toBe(own);
+    expect(screen.getByRole("heading", { name: "This tab is out of date", description: PARAGRAPH + added })).toBe(own);
     expect(own.getAttribute("tabindex")).toBe("-1");
     expect(own.closest("section")?.hasAttribute("role")).toBe(false);
     // No alert on the page has words. A closed add sheet's region keeps what it said while the sheet slides
@@ -704,6 +915,49 @@ describe("the out-of-date notice on home", () => {
     expect(dialog.open).toBe(false);
     expect(reload.isConnected).toBe(true);
     expectReadFromHeading(focused);
+  });
+
+  // A row's Delete can find it too, with something from this visit not saved:
+  // the sheet brings that back over the notice (USE-365).
+  const byButton = (dialog: HTMLDialogElement) => within(dialog).getByRole("button", { name: "Close" }).click();
+  it.each([
+    ["the close button", "home", byButton],
+    ["Back", "home", (dialog: HTMLDialogElement) => dialog.dispatchEvent(new Event("cancel", { cancelable: true }))],
+    ["a tap on the scrim", "home", (dialog: HTMLDialogElement) => dialog.click()],
+    ["the close button", "Couldn't load your items", byButton],
+  ])("after a row's Delete, with a note that wasn't saved: focus goes to the sheet that comes back, never to the page, and as it closes by %s the heading says the item wasn't deleted (%s)", async (_way, where, close) => {
+    const network = server(FAILED, ACCOUNT_CHANGED);
+    const user = userEvent.setup();
+    if (where === "home") wholeHome();
+    else wholeHome(createElement(LoadError, { owner: OWNER, serverNow: LOADED_AT }), { ...INITIAL_SAVE_STATE, owner: OWNER, added: pageOf([8], null).items });
+    const { dialog } = await saveNote(user);
+    await network.answer();
+    expect(screen.getByText("Not saved")).toBeDefined();
+    await user.click(rowDelete(8));
+    const confirm = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" });
+    await user.click(confirm);
+    expect(document.activeElement).toBe(confirm);
+
+    // Where focus is after each change of the page from here on.
+    const held: (Element | null)[] = [];
+    const watch = new MutationObserver(() => held.push(document.activeElement));
+    watch.observe(document, { attributes: true, childList: true, subtree: true });
+    const seen = await whenGone(confirm, network.release, told);
+    expect(network.asked).toHaveLength(2);
+    expect([heading(), within(dialog).getByRole("textbox", { name: "Link or note" })]).toContain(seen.focused);
+    expect(dialog.open).toBe(true);
+    const field = within(dialog).getByRole<HTMLTextAreaElement>("textbox", { name: "Link or note" });
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("a made-up note");
+    expect(within(dialog).getByRole("alert").textContent).toBe(SHEET_SAID);
+    expect(heading().closest("section")?.hasAttribute("role")).toBe(false);
+
+    const focused = await focusWhenClosed(dialog, () => close(dialog));
+    watch.disconnect();
+    expect(dialog.open).toBe(false);
+    expectReadFromHeading(focused, " This item wasn't deleted.");
+    expect(held).not.toHaveLength(0);
+    expect(held).not.toContain(document.body);
   });
 
   // The sheet that was opened again by its Save button, which goes with the

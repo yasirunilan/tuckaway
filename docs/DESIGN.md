@@ -1137,7 +1137,10 @@ When the wordmark and the action do not fit on one line, as on a 320px screen at
 * **The error on screen is the field's description** from the moment it shows, and isn't an alert itself. The field doesn't name it with `aria-errormessage`: TalkBack then said it up to three times for one press.
 * **Two fields refused at once** say their errors one after the other, in the page's order.
 * **The same goes for** the checkbox, and for every field built as the Text field, such as the edit sheet's title and add fields.
-* **Only a field's error waits.** A notice, a refusal and an answer that is no error are said when they show, from the field's alert region. So is a message in an error area. The one exception is a message whose answer moves focus to "Try again" or "Sign in again" in Settings, on the import or export page, or under the item page's picture (USE-392, **"Try again" for something that couldn't be read**, below).
+* **A notice, a refusal and an answer that is no error wait the same way** (USE-364). Focus is on the button then, and TalkBack's landing there dropped sign-in's busy notice each time. The field isn't marked invalid.
+* **So does the line above "Sign in" on the app-code step.** It stays on screen while the next code is checked, so the same line again would otherwise not be said (USE-230).
+* **So does a message whose answer moves focus to "Try again" or "Sign in again"** in Settings, on the import or export page, or under the item page's picture (USE-392, **"Try again" for something that couldn't be read**, below).
+* **Any other message in an error area** is said when it shows, from that area.
 
 **Search box.** A text field drawn as a full pill, 3.5rem (56px) tall, with a 20px magnifier icon on the left and, once it holds text, a round 48px clear button on the right. Placeholder "Search everything you've saved". Full spec under [Search](#search-use-20).
 
@@ -1236,7 +1239,7 @@ A pending or failed item with no title shows its raw link or note as the title. 
 
 * **Focus moves to the heading** (`tabindex="-1"`, no visible outline) when the control that had it goes with the screen. That is the button or switch that was pressed, the search box, a row or a field, the top bar's "Back", "Settings" or Save, and anything in a sheet or confirmation that goes too, such as the edit sheet, a token sheet or "Sign out everywhere". Focus that was on the page itself moves there too. Focus never falls to the page.
 * **Focus on something that stays, stays.** On an out-of-date page the top bar keeps only the wordmark, so focus moved there meanwhile stays there.
-* **The add sheet over it.** Since USE-172 the sheet closes at the tap, so a save's reply that finds the tab out of date comes after it has closed. The notice goes up and focus moves as the bullets above say: from Save, which goes with the screen, to the heading. The sheet then comes back over the notice with what was added, and focus moves into it (USE-172 section 6, "Copy first"). A sheet that came back and saves in place stays open, so there the notice goes up behind it and focus stays in the sheet. When the sheet closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
+* **The add sheet over it.** Since USE-172 the sheet closes at the tap, so a save's reply that finds the tab out of date comes after it has closed. The notice goes up, and the sheet comes back over it with what was added and takes focus (USE-172 section 6, "Copy first"). The same goes for a Delete that finds the tab out of date (USE-365). Focus may go straight into the sheet, or be on the heading for the moment before: a stop that short isn't heard. It is never left on the page meanwhile. A sheet that came back and saves in place stays open, so there the notice goes up behind it and focus stays in the sheet. When the sheet closes, by its close button, Escape or a tap on the scrim, nothing it could give focus back to is left, so focus moves to the heading.
 * **Read once: the heading, then the paragraph.** The heading is described by the paragraph (`aria-describedby`), the screen's added sentence included. When the heading takes focus, the notice is not an alert, so a screen reader reads the heading, then the paragraph, once. When focus stays on the wordmark, the notice is an alert, as today. Behind the open add sheet it isn't an alert either: the sheet says the tab is out of date in its own words, and the notice is read when the sheet closes.
 * **Before anything is painted.** Focus moves in the same task as the change that puts the notice up or closes the sheet, as in USE-240. Whether the notice is an alert is settled in that task too, before a screen reader learns of it.
 * **Then "Reload".** From the heading, Tab goes to "Reload". The notice's words and its look stay as they are. Since USE-172, home's notice shows "Reload" only once nothing added in this visit can come back in the sheet, and on the other screens "Reload" opens home while anything added there isn't saved (USE-172 section 6, "No other Reload drops one unseen").
@@ -1610,7 +1613,7 @@ It is the sign-in code step (USE-12, USE-31 and USE-119), with these differences
 | Not 10 digits, wrong or expired, busy, stopped account, no usable answer | As on the sign-in code step, word for word |
 | Signed in | `next`, or home. A new account lands on home's first screen (USE-107) |
 | An existing account with the authenticator app on | The app-code step, as after sign-in |
-| Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37). **Words and style (designer, 16 December 2026):** the architect confirmed it, and added that the code is not used up, so it still works for its 10 minutes if a place opens; the words don't promise that, as the closed view promises nothing. So the code step stays, and the answer shows under the code field. The app knows only that the sign-in service answered 500 while sign-ups were full or closed, so an existing account that meets a passing failure then gets the same words, and they hold for both: "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts right now." Drawn as the field's other answers are, not as a paragraph: a 16px info-circle icon (hidden from screen readers), top-aligned with the first line, then 8px, then the text in `label` size, weight 400, `foreground` (the busy notice's layout with the info icon and `foreground`). Not an error: no `danger`, the field's border unchanged and not marked invalid; announced by the field's alert region, and focus goes to "Continue". |
+| Sign-ups closed after the code was sent, for an address with no account | The closed view. This may differ by address, because whoever entered the code has just shown the address is theirs (for the architect to confirm against threat 37). **Words and style (designer, 16 December 2026):** the architect confirmed it, and added that the code is not used up, so it still works for its 10 minutes if a place opens; the words don't promise that, as the closed view promises nothing. So the code step stays, and the answer shows under the code field. The app knows only that the sign-in service answered 500 while sign-ups were full or closed, so an existing account that meets a passing failure then gets the same words, and they hold for both: "Tuckaway couldn't sign you in just now. If you already have an account, try the same code again. If you're new, Tuckaway isn't taking new accounts right now." Drawn as the field's other answers are, not as a paragraph: a 16px info-circle icon (hidden from screen readers), top-aligned with the first line, then 8px, then the text in `label` size, weight 400, `foreground` (the busy notice's layout with the info icon and `foreground`). Not an error: no `danger`, the field's border unchanged and not marked invalid; said as every message under a field is, and focus goes to "Continue". |
 
 ### 7. Sign-ups closed, and full for now
 
@@ -1813,7 +1816,13 @@ The top bar's only action on a phone is a text button, "Settings", in `muted`. I
 * **Signed out:** "Sign in again" takes the button's place, and focus moves to it, as the item page's picture does (USE-148). The message above it is read out as today.
 * **The day's line** takes the button's place. It takes focus too if focus was on the button or on nothing, as [Limits](#limits-use-100-use-101-use-102-use-116-use-189) says (USE-254). Focus moved elsewhere while it loaded stays there, and the line is announced instead. When home's own read was turned away, it takes focus only if focus was on the button ([When home shown again is turned away (USE-303)](#when-home-shown-again-is-turned-away-use-303)).
 * **A page that isn't the last, a failure and the minute's line** leave the button in place, and it keeps focus.
-* Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing new is announced: a screen reader reads the row or the link that takes focus.
+* Focus is moved in the same task as the change that removes the button, before anything is painted. Nothing else is announced then: a screen reader reads the row or the link that takes focus.
+
+**What a screen reader hears after a press of "Show more" or "Try again"** (USE-363). Nothing changes on screen. Both come from a hidden polite status region of the list's own, so they go with the list:
+
+* **"Loading…",** once, if no answer has come 1 second after the press. It is the button's own word. It isn't said when the press itself moved focus to the button, because TalkBack then reads "Loading…" from the button. It leaves the region when the answer comes, at the latest.
+* **"More items loaded.",** once, when new rows come and focus doesn't go to them: after each page that isn't the last, and after the last one if focus was elsewhere.
+* **While a sheet is open over home,** "More items loaded." waits, as home's other lines do, and "Loading…" isn't said. If home is left or a search takes the list's place first, neither is said later.
 
 "Show more" is a button, not automatic loading on scroll, so the page never moves on its own and the end of the list can be reached. The one move it makes follows the person's own press. On a phone, if "Couldn't load more." or the minute's line would push "Try again" under the floating Save button, the page moves just enough to keep it clear (USE-258; see the Save button under [Components](#components)).
 
@@ -4762,7 +4771,7 @@ After "Sign out everywhere", in the Account section, last on the page:
 | -- | -- |
 | Not 10 digits | Field error: "Enter the 10-digit code from the email." Focus goes to the field |
 | Wrong or expired | Field error: "That code is wrong or has expired. Your account wasn't deleted." Focus goes to the field |
-| Busy | The field's notice (clock icon, `pending`, the field not marked): "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again." Focus goes to "Delete account" |
+| Busy | The field's notice (clock icon, `pending`, the field not marked): "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”." Focus goes to "Delete account". The last sentence is USE-122's, as on sign-in: this code also works for 10 minutes, and "Send a new code" is on this view too |
 | Deleted | A full load of the sign-in page with the done line (section 3) |
 | A server error | Error area: "Couldn't delete your account. Nothing was deleted. Something went wrong on our side. Send a new code, then try again." |
 | Signed out | Error area: "You've been signed out, so your account wasn't deleted. Sign in again to continue." The text button "Sign in again" goes below it, as in view 1 |
@@ -5607,22 +5616,28 @@ Stitch: Sign in - Code, service busy; Sign in - Code, service busy, dark.
 
 Shown when the code check is answered `over_request_rate_limit`: the service turned the check away before looking at the code. Every other failure of the check still shows "That code is wrong or has expired."
 
+**Changed in USE-122** (designer, 22 December 2026): the notice gains a last sentence, because a code works for 10 minutes since USE-119 and the wait the notice asks for can outlast it. Only the words changed. The place, the look, the focus and the Stitch screens are as before; the screens' words were already only the text's.
+
 | Part | Spec |
 |---|---|
 | Place | Under the code field, where its error goes: 8px below the field. It is the field's Notice (see Text field under [Components](#components)) |
 | Look | 16px clock icon, top-aligned with the first line; 8px gap; text in `label` size, weight 400. Icon and text in `pending`. Never `danger` |
 | Field | Keeps its border: 1px `border-strong`, or 2px `accent` while focused. Not marked invalid (`aria-invalid` not set). The code stays in it |
-| Announced | When it appears, from the field's alert region |
+| Announced | 2 seconds after it shows, as a field's error is ([Text field](#components)) |
 | Focus | Moves to "Sign in". It does not move to the field: nothing in it needs changing, and on a phone the keyboard would come back up over the message |
 | Cleared | By the next answer to "Sign in", and when a new code is requested, as errors are |
 
 | Element | Text |
 |---|---|
-| Notice, sign-in service busy | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
+| Notice, sign-in service busy (USE-122) | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”. |
+| Notice in USE-31, replaced in USE-122 | Sign-in is busy right now, so your code wasn't checked. Wait a few minutes, then try the same code again. |
 
-- "Try the same code again": the code was not checked and still works until it expires, and a new code would replace it.
+- "Try the same code again" comes first: the code was not checked and still works until it expires, and a new code would replace it. A new code also takes one of the 20 emails the whole app can send in an hour, and is checked against the same busy allowance.
+- "If it has expired by then, choose “Send a new code”." (USE-122): the check's allowance refills over 5 minutes (threat 146), so a code typed late in its 10 minutes can expire during the wait. The next try then answers "That code is wrong or has expired.", and the notice has already said what to do next. By then "Send a new code" can be pressed: its wait is 1:00, and "a few minutes" is longer. "Expired" is the error's own word. The button is named as its label reads, in curly quotes after "choose", as on the delete page.
+- The same words wherever the notice shows: on sign-in; on the create-account step (USE-106), whose button is "Continue", which is why the notice names no button but "Send a new code", which both steps have; and for a review sign-in that fails (USE-110). The review code does not expire, so "If it has expired" never applies to it, and the words stay the same for every address, so they do not reveal the review path.
 - It does not say why the service is busy or who else is signing in. The README tells the owner what to do if it keeps happening (Attack Mode).
 - It is the same for every address and every code, so it reveals nothing about any account.
+- **One voice with Tuckaway's busy messages after sign-in (USE-162),** agreed by the two designers on 22 December 2026. Both say what is busy "right now", then what didn't happen or what is safe, then when to try again. Both are notices: clock icon, `pending`, never `danger`, and no reason given. Both name a button in curly quotes after "choose". This notice alone names sign-in and the code: USE-162's open "Tuckaway is busy right now.", so a signed-in person never reads them as being signed out, and the two never show on the same page. The waits differ on purpose. USE-162's say "Wait a minute", because its answers ask for a retry after 60 seconds and the refresh allowance frees one refresh every 2 seconds. This one says "a few minutes", because the check's allowance refills over 5 minutes, and its last sentence covers the code expiring meanwhile.
 
 ### 4. Ten-digit codes and the field
 
@@ -5749,14 +5764,14 @@ HTML:
 
 - **Desktop:** the 400px column, starting 20% down the window, as before.
 - **Dark:** tokens only. Stitch: Sign in - Code, service busy, dark. The busy notice is `pending` `#E0B565` on `#1A1714`, 9.3 to 1; the waiting label is `muted` `#A99F92`, 6.9 to 1.
-- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 1:00" wraps onto as many lines as it needs ("in 60 minutes" took four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above.
+- **320px and 200% text:** the paragraph and the busy notice wrap, and the clock icon stays 16px, aligned with the first line. "Send a new code in 1:00" wraps onto as many lines as it needs ("in 60 minutes" took four at 320px) and the button grows; it never clips its label. The code field scrolls its text, as above. Since USE-122 the busy notice takes 13 lines there, 9 before, and moves "Sign in" 156px further down; nothing scrolls sideways. At 412px and 100% text it takes 4 lines.
 
 ### Accessibility
 
 - Contrast: the busy notice 6.7 to 1 light and 9.3 dark; the waiting label 5.6 and 6.9; the paragraph 16.0 and 14.8.
 - Not by colour alone: busy has the clock icon and its own words and leaves the field's border alone; the wrong-code error keeps its error icon, red border and words.
 - Focus: after busy, "Sign in"; after a wrong or wrong-length code, the field, as before. After a reply, focus is never left on the page itself.
-- Announcements: the busy notice once, from the alert region; "You can send a new code now." once, when the wait ends. The code is never announced and never written into any attribute other than the field's value.
+- Announcements: the busy notice once for each press that gets it, 2 seconds after it shows; "You can send a new code now." once, when the wait ends. The code is never announced and never written into any attribute other than the field's value.
 - Touch targets: 52px buttons and the 48px "Change".
 
 ### Do not approximate
@@ -5764,6 +5779,7 @@ HTML:
 - The paragraph word for word. Nothing on the code step changes with the service's answer to a code request.
 - No words, on screen or in either email, that say or suggest that someone else asked for a code.
 - The busy notice is never red and never marks the field as wrong, and focus goes to "Sign in".
+- The busy notice word for word, its last sentence included (USE-122), with the button's name in curly quotes.
 - "Send a new code" waits the service's whole interval, 60 seconds since USE-119, counted down as m:ss in tabular figures: "1:00", then "0:59" … "0:01". Never rounded to minutes, never "seconds" in words.
 - One run of 10 digits: no grouping in the field or the email, no `maxlength`, spaces and invisible characters removed.
 - Both emails: the subject "Your Tuckaway sign-in code", the code whole on a line of its own with no grouping and no colour, the warning directly under it word for word with only its first sentence bold (USE-165), no link, "expires 10 minutes after it was sent" (USE-119), "A new code replaces the one before it, so if you have more than one code, try the newest first, then any that arrived at the same time".
@@ -6182,7 +6198,7 @@ No other new components. The sheets are the Sheet, the fields are the Text field
 - **The sheets** are dialogs: focus moves in, stays in, and comes back out. 2a and 2d are alert dialogs described by their paragraph and lines. The turn-off sheet is described by its paragraph and its two lines. 2b and 2c are described by their paragraph only, never by the key, the QR code or anything that holds them.
 - **Where focus goes when a view appears:** 2a, "Cancel"; 2b, its heading; 2c, the field; 2d, its heading; the turn-off sheet, the field; the app-code page, the field on load and the heading when a view replaces the form.
 - **Said politely, once, from a status region:** "Getting your setup key…"; "Copied. Paste it into your authenticator app."; each done line; "The authenticator app is already on." and "The authenticator app is already off." The sheet's own region comes after the sheet's content. It says "Getting your setup key…" only from "Continue", "Try again" or "Start again" until the key or an error appears, and "Copied…" only while 2b shows; it is empty on every other view and after every change of view.
-- **Said as alerts when they appear:** the busy notice, as on sign-in, the copy failure, and every error except a field's own, which is said 2 seconds after it shows ([Text field](#components)).
+- **Said as alerts when they appear:** the copy failure, and every error except a field's own and the app-code step's. Those two and the busy notice are said 2 seconds after they show ([Text field](#components)).
 - **Never announced, and never put in an attribute:** the key, the `otpauth://` address (it lives only in the link's `href`), a code (only in the field's value) and a factor id. The QR image's `src` is a `blob:` address, which names the image in this page, not the key. The address on the app-code page is page text only.
 
 ### 10. Phone, desktop, dark theme, 320px and 200% text
@@ -8973,7 +8989,7 @@ It builds on USE-172's design for live refresh: section 5, "Changing by itself w
 
 ### 3. What a screen reader hears
 
-* **Each change is said once, politely.** Home has one visually hidden polite status region (`role="status"`), always in the page and outside the list, so it survives the list being redrawn or replaced by search results.
+* **Each change is said once, politely.** Home has one visually hidden polite status region (`role="status"`), always in the page and outside the list, so it survives the list being redrawn or replaced by search results. What "Show more" says has a region of its own, in the list ([Home (USE-18)](#home-use-18)).
 * **One line per answer, at most.** When an answer finishes one or more rows, home says one line that counts every row it finishes. The plan draws them all from that one answer. An answer that finishes nothing says nothing. A row is counted once, when it changes, and never again, even when it also shows in search results.
 * **Fixed words only.** No title, no site, nothing from an item or a reply, as USE-172's announcements: the line could be spoken aloud where others hear it, and the person didn't ask for it. To hear which row changed, the person goes to it: its name and status now read the finished row.
 * **While a sheet is open,** the line waits and is said once the sheet has closed, after anything the sheet itself announces, such as "Saved.". A sheet over home makes the rest of the page inert, so a line said then would be lost. A line that first comes less than 1.5 seconds after the sheet closes waits until that time is up, because TalkBack may still be landing on the Save button (USE-359). The region is emptied when a sheet opens and when home is left, so a line that was said isn't read again.

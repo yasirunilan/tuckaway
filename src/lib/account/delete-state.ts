@@ -121,7 +121,7 @@ export type DeleteProblem =
   | { place: "area"; text: string; signInAgain?: true; info?: true };
 
 export const WRONG_CODE_TEXT = "That code is wrong or has expired. Your account wasn't deleted.";
-export const BUSY_TEXT = "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again.";
+export const BUSY_TEXT = "Sign-in is busy right now, so your code wasn't checked. Your account wasn't deleted. Wait a few minutes, then try the same code again. If it has expired by then, choose “Send a new code”.";
 export const SERVER_ERROR_TEXT = "Couldn't delete your account. Nothing was deleted. Something went wrong on our side. Send a new code, then try again.";
 export const SIGNED_OUT_TEXT = "You've been signed out, so your account wasn't deleted. Sign in again to continue.";
 export const OFFLINE_TEXT = "Couldn't delete your account. Nothing was deleted. Check your connection, then try again.";

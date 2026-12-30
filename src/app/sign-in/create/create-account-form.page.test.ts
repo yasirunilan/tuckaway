@@ -323,7 +323,7 @@ describe("the create-account step, the security check", () => {
     const line = await screen.findByText(REQUEST_LATER_MESSAGE);
     expect(line.parentElement?.className).toContain("text-pending");
     expect(emailField().hasAttribute("aria-invalid")).toBe(false);
-    expect(document.getElementById(emailField().getAttribute("aria-describedby") ?? "")?.getAttribute("role")).toBe("alert");
+    expect(document.getElementById(emailField().getAttribute("aria-describedby") ?? "")?.textContent).toBe(REQUEST_LATER_MESSAGE);
     expect(document.activeElement).toBe(send);
     // Handled before USE-104's full answers and the closed view: neither shows.
     expect(screen.queryByText(CLOSED_HEADING)).toBeNull();

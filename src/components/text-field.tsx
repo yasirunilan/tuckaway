@@ -8,10 +8,9 @@ import { LateAlert } from "./late-alert";
 /** A field that can be refused says which answer its error came with, so that the same words are said again after another press (`LateAlert`). */
 export type FieldError = { error?: undefined; answer?: undefined } | { error: string | undefined; answer: object | null };
 
-type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
-  id: string;
-  label: string;
-  helper?: string;
+/** What the button below the field was answered with. Only one shows: an error first, then a refusal, a notice and `info`. */
+type FieldMessages = {
+  error?: string;
   /**
    * A message that is not a verdict on what was typed, such as the sign-in
    * service being busy. Shown where an error goes, but the border stays and
@@ -31,6 +30,15 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    * field is not marked invalid.
    */
   info?: string;
+};
+
+/** As `FieldError`, for each of the field's messages. */
+type AnsweredMessages = ({ [Kind in keyof FieldMessages]?: undefined } & { answer?: undefined }) | (FieldMessages & { answer: object | null });
+
+type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
+  id: string;
+  label: string;
+  helper?: string;
   /**
    * The button below waits for an answer. A message that went at the press
    * keeps its space until then, and the helper doesn't come back in it
@@ -38,7 +46,7 @@ type TextFieldProps = Omit<ComponentProps<"input">, "id"> & {
    */
   waiting?: boolean;
   inputClassName?: string;
-} & FieldError;
+} & AnsweredMessages;
 
 // After each "@", and before each "." with a letter or digit on both sides.
 const ADDRESS_BREAK = /(?<=@)|(?<=[\p{L}\p{N}])(?=\.[\p{L}\p{N}])/u;
@@ -119,10 +127,11 @@ export function TextField({ id, label, helper, error, answer, notice, refusal, i
         className={`mt-2 min-h-[3.25rem] w-full rounded-control bg-surface text-body text-foreground placeholder:text-muted ${border} ${inputClassName ?? ""}`}
         {...props}
       />
-      {/* Always present, so a screen reader announces a notice, a refusal or an answer that is
-          no error when it appears. An error is said later, by the region below it (USE-362).
+      {/* Never an alert itself: focus moves as a message shows, and TalkBack would drop it. The
+          region below says it later (USE-362, USE-364), and says the same words again after
+          another press, which changes nothing here (USE-230).
           A long word, such as a domain name at 200% text, wraps instead of widening the page. */}
-      <div id={noteId} role={message && !error ? "alert" : undefined} className="mt-2 empty:hidden">
+      <div id={noteId} className="mt-2 empty:hidden">
         {/* Its own element, never the one an answer is drawn in. */}
         {kept ? (
           <KeptSpace>
@@ -135,7 +144,7 @@ export function TextField({ id, label, helper, error, answer, notice, refusal, i
           <p className="text-meta text-muted">{helper}</p>
         ) : null}
       </div>
-      {error ? <LateAlert words={error} answer={answer} /> : null}
+      {message ? <LateAlert words={message.text} answer={answer ?? null} /> : null}
     </div>
   );
 }
