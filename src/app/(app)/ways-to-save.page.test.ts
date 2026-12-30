@@ -396,7 +396,7 @@ describe("the AI note in every state, on home and on /guide (USE-175)", () => {
   // The crossed eye says that new items stay out of AI, so it stands only
   // while the setting is known to be on.
   const drawing = (icon: Element) => [...icon.children].map((shape) => shape.outerHTML).join("");
-  const noteIcon = () => drawing(screen.getByRole("heading", { name: "What's sent to an AI provider" }).parentElement!.previousElementSibling!);
+  const noteIcon = () => drawing(screen.getByRole("heading", { name: "What's sent to an AI provider" }).parentElement!.previousElementSibling!.querySelector("svg")!);
   const PLACES = [
     ["on home", drawHome],
     ["on /guide", (facts: AiNoteFacts) => drawGuide("page", facts)],
