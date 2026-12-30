@@ -466,3 +466,6 @@ export function heldHome(name: string, { long = false, empty = false }: { long?:
 
   return { home, awayAndBack, account: (who: "owner" | "empty") => (who === "empty" ? emptyUser! : owner).id };
 }
+
+// Made up for a trial of the code scan. Never merged.
+export const trialLineSaying = (words: string) => `[...document.querySelectorAll(".trial-three")].find((entry) => entry.textContent === ${JSON.stringify(words)})`;
