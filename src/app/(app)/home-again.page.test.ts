@@ -659,6 +659,54 @@ describe("focus on home shown again by Back", () => {
     const EMPTY = { initial: pageOf([]) };
     const importLink = () => screen.queryByRole("link", { name: "Import screenshots" });
 
+    // What moves the page, in the order it does: to a place, or an element into the room above the Save button.
+    let moves: (number | Element)[] = [];
+    const scrolledTo = (at: number) => vi.spyOn(window, "scrollY", "get").mockReturnValue(at);
+    beforeEach(() => {
+      moves = [];
+      vi.spyOn(window, "scrollTo").mockImplementation(((to: ScrollToOptions) => void moves.push(to.top!)) as typeof window.scrollTo);
+      vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element, how) {
+        expect(how).toEqual({ block: "nearest", inline: "nearest", behavior: "instant" });
+        moves.push(this);
+      });
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    // USE-397: the skeleton is shorter than the guide, so the browser loses the place.
+    it("goes back to where the guide was left as the guide comes back, and no further than shows the link whole", async () => {
+      const network = server(firstPage(pageOf([])), null!, firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      // Answered, with no answer at all, and answered again from another place.
+      for (const at of [420, 420, 180]) {
+        scrolledTo(at);
+        fireEvent.click(importLink()!);
+        // Where the skeleton leaves the page.
+        scrolledTo(35);
+        await awayAndBack(view, "/import", { props: EMPTY });
+        expect(moves).toEqual([]);
+        await network.answer();
+        expect(document.activeElement).toBe(importLink());
+        expect(moves).toEqual([at, importLink()]);
+        moves = [];
+      }
+    });
+
+    it("goes back there too when the router has let home go, and Back makes it again", async () => {
+      const network = server(firstPage(pageOf([])));
+      const view = render(page("visible", EMPTY));
+      scrolledTo(420);
+      fireEvent.click(importLink()!);
+      view.unmount();
+      scrolledTo(35);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      render(page("visible", EMPTY));
+      await settle();
+      expect(importLink()).toBeNull();
+      await network.answer();
+      expect(document.activeElement).toBe(importLink());
+      expect(moves).toEqual([420, importLink()]);
+    });
+
     it.each([
       ["", false],
       [" under StrictMode, where home asks twice", true],
@@ -689,6 +737,7 @@ describe("focus on home shown again by Back", () => {
       expect(importLink()).toBeNull();
       expect(document.activeElement).toBe(screen.getByRole("link", { name: /^Reading 10 imported images/ }));
       expect(document.activeElement?.getAttribute("href")).toBe("/import");
+      expect(moves).toEqual([]);
     });
 
     it("stays on the heading when the answer brings rows instead of the guide", async () => {
@@ -698,6 +747,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(titles()).toEqual(["Item 2", "Item 1"]);
       expect(document.activeElement).toBe(heading());
+      expect(moves).toEqual([]);
     });
 
     it("leaves focus where the person moved it while home asked", async () => {
@@ -709,6 +759,7 @@ describe("focus on home shown again by Back", () => {
       await network.answer();
       expect(importLink()).not.toBeNull();
       expect(document.activeElement).toBe(settings);
+      expect(moves).toEqual([]);
     });
   });
 

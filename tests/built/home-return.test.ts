@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { UNREADABLE_TITLE } from "@/lib/items/summary";
 
@@ -17,7 +17,10 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 //   moves at once to the row that took its place;
 // - on an empty library focus goes back to the guide's link, or to home's
 //   heading when rows have come in its place, which a screen reader reads as
-//   the heading "Saved items".
+//   the heading "Saved items";
+// - and the guide is where it was left, though the loading list shown until
+//   home's answer is too short for that place, with that link whole and clear
+//   of the floating Save button (USE-397), at 360px too, and with 200% text.
 // Never to the page itself. Needs `pnpm build`, the local stack, and Google
 // Chrome or Chromium (README, "Checks").
 
@@ -190,6 +193,62 @@ it("goes back to the guide's link on a Back to an empty library, once the guide 
   await toImport(tab);
   await back(tab, GUIDE_SHOWN);
   expect(await tab.run(FOCUSED)).toBe("main a /import");
+});
+
+describe.each([
+  [360, 740, 100],
+  [320, 640, 200],
+] as const)("the guide on a %i by %i phone at %i per cent text, on a Back to it", (width, height, percent) => {
+  // How far above the floating Save button a control that takes focus is brought to end: 1rem (globals.css).
+  const room = (16 * percent) / 100;
+  const LINK = `[...document.querySelectorAll('main a[href="/import"]')].find((a) => a.checkVisibility())`;
+  const PLACE = `(() => {
+    const link = ${LINK}.getBoundingClientRect();
+    const save = [...document.querySelectorAll("main > button")].find((b) => b.textContent.trim() === "Save" && b.checkVisibility()).getBoundingClientRect();
+    return { scrollY: Math.round(scrollY), top: link.top, clear: Number((save.top - link.bottom).toFixed(1)) };
+  })()`;
+  type Place = { scrollY: number; top: number; clear: number };
+
+  /** The guide left by "Import screenshots" with the link ending `clear` px above the Save button, and shown again by Back. Where it was, and is now. */
+  async function leftAndBack(clear: number): Promise<{ left: Place; seen: Place }> {
+    const tab = await phoneHome(empty, GUIDE_SHOWN);
+    await tab.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
+    await tab.run(`(document.documentElement.style.fontSize = "${percent}%", document.fonts.ready.then(() => true))`);
+    // Home's next answers wait until they are let go.
+    await tab.run(`(() => {
+      const original = window.fetch;
+      window.held = [];
+      window.fetch = (input, init) => (String(input).startsWith("/api/items") ? new Promise((go) => window.held.push(go)).then(() => original(input, init)) : original(input, init));
+      return true;
+    })()`);
+    await tab.run(`(window.scrollTo({ top: scrollY + ${PLACE}.top, behavior: "instant" }), window.scrollBy({ top: ${clear} - ${PLACE}.clear, behavior: "instant" }), true)`);
+    const left = (await tab.run(PLACE)) as Place;
+    expect(Math.abs(left.clear - clear), `the link is left ${left.clear}px above the Save button`).toBeLessThanOrEqual(1);
+    await toImport(tab);
+    await tab.run(`(history.back(), true)`);
+    await tab.waitFor(`location.pathname === "/" && window.held.length > 0 && [...document.querySelectorAll("main [aria-busy=true]")].some((list) => list.checkVisibility())`, "the loading list");
+    // Focus waits on home's heading meanwhile.
+    await tab.waitFor(`${FOCUSED} === "main h1 Saved items"`, "focus on home's heading");
+    const longest = Number(await tab.run(`document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight`));
+    expect(longest, "how far down the loading list goes").toBeLessThan(left.scrollY);
+    await tab.run(`(window.held.splice(0).forEach((go) => go()), true)`);
+    await tab.waitFor(`${FOCUSED} === "main a /import"`, "focus back on the guide's link");
+    await tab.run(`new Promise((done) => setTimeout(() => done(true), 300))`);
+    expect(await tab.run(FOCUSED)).toBe("main a /import");
+    return { left, seen: (await tab.run(PLACE)) as Place };
+  }
+
+  it("is where it was left", async () => {
+    const { left, seen } = await leftAndBack(room + 2);
+    expect(seen).toEqual(left);
+  });
+
+  it("is where it was left, but for what brings a link pressed half under the Save button out from under it", async () => {
+    const { left, seen } = await leftAndBack(-20);
+    expect(Math.abs(seen.clear - room), JSON.stringify({ left, seen })).toBeLessThanOrEqual(1);
+    expect(seen.top).toBeGreaterThanOrEqual(0);
+    expect(seen.scrollY - left.scrollY).toBe(Math.round(seen.clear - left.clear));
+  });
 });
 
 it("puts focus on home's heading, read as such, when rows have come in place of the guide", async () => {
