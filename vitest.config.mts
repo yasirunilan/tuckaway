@@ -5,6 +5,7 @@ import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 import { runOrder, splitFiles, weighFiles } from "./tests/built-shards.mjs";
 import { builtFirst, builtSeconds } from "./tests/built-times.mjs";
+import { databaseFirst, databaseSeconds } from "./tests/db-times.mjs";
 import { FAR_ZONES, farZoneTests, literalGlob } from "./tests/far-zones.mjs";
 
 const alias = {
@@ -67,22 +68,27 @@ const page = {
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
+// The files CI runs in parts: their recorded times, and those that open a part.
+const seconds = { ...builtSeconds, ...databaseSeconds };
+const openers = [...builtFirst, ...databaseFirst];
+
 /**
  * Vitest's own order, and for `--shard=<index>/<count>` a split by each
- * file's recorded time (tests/built-shards.mjs), which CI's built-app jobs
- * use (USE-345), with each part opened by its file from builtFirst
- * (tests/built-times.mjs) and the rest run slowest first. No other run names
- * a part, so this changes nothing else.
+ * file's recorded time (tests/built-shards.mjs), which CI's jobs for the
+ * built-app tests (USE-345) and the database tests (USE-418) use, with each
+ * part opened by its own file (tests/built-times.mjs, tests/db-times.mjs) and
+ * the rest run slowest first. No other run names a part, so this changes
+ * nothing else.
  */
 export class TimeShards extends BaseSequencer {
   async shard(files: TestSpecification[]) {
     const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
     const ids = files.map((spec) => path.relative(root, spec.moduleId));
-    const kept = new Set(splitFiles(weighFiles(ids, builtSeconds), index, count, builtFirst));
+    const kept = new Set(splitFiles(weighFiles(ids, seconds), index, count, openers));
     return files.filter((spec) => kept.has(path.relative(root, spec.moduleId)));
   }
 
-  // A part opens with its file from builtFirst and runs the rest slowest
+  // A part opens with the file named for it and runs the rest slowest
   // first, so that no file with a limit under a second on real time meets a
   // runner whose stack has only just started. With no record of earlier runs,
   // vitest would run the largest first: that put frame-touch.test.ts first
@@ -100,13 +106,13 @@ export class TimeShards extends BaseSequencer {
     }
     const ordered = projects.flatMap((specs) => {
       const byName = new Map(specs.map((spec) => [path.relative(root, spec.moduleId), spec]));
-      return runOrder(weighFiles([...byName.keys()], builtSeconds), builtFirst).flatMap((name) => byName.get(name) ?? []);
+      return runOrder(weighFiles([...byName.keys()], seconds), openers).flatMap((name) => byName.get(name) ?? []);
     });
     // The job's log then shows each file's place, and tests/stack-runner.ts
     // when each starts. Straight to stdout, so every reporter shows it.
     const { index, count } = this.ctx.config.shard;
     process.stdout.write(
-      `Part ${index} of ${count} runs ${ordered.length} files in this order, its file from builtFirst and then the rest slowest first, by tests/built-times.mjs:\n` +
+      `Part ${index} of ${count} runs ${ordered.length} files in this order, the file that opens it and then the rest slowest first, by their recorded times:\n` +
         ordered.map((spec, at) => `  ${at + 1}. ${path.relative(root, spec.moduleId)}\n`).join(""),
     );
     return ordered;

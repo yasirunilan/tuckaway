@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TestSpecification } from "vitest/node";
 
 import { builtFirst } from "../tests/built-times.mjs";
+import { databaseFirst } from "../tests/db-times.mjs";
 import config from "../vitest.config.mjs";
 
 import { changedFiles, decide, githubApi, kindOf, pullRequestPlan, pushPlan, summary, symlinks } from "./ci-plan.mjs";
@@ -698,16 +699,19 @@ describe("the workflow", () => {
   // their parts, and the parts they must name.
   const BUILT_JOBS = ["built-app-tests-1", "built-app-tests-2", "built-app-tests-3", "built-app-tests-4"];
   const BUILT_PARTS = ["1/4", "2/4", "3/4", "4/4"];
+  // USE-294 and USE-418: the same for the database tests.
+  const DATABASE_JOBS = ["database-tests-1", "database-tests-2"];
+  const DATABASE_PARTS = ["1/2", "2/2"];
   // A step's `if:`, or undefined when it has none.
   const stepCondition = (step: string) => step.match(/^ {8}if: (.*)$/m)?.[1];
 
   it("names every job that can be skipped in plain text", () => {
     // GitHub does not work out the name of a job it skips: it showed the raw
     // expression (run 47718992952).
-    expect([...jobs.keys()]).toEqual(["secrets", "checks", ...BUILT_JOBS, "database-tests"]);
+    expect([...jobs.keys()]).toEqual(["secrets", "checks", ...BUILT_JOBS, ...DATABASE_JOBS]);
     expect(setting("checks", "name")).toBe("Code checks");
     for (const [at, job] of BUILT_JOBS.entries()) expect(setting(job, "name")).toBe(`Built-app tests (${at + 1} of ${BUILT_JOBS.length})`);
-    expect(setting("database-tests", "name")).toBe("Database tests");
+    for (const [at, job] of DATABASE_JOBS.entries()) expect(setting(job, "name")).toBe(`Database tests (${at + 1} of ${DATABASE_JOBS.length})`);
     for (const job of jobs.keys()) {
       if (setting(job, "if")) expect(setting(job, "name"), job).not.toContain("${{");
     }
@@ -746,30 +750,33 @@ describe("the workflow", () => {
   ];
 
   // USE-345: one job runs the code checks for every plan but the secret scan
-  // only's. USE-294 and USE-292: the database tests and each part of the
-  // built-app tests have a job of their own, which runs when the plan asks for
+  // only's. USE-294 and USE-292: each part of the database tests and of the
+  // built-app tests has a job of its own, which runs when the plan asks for
   // them.
   it.each(PLANS)("runs each job when a plan of %s asks for it", (_, plan) => {
     expect(runs("checks", plan)).toBe(plan.code !== "false");
-    expect(runs("database-tests", plan)).toBe(plan.code !== "false" && plan.database !== "false");
+    for (const job of DATABASE_JOBS) expect(runs(job, plan), job).toBe(plan.code !== "false" && plan.database !== "false");
     for (const job of BUILT_JOBS) expect(runs(job, plan), job).toBe(plan.code !== "false" && plan.built !== "false");
     // For any plan, the same condition word for word.
     for (const job of BUILT_JOBS) expect(setting(job, "if"), job).toBe(setting("built-app-tests-1", "if"));
+    for (const job of DATABASE_JOBS) expect(setting(job, "if"), job).toBe(setting("database-tests-1", "if"));
   });
 
   // USE-294 and USE-345: splitting the work between jobs checks nothing less.
   // For each plan, the checks that run, in whichever job and after each step's
-  // own `if:`, are those it asks for, each once. The built-app tests run in
-  // parts, each part once and together every part, and each part's job builds
-  // the app before it, so the build runs once for each part, or once on its own
-  // when they don't run. The database and built-app tests each run after their
-  // job's local stack has started and been waited for.
+  // own `if:`, are those it asks for, each once. The database tests and the
+  // built-app tests run in parts, each part once and together every part. Each
+  // built-app part's job builds the app before it, so the build runs once for
+  // each part, or once on its own when they don't run. The database and
+  // built-app tests each run after their job's local stack has started and been
+  // waited for.
   const CHECKS = ["pnpm lint", "pnpm typecheck", "pnpm test", "pnpm build", "pnpm test:db", "pnpm test:built"];
-  const partOf = (job: string) => jobs.get(job)?.match(/^ {6}BUILT_PART: (.*)$/m)?.[1];
+  const PART_OF = { "pnpm test:built": "BUILT_PART", "pnpm test:db": "DATABASE_PART" };
+  const partOf = (job: string, command: keyof typeof PART_OF) => jobs.get(job)?.match(new RegExp(`^ {6}${PART_OF[command]}: (.*)$`, "m"))?.[1];
   it.each(PLANS)("runs each check a plan of %s asks for once, in one job or another", (_, plan) => {
     const tested = plan.code !== "false" && plan.built !== "false";
     const ran: string[] = [];
-    const parts: string[] = [];
+    const parts = { "pnpm test:built": [] as string[], "pnpm test:db": [] as string[] };
     for (const job of [...jobs.keys()].filter((job) => job !== "secrets" && runs(job, plan))) {
       const list = steps(job);
       const wait = list.findIndex((step) => /^ {6}- name: Wait for local Supabase\n {8}wait-all:$/m.test(step));
@@ -781,36 +788,41 @@ describe("the workflow", () => {
         if (condition && !holds(condition, plan, `${job}'s ${command}`)) continue;
         ran.push(command);
         if (command === "pnpm build") built = at;
-        // Only the built-app tests take an argument: the job's part.
-        if (command === "pnpm test:built") {
-          expect(args, job).toBe('--shard="$BUILT_PART"');
-          parts.push(partOf(job) ?? `${job} names no part`);
-          expect(built, `${job} runs ${command} without building the app first`).toBeGreaterThan(-1);
-        } else expect(args, `${job}'s ${command}`).toBeUndefined();
-        if (command === "pnpm test:db" || command === "pnpm test:built") {
+        // Only the tests that run in parts take an argument: the job's part.
+        if (command === "pnpm test:built") expect(built, `${job} runs ${command} without building the app first`).toBeGreaterThan(-1);
+        if (command !== "pnpm test:db" && command !== "pnpm test:built") expect(args, `${job}'s ${command}`).toBeUndefined();
+        else {
+          expect(args, job).toBe(`--shard="$${PART_OF[command]}"`);
+          parts[command].push(partOf(job, command) ?? `${job} names no part`);
           expect(wait, `${job} runs ${command} without waiting for its stack`).toBeGreaterThan(-1);
           expect(at, `${job} runs ${command} before its stack is up`).toBeGreaterThan(wait);
         }
       }
     }
-    // Every part of the built-app tests once, and the parts are 1 to n of n.
-    expect(parts.toSorted()).toEqual(tested ? BUILT_PARTS : []);
-    const expected = plan.code === "false" ? [] : ["pnpm lint", "pnpm typecheck", "pnpm test", ...(plan.database === "false" ? [] : ["pnpm test:db"])];
-    const builds = plan.code === "false" ? 0 : Math.max(parts.length, 1);
-    expect(ran.toSorted()).toEqual([...expected, ...Array(builds).fill("pnpm build"), ...parts.map(() => "pnpm test:built")].toSorted());
+    // Every part of each kind of tests once, and the parts are 1 to n of n.
+    expect(parts["pnpm test:built"].toSorted()).toEqual(tested ? BUILT_PARTS : []);
+    expect(parts["pnpm test:db"].toSorted()).toEqual(plan.code !== "false" && plan.database !== "false" ? DATABASE_PARTS : []);
+    const expected = plan.code === "false" ? [] : ["pnpm lint", "pnpm typecheck", "pnpm test"];
+    const builds = plan.code === "false" ? 0 : Math.max(parts["pnpm test:built"].length, 1);
+    const inParts = Object.entries(parts).flatMap(([command, named]) => named.map(() => command));
+    expect(ran.toSorted()).toEqual([...expected, ...Array(builds).fill("pnpm build"), ...inParts].toSorted());
   });
 
-  // USE-345: the parts the built-app tests' jobs name, each split as vitest
-  // splits it with the sequencer the configuration gives it, run every
-  // built-app test file once between them: none is left out, and none runs
-  // in two jobs. Each part has its own file to start with, from builtFirst
-  // (tests/built-times.mjs): with more parts than that, a job would start with
-  // whichever file was next.
-  it("runs every built-app test file in exactly one of the built-app tests' jobs", async () => {
-    const parts = [...jobs.keys()].flatMap((job) => partOf(job) ?? []);
-    expect(parts).toEqual(BUILT_PARTS);
-    expect(builtFirst).toHaveLength(parts.length);
-    const folder = fileURLToPath(new URL("../tests/built/", import.meta.url));
+  // USE-345 and USE-418: the parts that the built-app tests' jobs name, and
+  // those that the database tests' jobs name, each split as vitest splits it
+  // with the sequencer the configuration gives it, run every test file of their
+  // kind once between them: none is left out, and none runs in two jobs. Each
+  // part has its own file to start with, from builtFirst
+  // (tests/built-times.mjs) or databaseFirst (tests/db-times.mjs): with more
+  // parts than that, a job would start with whichever file was next.
+  it.each([
+    ["built-app", "pnpm test:built", BUILT_PARTS, builtFirst, "../tests/built/"],
+    ["database", "pnpm test:db", DATABASE_PARTS, databaseFirst, "../tests/db/"],
+  ] as const)("runs every %s test file in exactly one of the jobs that run them", async (_, command, named, first, where) => {
+    const parts = [...jobs.keys()].flatMap((job) => partOf(job, command) ?? []);
+    expect(parts).toEqual(named);
+    expect(first).toHaveLength(parts.length);
+    const folder = fileURLToPath(new URL(where, import.meta.url));
     const files = readdirSync(folder, { recursive: true, encoding: "utf8" })
       .filter((name) => name.endsWith(".test.ts"))
       .map((name) => path.join(folder, name));
@@ -861,12 +873,12 @@ describe("the workflow", () => {
     for (const job of jobs.keys()) expect(setting(job, "runs-on"), job).toBe("ubuntu-latest");
   });
 
-  // USE-294: the database tests' job starts its stack with copies of the
+  // USE-294: the first database tests' job starts its stack with copies of the
   // steps of the first built-app tests' job (the workflow says why they are
   // not aliases). Each copy is its step without the comments, and with the
   // plan's answer for the database tests in place of the one for the built-app
-  // tests, so the two cannot drift. USE-345: the other built-app tests' jobs run the first
-  // one's steps, an alias, so nothing there can drift either.
+  // tests, so the two cannot drift. USE-345 and USE-418: the other jobs of each
+  // kind run the first one's steps, an alias, so nothing there can drift either.
   it("starts the database tests' stack with the same steps as the built-app tests' jobs", () => {
     const bare = (step: string) =>
       step
@@ -875,10 +887,11 @@ describe("the workflow", () => {
         .join("\n")
         .trimEnd();
     expect(BUILT_JOBS.map((job) => setting(job, "steps"))).toEqual(["&built-app-tests", ...BUILT_JOBS.slice(1).map(() => "*built-app-tests")]);
+    expect(DATABASE_JOBS.map((job) => setting(job, "steps"))).toEqual(["&database-tests", ...DATABASE_JOBS.slice(1).map(() => "*database-tests")]);
     const code = steps("built-app-tests-1").map((step) => bare(step).replaceAll("needs.secrets.outputs.built", "needs.secrets.outputs.database"));
-    const database = steps("database-tests").map(bare);
+    const database = steps("database-tests-1").map(bare);
     const last = database.at(-1);
-    expect(last).toBe("      - run: pnpm test:db\n        if: needs.secrets.outputs.database != 'false'");
+    expect(last).toBe("      - run: pnpm test:db --shard=\"$DATABASE_PART\"\n        if: needs.secrets.outputs.database != 'false'");
     const copies = database.slice(0, -1);
     expect(copies.map((step) => step.split("\n")[0])).toEqual([
       "      - name: Reserve the local stack's ports",
@@ -906,17 +919,17 @@ describe("the workflow", () => {
   // !cancelled() a failed secret scan job skips the code jobs; without needs,
   // the plan's outputs are empty and the job without database tests never runs.
   it("QA: runs the code jobs after the secret scan job even when it failed, and the scan even when the plan failed", () => {
-    for (const job of ["checks", ...BUILT_JOBS, "database-tests"]) {
+    for (const job of ["checks", ...BUILT_JOBS, ...DATABASE_JOBS]) {
       expect(setting(job, "needs"), job).toBe("secrets");
       expect(setting(job, "if"), job).toMatch(/^\$\{\{ !cancelled\(\) && /);
     }
     expect(jobs.get("secrets")).toMatch(/\n {6}- name: Scan the full history with gitleaks\n {8}if: \$\{\{ !cancelled\(\) \}\}\n/);
     // Every step that depends on the database or built-app tests skips only on
     // an exact 'false' for them. Since USE-294, test:db's step is in the
-    // database tests' job, with the steps that start its own stack, and since
-    // USE-345 test:built's is in the built-app tests' jobs, whose steps are the
-    // first one's.
-    for (const [job, count, output] of [["built-app-tests-1", 8, "built"], ["database-tests", 6, "database"]] as const) {
+    // database tests' jobs, with the steps that start their own stacks, and
+    // since USE-345 test:built's is in the built-app tests' jobs. The steps of
+    // each kind's other jobs are the first one's.
+    for (const [job, count, output] of [["built-app-tests-1", 8, "built"], ["database-tests-1", 6, "database"]] as const) {
       const conditions = [...(jobs.get(job) ?? "").matchAll(/^ {8}if: (.*)$/gm)].map(([, condition]) => condition);
       expect(conditions, job).toHaveLength(count);
       for (const condition of conditions) expect(condition, job).toBe(`needs.secrets.outputs.${output} != 'false'`);
@@ -971,10 +984,12 @@ describe("the workflow", () => {
     };
     expect(condition("Reserve the local stack's ports")).toBe("needs.secrets.outputs.built != 'false'");
     expect(condition("Start local Supabase and apply migrations (in the background)")).toBe("needs.secrets.outputs.built != 'false'");
-    // USE-294: the database tests' job starts a stack of its own, so it
-    // reserves the ports first too.
-    expect(steps("database-tests")[0]?.split("\n")[0]).toBe("      - name: Reserve the local stack's ports");
-    expect(stepCondition(steps("database-tests")[0] ?? "")).toBe("needs.secrets.outputs.database != 'false'");
+    // USE-294: each of the database tests' jobs starts a stack of its own, so
+    // it reserves the ports first too.
+    for (const job of DATABASE_JOBS) {
+      expect(steps(job)[0]?.split("\n")[0], job).toBe("      - name: Reserve the local stack's ports");
+      expect(stepCondition(steps(job)[0] ?? ""), job).toBe("needs.secrets.outputs.database != 'false'");
+    }
     expect(workflow).toContain('sudo sysctl -w "net.ipv4.ip_local_reserved_ports=$first-$last"');
     const [first, last] = (workflow.match(/^ +first=(\d+) last=(\d+)$/m) ?? []).slice(1).map(Number);
     expect(first).toBeLessThanOrEqual(last);

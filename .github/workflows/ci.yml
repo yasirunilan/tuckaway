@@ -121,12 +121,12 @@ jobs:
   # Every change to more than documentation that no test reads runs lint, the
   # type check and the unit and page tests here. The database tests and the
   # built-app tests run beside this job when the plan asks for them, in jobs of
-  # their own (`database-tests` and `built-app-tests-1` to `built-app-tests-4`,
-  # below), and the built-app tests' jobs build the app. When those don't run,
-  # this job builds it. `gh pr checks` and the run page show by name which jobs ran,
-  # and a job that didn't run shows as skipped. Each name is fixed text,
-  # because GitHub does not work out the name of a job it skips: a name made
-  # from the plan showed as the raw expression (run 47718992952).
+  # their own (`database-tests-1`, `database-tests-2` and `built-app-tests-1` to
+  # `built-app-tests-4`, below), and the built-app tests' jobs build the app. When
+  # those don't run, this job builds it. `gh pr checks` and the run page show by
+  # name which jobs ran, and a job that didn't run shows as skipped. Each name is
+  # fixed text, because GitHub does not work out the name of a job it skips: a
+  # name made from the plan showed as the raw expression (run 47718992952).
   checks:
     name: Code checks
     needs: secrets
@@ -172,8 +172,8 @@ jobs:
   # job starts a local Supabase of its own, builds the app against it and runs
   # its part: `--shard` splits the files by their recorded times
   # (tests/built-shards.mjs, CONTRIBUTING.md's "How the built-app tests are
-  # split"). When they run, `database-tests` runs too, and none of the five
-  # waits for another.
+  # split"). When they run, the database tests' two jobs run too, and none of
+  # the six waits for another.
   #
   # The four jobs run the same steps. One install and one build serve the job's
   # tests, and the local stack starts in the background while it installs.
@@ -331,12 +331,17 @@ jobs:
       BUILT_PART: 4/4
     steps: *built-app-tests
 
-  # USE-294: the database tests, on a runner of their own beside the code
+  # USE-294: the database tests, on runners of their own beside the code
   # checks. In one job with them they took 13 to more than 20 minutes, and two
   # runs were cancelled at that job's 20-minute limit with no test failed.
   # They run whenever the built-app tests' jobs run, and also for a change to
   # the documents that a test reads (USE-292). None of the jobs waits for
   # another.
+  #
+  # USE-418: they run in two jobs, each with a local Supabase of its own and its
+  # part of the test files, split as the built-app tests are (tests/db-times.mjs,
+  # CONTRIBUTING.md's "How the database tests are split"). In one job they took
+  # 11 to 18 minutes on 30 December 2026, and were then the last to end.
   #
   # The steps before test:db start the local stack as those of the built-app
   # tests' jobs do, and their comments are there. They are copies rather than
@@ -344,15 +349,17 @@ jobs:
   # first line, and each asks for this job's own answer from the plan;
   # scripts/ci-plan.test.ts fails when a copy differs otherwise from the step
   # it copies.
-  database-tests:
-    name: Database tests
+  database-tests-1:
+    name: Database tests (1 of 2)
     needs: secrets
     if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
     runs-on: ubuntu-latest
-    # Under 40% of the limit. test:db took about 8 minutes on 22 December 2026
-    # and about 11 on 24 December, and the job 9 to 15 on 25 and 26 December.
+    # Under 40% of the limit: by the recorded times each job has about 7 minutes
+    # of tests, after 1 to 2 minutes of getting its runner and its stack ready.
     timeout-minutes: 40
-    steps:
+    env:
+      DATABASE_PART: 1/2
+    steps: &database-tests
       - name: Reserve the local stack's ports
         if: needs.secrets.outputs.database != 'false'
         run: |
@@ -400,5 +407,17 @@ jobs:
       - name: Check that the local stack answers only on this computer
         if: needs.secrets.outputs.database != 'false'
         run: node scripts/db-ports.mjs
-      - run: pnpm test:db
+      # This job's part of the files, which DATABASE_PART names.
+      - run: pnpm test:db --shard="$DATABASE_PART"
         if: needs.secrets.outputs.database != 'false'
+
+  database-tests-2:
+    name: Database tests (2 of 2)
+    needs: secrets
+    if: ${{ !cancelled() && needs.secrets.outputs.code != 'false' && needs.secrets.outputs.database != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      DATABASE_PART: 2/2
+    # The same steps. Only the part differs.
+    steps: *database-tests
