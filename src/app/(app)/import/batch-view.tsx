@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { BUTTON_LINK, Button } from "@/components/button";
 import { CheckCircleIcon, ClockIcon, CloudOffIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, PauseIcon, PhoneIcon, SpinnerIcon, StopIcon, WindowIcon } from "@/components/icons";
+import { KeptSize, SizedAs } from "@/components/kept-message";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
 import { sessionVerdict } from "@/lib/auth/session-watch";
 import { estimateDays, pauseAnnouncement, pausedNow, readingEstimate, type StartNote } from "@/lib/budget/notice";
@@ -46,6 +47,7 @@ const RECORD_MS = 1000;
 const CHECK_MS = 30_000;
 /** "Checking…" stays on the button at least this long, so a press is always seen to do something, as on the item page. */
 const CHECKING_MIN_MS = 600;
+const CHECKING = "Checking…";
 /** A busy button keeps focus: it is marked aria-disabled, never disabled, as "Starting…" on Chosen. */
 const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 /**
@@ -858,7 +860,8 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
               aria-disabled={checking === "first" || undefined}
               className={`${phase === "running" ? "" : FIRST_WIDE} ${BUTTON_WIDTH}`}
             >
-              {checking === "first" ? "Checking…" : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}
+              {/* As wide as its widest label, whatever it says, so "Cancel import" beside it stays where it is (USE-393). */}
+              <SizedAs label={CHECKING}>{checking === "first" ? CHECKING : phase === "running" ? "Pause" : phase === "paused" ? "Resume" : "Try now"}</SizedAs>
             </Button>
             <Button variant="outlined" onClick={() => setConfirm({ kind: "cancel" })} className={BUTTON_WIDTH}>
               Cancel import
@@ -903,7 +906,7 @@ export function BatchView({ owner, started, gate, onImportMore, onOver, onGone, 
           <>
             {counts.retryable > 0 ? (
               <Button variant="primary" onClick={retry} aria-disabled={checking === "retry" || undefined} className={`${BUSY} ${BUTTON_WIDTH}`}>
-                {checking === "retry" ? "Checking…" : `Try ${n(counts.retryable)} again`}
+                <KeptSize waiting={checking === "retry"}>{checking === "retry" ? CHECKING : `Try ${n(counts.retryable)} again`}</KeptSize>
               </Button>
             ) : null}
             <Button variant={counts.retryable > 0 ? "outlined" : "primary"} onClick={() => finish("home")} className={BUTTON_WIDTH}>

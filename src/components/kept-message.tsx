@@ -55,19 +55,27 @@ export function KeptMessage<T>({ waiting, shown, children }: { waiting: boolean;
  * with the one it has now in the middle. That goes for a button next to the
  * pressed one too, whose own label may change meanwhile, as when its
  * countdown ends. The answer's label takes its own room at once.
- *
- * The label from the press only takes up room, as CSS content: it isn't in
- * the page's text, and `invisible` keeps it from being read as part of the
- * button's name.
  */
 export function KeptSize({ waiting, children }: { waiting: boolean; children: string }) {
   const [last, setLast] = useState(children);
   if (!waiting && last !== children) setLast(children);
   if (!waiting || last === children) return children;
+  return <SizedAs label={last}>{children}</SizedAs>;
+}
+
+/**
+ * A button's label, in the middle of a button that is as wide and as tall as
+ * `label` would make it. For a button whose label changes, given the widest
+ * one it ever has: the buttons next to it never move (USE-393).
+ *
+ * `label` only takes up room, as CSS content: it isn't in the page's text,
+ * and `invisible` keeps it from being read as part of the button's name.
+ */
+export function SizedAs({ label, children }: { label: string; children: string }) {
   return (
-    <span data-kept={last} className="grid before:invisible before:[grid-area:1/1] before:content-[attr(data-kept)]">
-      {/* No width of its own: only the label from the press sets the button's. */}
-      <span className="w-0 min-w-full self-center [grid-area:1/1]">{children}</span>
+    <span data-kept={label} className="grid before:invisible before:[grid-area:1/1] before:content-[attr(data-kept)]">
+      {/* No width of its own: only `label` sets the button's. A word a little wider, as "Checking…" is than "Try 1 again", goes past it by as much on each side. */}
+      <span className="flex w-0 min-w-full justify-center self-center [grid-area:1/1]">{children}</span>
     </span>
   );
 }

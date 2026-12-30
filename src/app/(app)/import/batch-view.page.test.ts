@@ -11,6 +11,7 @@ import type { SaveResult } from "@/lib/save/client";
 import type { PreparedImage } from "@/lib/save/prepare";
 
 import { focusWhenDrawn, focusWhenGone } from "../../../../tests/focus-when-gone";
+import { keptLabel } from "../../../../tests/kept-space";
 import { SaveProvider } from "../save-provider";
 import { WhenCurrent } from "../top-bar-actions";
 import { BatchView, type GoneWhy } from "./batch-view";
@@ -730,6 +731,24 @@ describe("'Resume' and its checks", () => {
     expect(work.saves).toHaveLength(1);
   });
 
+  it("always has room for 'Checking…', whatever it reads, and is named only by what it reads (USE-393)", async () => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await backPaused();
+    const button = first();
+    const reads = (label: string) => {
+      expect(keptLabel(button)).toBe("Checking…");
+      expect(screen.getByRole("button", { name: label })).toBe(button);
+    };
+    reads("Resume");
+    await user.click(button);
+    reads("Checking…");
+    await checked();
+    reads("Pause");
+    connection(false);
+    await settle();
+    reads("Try now");
+  });
+
   it("reads 'Checking…' for at least 600ms, and reads the record only then, so one discarded meanwhile gives way", async () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
     const gone = vi.fn();
@@ -1021,6 +1040,8 @@ describe("'Try 9 again' and its checks", () => {
     await user.click(screen.getByRole("button", { name: "Try 1 again" }));
     const busy = screen.getByRole("button", { name: "Checking…" });
     expect(busy.getAttribute("aria-disabled")).toBe("true");
+    // It keeps its size, so "Done" beside it stays where it is (USE-393).
+    expect(keptLabel(busy)).toBe("Try 1 again");
     await user.click(busy);
     expect(sessionAsks()).toBe(1);
     expect(work.saves).toHaveLength(0);
