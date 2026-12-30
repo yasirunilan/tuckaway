@@ -16,7 +16,6 @@ import { createClient } from "@/lib/supabase/server";
 import { namesBearerScheme } from "@/lib/tokens/format";
 
 import { PageChange } from "../page-change";
-import { SessionWatch } from "../session-watch";
 import { DeleteAccountTopBar } from "../top-bar";
 import { DeleteAccountIntro, DeleteAccountScreen } from "./delete-account-screen";
 
@@ -66,22 +65,18 @@ async function DeleteAccount() {
   if (limits === null || secondStep === null) await signInIfEnded(DELETE_ACCOUNT_PATH);
   const email = claims.data?.claims.email;
   return (
-    <>
-      {/* Loads the page again if the session stops being this account's. */}
-      <SessionWatch owner={user.id} />
-      {/* Keyed by the account: another account's page is a new screen, never this one updated. */}
-      <DeleteAccountScreen
-        key={user.id}
-        owner={user.id}
-        email={typeof email === "string" && email.length > 0 ? email : null}
-        items={limits?.items ?? null}
-        authenticator={secondStep?.on ?? false}
-        emailSignInAge={emailSignInAge(claims.data?.claims.amr)}
-        checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
-        reviewAccount={reviewAccount === true}
-        backups={backupsKept()}
-      />
-    </>
+    // Keyed by the account: another account's page is a new screen, never this one updated.
+    <DeleteAccountScreen
+      key={user.id}
+      owner={user.id}
+      email={typeof email === "string" && email.length > 0 ? email : null}
+      items={limits?.items ?? null}
+      authenticator={secondStep?.on ?? false}
+      emailSignInAge={emailSignInAge(claims.data?.claims.amr)}
+      checkSiteKey={turnstileSiteKey(process.env.TURNSTILE_SITE_KEY)}
+      reviewAccount={reviewAccount === true}
+      backups={backupsKept()}
+    />
   );
 }
 

@@ -7,6 +7,7 @@ import { Document, documentMetadata, documentViewport } from "../document";
 import { AnswerWatch } from "./answer-watch";
 import { KeptGuard } from "./kept-guard";
 import { SaveProvider } from "./save-provider";
+import { SessionWatch } from "./session-watch";
 
 export const metadata: Metadata = documentMetadata;
 export const viewport: Viewport = documentViewport;
@@ -39,6 +40,8 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
   return (
     <Document>
       <KeptGuard account={account} />
+      {/* Loads the page again if the session stops being this account's. */}
+      <SessionWatch account={account} />
       <SaveProvider>
         <AnswerWatch />
         {children}

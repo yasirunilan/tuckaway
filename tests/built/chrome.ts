@@ -469,8 +469,12 @@ export type ChromeTab = {
   requests: () => SentRequest[];
   /** From the next page load on: an Android phone's user agent, and the installed app's window (`APP_WINDOW`). */
   actAsAndroidApp: () => Promise<void>;
-  /** A new tab in this tab's browsing context: the same cookies, storage and service worker, as a second tab is in one browser. */
-  besideIt: () => Promise<ChromeTab>;
+  /**
+   * A new tab in this tab's browsing context: the same cookies, storage and
+   * service worker, as a second tab is in one browser. `behind`: opened
+   * behind the tab in front and never shown, as by a command-click.
+   */
+  besideIt: (options?: { behind?: boolean }) => Promise<ChromeTab>;
   /** Puts this tab in front, as the one a person is using. A page in a tab behind it is hidden, and the share page draws nothing while hidden. */
   bringToFront: () => Promise<void>;
   /** The tab that a page in this tab's browsing context opened, such as for a form with `target="_blank"`, once it appears. */
@@ -712,8 +716,8 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
     return tabIn(browserContextId);
   }
 
-  async function tabIn(browserContextId: string): Promise<ChromeTab> {
-    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId });
+  async function tabIn(browserContextId: string, background = false): Promise<ChromeTab> {
+    const { targetId } = await pipe.call<{ targetId: string }>("Target.createTarget", { url: "about:blank", browserContextId, background });
     return attach(targetId, browserContextId);
   }
 
@@ -947,7 +951,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         await send("Page.addScriptToEvaluateOnNewDocument", { source: APP_WINDOW });
       },
 
-      besideIt: () => tabIn(browserContextId),
+      besideIt: ({ behind = false } = {}) => tabIn(browserContextId, behind),
 
       async bringToFront() {
         await send("Page.bringToFront");
