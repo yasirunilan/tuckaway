@@ -88,11 +88,11 @@ describe("the Supabase CLI", () => {
   //
   // Every job that starts a local stack does this. The built-app tests' jobs
   // share one list of steps, which starts after its anchor (USE-345), and the
-  // database tests' job has its own (USE-294).
+  // database tests' jobs another (USE-294, USE-418).
   const workflow = read(".github/workflows/ci.yml");
   describe.each([
     ["the built-app tests' jobs", "\n    steps: &built-app-tests\n"],
-    ["the database tests' job", "\n  database-tests:\n"],
+    ["the database tests' jobs", "\n    steps: &database-tests\n"],
   ])("in CI, %s", (_, opening) => {
     // The job's steps, each from its `- ` line to the next one, up to the
     // next job.

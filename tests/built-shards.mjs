@@ -1,4 +1,5 @@
-// How CI's built-app jobs share the built-app test files (USE-345). Each job
+// How CI's jobs share the built-app test files (USE-345), and in the same way
+// the database test files (USE-418, at the end of this comment). Each job
 // runs `pnpm test:built --shard=<index>/<count>`, and vitest.config.mts hands
 // vitest this split in place of its own. Vitest's own split gives each part
 // the same number of files, picked by a hash of their names, and the files
@@ -15,6 +16,9 @@
 // 52703034679 (30 December 2026). CONTRIBUTING.md, "How the built-app tests
 // are split", says when to update the times.
 // tests/built-shards.test.ts holds the rule to what it says.
+//
+// The database tests run in two jobs, `pnpm test:db --shard=<index>/<count>`,
+// with their times and the files that open their parts in tests/db-times.mjs.
 
 /**
  * The files of part `index` (from 1) of `count`. Every file is in exactly one
