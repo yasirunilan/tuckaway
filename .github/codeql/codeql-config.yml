@@ -1,0 +1,29 @@
+# What GitHub's code scanning leaves out: the tests, and the helpers in tests/
+# that only tests use (USE-408, threat 23). A file that no line names is
+# scanned, and so is every helper outside tests/.
+# tests/code-scan-files.test.ts fails when a line leaves out a file that the
+# app, a script or a workflow runs, or when a helper in tests/ that only tests
+# use has no line, and says which line to change.
+name: Everything but the tests
+paths-ignore:
+  - "**/*.test.ts"
+  - "tests/*.ts"
+  - "tests/db/**"
+  - "tests/fixtures/**"
+  - "tests/live/**"
+  - "tests/stack-runner-check/**"
+  # Not tests/built/chrome.ts: scripts run it.
+  - "tests/built/*.mjs"
+  - "tests/built/added-above-clear-page.ts"
+  - "tests/built/build-key.ts"
+  - "tests/built/control-shapes.ts"
+  - "tests/built/expired-session.ts"
+  - "tests/built/global-setup.ts"
+  - "tests/built/png.ts"
+  - "tests/built/saved-just-now.ts"
+  - "tests/built/start-app.ts"
+  - "tests/built/storage-sent.ts"
+  # Not tests/live-describe/set.ts: a script runs it.
+  - "tests/live-describe/checks.ts"
+  - "tests/live-describe/guards.ts"
+  - "tests/live-describe/runner.ts"

@@ -1,0 +1,54 @@
+name: CodeQL
+
+# GitHub's code scanning, with a list of our own of what it leaves out: the
+# tests (USE-408, threat 23). The list is .github/codeql/codeql-config.yml.
+# The two category names below are the ones GitHub's default setup used, so
+# keep them: findings dismissed before are recognised by them.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "40 5 * * 3"
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older scan. Every other scan has a
+# group of its own, by its commit: in one group for main, a third merge would
+# cancel the second one's waiting scan.
+concurrency:
+  group: codeql-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    # A private copy has no code scanning, so its upload would fail.
+    if: github.event.repository.private != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The only job with a right to write: scan results, and nothing else. It
+    # holds no secret and runs none of the repository's code. Because of that
+    # right, both actions are pinned by their full commit.
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
