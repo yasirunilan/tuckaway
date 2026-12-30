@@ -494,7 +494,7 @@ describe("a shared title moved where it doesn't belong", () => {
 
 it("the upgrade note's check finds the search's new condition (USE-261)", async () => {
   const noteLines = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
-  const [query, ...more] = noteLines.filter((line) => line.startsWith("select count(*) from pg_proc where proname = 'search_sealed_items'"));
+  const [query, ...more] = noteLines.filter((line) => line.startsWith("select count(*) from pg_proc where proname = 'search_sealed_items' and prosrc like '%i.skip_ai"));
   expect(more).toEqual([]);
   const rows = await sql.begin("read only", (tx) => tx.unsafe(query));
   expect(rows.map((row) => Number(row.count))).toEqual([1]);

@@ -44,6 +44,7 @@ export function reasonLine(item: Row): string | null {
       .join(" and ")}`;
   }
   // Said only when no field matched at all: with a field, the words explain the row.
-  if (item.match.in.length === 0 && item.match.meaning) return "Similar in meaning";
+  // A loose one only might be: it can be the saved item, or only a nearby subject (USE-92).
+  if (item.match.in.length === 0 && item.match.meaning) return item.match.loose ? "Might be similar in meaning" : "Similar in meaning";
   return null;
 }

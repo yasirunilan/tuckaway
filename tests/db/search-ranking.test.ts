@@ -1,7 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import postgres from "postgres";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { fakeEmbedding } from "@/lib/ai/fake";
-import { FILM_HOME, PURCHASE_CAR_SATURDAY, RANKING_CASES, RANKING_FLOOR, RANKING_STRONG, type RankingCase } from "@/lib/search/ranking-cases";
+import { closeMark, FILM_HOME, LOOSE_MEANING, PURCHASE_CAR_SATURDAY, RANKING_CASES, RANKING_FLOOR, RANKING_STRONG, type RankingCase } from "@/lib/search/ranking-cases";
 
 import { createSearchUser, deleteItems, deleteSearchUser, found, search, seedItems, type Hit, type SearchUser, type Seed } from "./search-helpers";
 
@@ -20,12 +24,16 @@ const ranked = (query: string) => ({ ...meaningOf(query), p_strong_similarity: R
 const NOW = Date.now();
 const minutesAgo = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
 
-/** One user's copy of every fixture item, by case and name. */
-type Library = Map<RankingCase, Record<string, string>>;
+/** A case, and the loose one, which has no order from before USE-42. */
+type Case = Omit<RankingCase, "oldOrder">;
+const WITH_LOOSE: readonly Case[] = [...RANKING_CASES, LOOSE_MEANING];
 
-async function seedFixture(user: SearchUser): Promise<Library> {
+/** One user's copy of every fixture item, by case and name. */
+type Library = Map<Case, Record<string, string>>;
+
+async function seedFixture(user: SearchUser, cases: readonly Case[] = RANKING_CASES): Promise<Library> {
   const library: Library = new Map();
-  for (const c of RANKING_CASES) {
+  for (const c of cases) {
     const ids = await seedItems(
       user,
       // Each a minute older than the one before, for the order of two that match as well.
@@ -36,7 +44,9 @@ async function seedFixture(user: SearchUser): Promise<Library> {
   return library;
 }
 
-const named = (library: Library, c: RankingCase, names: string[]) => names.map((name) => library.get(c)![name]);
+const named = (library: Library, c: Case, names: string[]) => names.map((name) => library.get(c)![name]);
+
+const sql = postgres(inject("supabase").dbUrl, { max: 1, onnotice: () => {} });
 
 let a: SearchUser;
 let b: SearchUser;
@@ -45,12 +55,13 @@ let aLib: Library;
 beforeAll(async () => {
   a = await createSearchUser("ranking-alice");
   b = await createSearchUser("ranking-bob");
-  aLib = await seedFixture(a);
+  aLib = await seedFixture(a, WITH_LOOSE);
 });
 
 afterAll(async () => {
   await deleteSearchUser(a);
   await deleteSearchUser(b);
+  await sql.end();
 });
 
 // The same nonsense words as the 1,000-item test in search-route.test.ts:
@@ -182,21 +193,112 @@ describe("search_sealed_items", () => {
     });
   });
 
+  // USE-92: under the close mark, halfway between the floor and the strong
+  // mark, a row found by meaning alone says that it is loose. Its place stays.
+  describe("a loose match", () => {
+    const c = LOOSE_MEANING;
+    /** Each row's reasons by its name, in the order the rows came. */
+    const reasonsOf = (rows: Hit[]) => {
+      const names = new Map(Object.entries(aLib.get(c)!).map(([name, id]) => [id, name]));
+      return rows.map((row) => [names.get(row.id), row.matched]);
+    };
+
+    it("is found by meaning alone and under the close mark, and keeps its place", async () => {
+      const rows = await found(a.client, c.query, ranked(c.query));
+      expect(reasonsOf(rows)).toEqual(c.order.map((name) => [name, c.matched[name]]));
+      // As far in meaning, and holding a word: that row says where it was found.
+      expect(c.items.find((item) => item.name === "word")!.similarity).toBe(c.items.find((item) => item.name === "loose")!.similarity);
+      // With no vector there is no meaning, and nothing is loose.
+      expect(reasonsOf(await found(a.client, c.query, { p_strong_similarity: RANKING_STRONG }))).toEqual([["word", ["note"]]]);
+    });
+
+    it("follows the call's own two numbers", async () => {
+      const looseAt = async (floor: number, strong: number | null) =>
+        reasonsOf(await found(a.client, c.query, { ...meaningOf(c.query), p_min_similarity: floor, p_strong_similarity: strong }))
+          .filter(([, matched]) => matched!.includes("loose"))
+          .map(([name]) => name);
+      // The close mark at 0.375, given or by the floor + 0.15; at 0.45; at 0.52; and at 0.305, under every row.
+      expect(await looseAt(0.3, 0.45)).toEqual(["loose"]);
+      expect(await looseAt(0.3, null)).toEqual(["loose"]);
+      expect(await looseAt(0.3, 0.6)).toEqual(["close", "loose"]);
+      expect(await looseAt(0.3, 0.74)).toEqual(["strong", "close", "loose"]);
+      expect(await looseAt(0.3, 0)).toEqual([]);
+      // A lower floor lets the last row in: at a floor of 0.2 and a strong mark of 0.35 the close mark is 0.275.
+      expect(await looseAt(0.2, 0.35)).toEqual(["under"]);
+    });
+
+    it("still ranks above an item holding one of three words, when it is nearer than that counts", async () => {
+      // A model of its own, so that only these two are compared: 0.37 in meaning is 0.47 of the way to the strong mark, and one word of three is 0.33.
+      const model = "fake/loose-v1";
+      const ids = await seedItems(a, [{ note: "kettle fjord", vector: { model, values: [0.37, Math.sqrt(1 - 0.37 ** 2), 0] } }, { note: "qqqtwo walrus" }]);
+      try {
+        const rows = await found(a.client, "qqqone qqqtwo qqqthree", { p_embedding: [1, 0, 0], p_embedding_model: model, p_min_similarity: RANKING_FLOOR, p_strong_similarity: RANKING_STRONG });
+        expect(idsOf(rows)).toEqual(ids);
+        expect(rows.map((row) => row.matched)).toEqual([["meaning", "loose"], ["note"]]);
+      } finally {
+        await deleteItems(ids);
+      }
+    });
+
+    it("is what the upgrade note's check finds", async () => {
+      const lines = readFileSync(fileURLToPath(new URL("../../docs/UPGRADE_NOTES.md", import.meta.url)), "utf8").split("\n").map((line) => line.trim());
+      const [query, ...more] = lines.filter((line) => line.startsWith("select count(*) from pg_proc where proname = 'search_sealed_items' and prosrc like '%then ''loose''"));
+      expect(more).toEqual([]);
+      const rows = await sql.begin("read only", (tx) => tx.unsafe(query));
+      expect(rows.map((row) => Number(row.count))).toEqual([1]);
+    });
+
+    it("is only ever a row found by meaning alone, whatever numbers the call passes, and nothing raises", async () => {
+      const own = new Map([...aLib.entries()].flatMap(([of, ids]) => of.items.map((item) => [ids[item.name], { ...item, similarity: cosine(fakeEmbedding(c.query), fakeEmbedding(item.note)) }])));
+      const HOSTILE = [null, "NaN", "Infinity", "-Infinity", -1, 0, 2, RANKING_FLOOR, RANKING_FLOOR - 0.1];
+      // What the function makes of each: null and NaN are a floor of 1, or a strong mark of the floor + 0.15.
+      const read = (value: string | number | null, or: number, low: number) => (value === null || value === "NaN" ? or : Math.min(Math.max(Number(value), low), 1));
+      const seen = { loose: 0, close: 0, byWord: 0 };
+      for (const floor of HOSTILE) {
+        for (const strong of HOSTILE) {
+          const what = `floor ${floor}, strong ${strong}`;
+          const { rows, error } = await search(a.client, c.query, { ...meaningOf(c.query), p_min_similarity: floor, p_strong_similarity: strong });
+          expect(error, what).toBeNull();
+          expect(rows.length, what).toBeLessThanOrEqual(51);
+          // The item holding a word is there whatever the numbers.
+          expect(idsOf(rows), what).toContain(aLib.get(c)!.word);
+          const from = read(floor, 1, 0);
+          const close = closeMark(from, read(strong, Math.min(from + 0.15, 1), Math.min(from + 0.01, 1)));
+          for (const row of rows) {
+            const item = own.get(row.id);
+            if (!item) throw new Error(`${what}: a row that is not the caller's`);
+            const byMeaningAlone = row.matched.includes("meaning") && row.id !== aLib.get(c)!.word;
+            // The stored vectors are rounded, so a similarity on the mark itself could fall either way.
+            if (Math.abs(item.similarity - close) < 1e-5) continue;
+            expect(row.matched.includes("loose"), `${what}: ${item.name}`).toBe(byMeaningAlone && item.similarity < close);
+            seen[!byMeaningAlone ? "byWord" : item.similarity < close ? "loose" : "close"]++;
+          }
+        }
+      }
+      // Each kind was there to be told apart.
+      expect(Math.min(seen.loose, seen.close, seen.byWord)).toBeGreaterThan(20);
+    });
+  });
+
   describe("another account cannot move the caller's order", () => {
     const snapshot = async (user: SearchUser) =>
-      Promise.all(RANKING_CASES.map(async (c) => (await found(user.client, c.query, ranked(c.query))).map((row) => ({ id: row.id, matched: row.matched }))));
+      Promise.all(WITH_LOOSE.map(async (c) => (await found(user.client, c.query, ranked(c.query))).map((row) => ({ id: row.id, matched: row.matched }))));
 
-    it("gives A the same rows, order and reasons before and after B holds copies, the query's own vectors and 200 items with every word", async () => {
+    it("gives A the same rows, order and reasons before and after B holds copies, the query's own vectors, 200 items with every word and 200 as close as the query itself", async () => {
       const before = await snapshot(a);
-      const bLib = await seedFixture(b);
+      const bLib = await seedFixture(b, WITH_LOOSE);
       const flood = await seedItems(b, [
-        ...RANKING_CASES.flatMap((c) => Array.from({ length: 3 }, () => ({ note: c.query, vector: { model: MODEL, values: fakeEmbedding(c.query) } }))),
+        ...WITH_LOOSE.flatMap((c) => Array.from({ length: 3 }, () => ({ note: c.query, vector: { model: MODEL, values: fakeEmbedding(c.query) } }))),
         ...Array.from({ length: 200 }, (_unused, n) => ({ note: `film home ${n}`, vector: { model: MODEL, values: fakeEmbedding("film home") } })),
+        // Close to the loose case's query, and holding none of its words.
+        ...Array.from({ length: 200 }, (_unused, n) => ({ note: `kettle ${n}`, vector: { model: MODEL, values: fakeEmbedding(LOOSE_MEANING.query) } })),
       ]);
       try {
         const after = await snapshot(a);
         expect(after).toEqual(before);
         expect(before.every((rows) => rows.length > 0)).toBe(true);
+        // A's loose row is among them, and stays loose beside B's nearer ones.
+        expect(after.at(-1)!.map((row) => row.matched)).toEqual(LOOSE_MEANING.order.map((name) => LOOSE_MEANING.matched[name]));
         const theirs = new Set([...flood, ...[...bLib.values()].flatMap((ids) => Object.values(ids))]);
         for (const rows of after) {
           for (const row of rows) expect(theirs.has(row.id), "a row of B's").toBe(false);
@@ -207,7 +309,9 @@ describe("search_sealed_items", () => {
         expect(bRows).toHaveLength(51);
         for (const row of bRows) expect(theirs.has(row.id)).toBe(true);
         // B's extreme marks are B's own call: A's order is unchanged after them.
-        for (const strong of [-1, 2, "NaN", 1e308]) await found(b.client, FILM_HOME.query, { ...meaningOf(FILM_HOME.query), p_strong_similarity: strong });
+        for (const strong of [-1, 2, "NaN", 1e308]) {
+          for (const c of [FILM_HOME, LOOSE_MEANING]) await found(b.client, c.query, { ...meaningOf(c.query), p_strong_similarity: strong });
+        }
         expect(await snapshot(a)).toEqual(before);
       } finally {
         await deleteItems([...flood, ...[...bLib.values()].flatMap((ids) => Object.values(ids))]);

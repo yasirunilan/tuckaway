@@ -128,10 +128,17 @@ function settled(query: string, outcome: SearchOutcome): { view: SearchView; say
   if (outcome.items.length === 0) return { view: { kind: "none", query }, say: "No matches" };
   const view: SearchView = { kind: "results", query, items: outcome.items, more: outcome.more };
   if (outcome.more) return { view, say: "Best 50 matches shown. More items matched." };
-  return { view, say: matches(outcome.items.length) };
+  const count = outcome.items.length;
+  if (allLoose(outcome.items)) return { view, say: `${NO_CLOSE_MATCHES}. ${count === 1 ? "1 item" : `${count} items`} might be similar in meaning.` };
+  return { view, say: matches(count) };
 }
 
 const matches = (count: number) => (count === 1 ? "1 match" : `${count} matches`);
+
+const NO_CLOSE_MATCHES = "No close matches";
+
+/** Every row was found by meaning alone, and only just (USE-92): the rows are shown, and not called matches. */
+const allLoose = (items: SearchItem[]) => items.length > 0 && items.every((item) => item.match.loose);
 
 export function searchReducer(now: SearchState, action: SearchAction): SearchState {
   switch (action.type) {
@@ -269,7 +276,7 @@ export function retryFromButton(box: { focus(): void } | null, retry: () => void
 export function resultsLabel(view: SearchView): string | null {
   if (view.kind !== "results") return null;
   if (view.more) return "Best 50 matches";
-  return matches(view.items.length);
+  return allLoose(view.items) ? NO_CLOSE_MATCHES : matches(view.items.length);
 }
 
 /**

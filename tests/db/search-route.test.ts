@@ -186,7 +186,7 @@ describe("POST /api/search with the fake embedding model (line 3)", () => {
   it("finds a note about an automobile by the word car, on meaning alone", async () => {
     const reply = await results(a, "car");
     expect(reply.items.map((row) => row.id)).toEqual([aIds.meaning]);
-    expect(reply.items[0].match).toEqual({ in: [], meaning: true });
+    expect(reply.items[0].match).toEqual({ in: [], meaning: true, loose: false });
     expect(searchLines().at(-1)).toMatchObject({ outcome: "ok", embed: "ok", counted: "ok", results: 1 });
   });
 

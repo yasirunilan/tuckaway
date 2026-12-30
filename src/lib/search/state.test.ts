@@ -20,10 +20,13 @@ function item(change: Partial<SearchItem> = {}): SearchItem {
     unreadable: false,
     heading: "A title",
     titleFrom: "title",
-    match: { in: ["note"], meaning: false },
+    match: { in: ["note"], meaning: false, loose: false },
     ...change,
   };
 }
+
+/** A row found by meaning alone, and only just (USE-92). */
+const loose = () => item({ match: { in: [], meaning: true, loose: true } });
 
 const run = (state: SearchState, ...actions: SearchAction[]) => actions.reduce(searchReducer, state);
 const start = () => startSearch(ALICE);
@@ -177,6 +180,48 @@ describe("when a search settles", () => {
     expect(queryToSearch(done)).toBeNull();
     // A query equal to the one already answered is not sent again.
     expect(queryToSubmit(done)).toBeNull();
+  });
+
+  // USE-92: the words the owner approved, exactly.
+  it.each([
+    [1, "No close matches. 1 item might be similar in meaning."],
+    [3, "No close matches. 3 items might be similar in meaning."],
+    [50, "No close matches. 50 items might be similar in meaning."],
+  ])("doesn't call %s loose rows matches when every row is loose, and shows them all", (count, said) => {
+    const items = Array.from({ length: count }, loose);
+    const done = answered("pricing", { items, more: false });
+    expect(done.view).toEqual({ kind: "results", query: "pricing", items, more: false });
+    expect(resultsLabel(done.view)).toBe("No close matches");
+    expect(done.announcement).toBe(said);
+    // Answered all the same: the query isn't sent again by itself or by Enter.
+    expect([queryToSearch(done), queryToSubmit(done)]).toEqual([null, null]);
+  });
+
+  it.each([
+    ["a close row", item({ match: { in: [], meaning: true, loose: false } })],
+    ["a row holding one of the words", item({ match: { in: ["text"], meaning: true, loose: false } })],
+    ["a row found by its words alone", item()],
+  ])("counts every row, the loose ones too, beside %s", (_what, other) => {
+    for (const items of [[other, loose(), loose()], [loose(), loose(), other]]) {
+      const done = answered("pricing", { items, more: false });
+      expect(resultsLabel(done.view)).toBe("3 matches");
+      expect(done.announcement).toBe("3 matches");
+    }
+  });
+
+  it("keeps the best 50's words when more matched, though every row shown is loose", () => {
+    const done = answered("pricing", { items: Array.from({ length: 50 }, loose), more: true });
+    expect(resultsLabel(done.view)).toBe("Best 50 matches");
+    expect(done.announcement).toBe("Best 50 matches shown. More items matched.");
+  });
+
+  it("goes by the rows still shown: with the only close one deleted, the label says no close matches", () => {
+    const [close, other] = [item({ match: { in: [], meaning: true, loose: false } }), loose()];
+    const { view } = answered("pricing", { items: [close, other], more: false });
+    if (view.kind !== "results") throw new Error("expected rows");
+    expect(resultsLabel(view)).toBe("2 matches");
+    expect(resultsLabel({ ...view, items: [other] })).toBe("No close matches");
+    expect(resultsLabel({ ...view, items: [close] })).toBe("1 match");
   });
 
   it("shows no matches for an empty answer", () => {
@@ -333,7 +378,7 @@ describe("why a row matched", () => {
   const line = (change: Partial<SearchItem>) => reasonLine(item(change));
 
   it("says nothing when the title matched: the title is on screen", () => {
-    expect(line({ match: { in: ["title", "note", "text"], meaning: true } })).toBeNull();
+    expect(line({ match: { in: ["title", "note", "text"], meaning: true, loose: false } })).toBeNull();
   });
 
   it.each([
@@ -347,41 +392,48 @@ describe("why a row matched", () => {
     [["text", "link"], "image", "Found in the text in the image and the link"],
     [["note", "description", "text", "link"], "link", "Found in your note and the description"],
   ] as const)("%j on a %s reads %s", (found, kind, text) => {
-    expect(line({ kind, match: { in: [...found], meaning: false } })).toBe(text);
+    expect(line({ kind, match: { in: [...found], meaning: false, loose: false } })).toBe(text);
   });
 
   it("drops a reason the title already shows", () => {
     // A note shown by its own opening words.
-    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false } })).toBeNull();
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false, loose: false } })).toBeNull();
     // A link shown by its address.
-    expect(line({ kind: "link", titleFrom: "link", match: { in: ["link"], meaning: false } })).toBeNull();
-    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note", "link"], meaning: false } })).toBe("Found in your note");
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["link"], meaning: false, loose: false } })).toBeNull();
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note", "link"], meaning: false, loose: false } })).toBe("Found in your note");
     // The note of a link whose title is its address is not on screen.
-    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note"], meaning: false } })).toBe("Found in your note");
+    expect(line({ kind: "link", titleFrom: "link", match: { in: ["note"], meaning: false, loose: false } })).toBe("Found in your note");
   });
 
   it("says your tags for a row with no description: pending, failed or not analyzed (USE-50)", () => {
-    const found = { in: ["description"], meaning: false } as SearchItem["match"];
+    const found = { in: ["description"], meaning: false, loose: false } as SearchItem["match"];
     expect(line({ status: "pending", match: found })).toBe("Found in your tags");
     expect(line({ status: "failed", match: found })).toBe("Found in your tags");
     expect(line({ status: "ready", notAnalyzed: true, match: found })).toBe("Found in your tags");
-    expect(line({ status: "failed", match: { in: ["note", "description"], meaning: false } })).toBe("Found in your note and your tags");
+    expect(line({ status: "failed", match: { in: ["note", "description"], meaning: false, loose: false } })).toBe("Found in your note and your tags");
     expect(line({ status: "ready", notAnalyzed: false, match: found })).toBe("Found in the description");
   });
 
   it("keeps your note once the owner gives a note-titled row a title of its own", () => {
     // Before: the title was the note's opening words, so "your note" was left out.
-    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false } })).toBeNull();
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: false, loose: false } })).toBeNull();
     // After the item page noted the owner's title, with where it came from.
-    expect(line({ titleFrom: "title", match: { in: ["note"], meaning: false } })).toBe("Found in your note");
+    expect(line({ titleFrom: "title", match: { in: ["note"], meaning: false, loose: false } })).toBe("Found in your note");
   });
 
   it("says Similar in meaning only when no field matched at all", () => {
-    expect(line({ match: { in: [], meaning: true } })).toBe("Similar in meaning");
-    expect(line({ match: { in: ["note"], meaning: true } })).toBe("Found in your note");
+    expect(line({ match: { in: [], meaning: true, loose: false } })).toBe("Similar in meaning");
+    expect(line({ match: { in: ["note"], meaning: true, loose: false } })).toBe("Found in your note");
     // A field matched and the title shows it: the meaning flag is still ignored.
-    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: true } })).toBeNull();
-    expect(line({ match: { in: [], meaning: false } })).toBeNull();
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: true, loose: false } })).toBeNull();
+    expect(line({ match: { in: [], meaning: false, loose: false } })).toBeNull();
+  });
+
+  it("says a loose row only might be similar, and never instead of where a word was found (USE-92)", () => {
+    expect(line({ match: { in: [], meaning: true, loose: true } })).toBe("Might be similar in meaning");
+    expect(line({ match: { in: ["note"], meaning: true, loose: true } })).toBe("Found in your note");
+    expect(line({ titleFrom: "note", match: { in: ["note"], meaning: true, loose: true } })).toBeNull();
+    expect(line({ match: { in: ["title"], meaning: true, loose: true } })).toBeNull();
   });
 });
 

@@ -256,6 +256,8 @@ async function toSearchItem(row: Row, userId: string, key: AccountKey, writeLine
   const match = {
     in: MATCH_FIELDS.filter((field: MatchField) => row.matched.includes(field)),
     meaning: row.matched.includes("meaning"),
+    // Never there until the database has USE-92's migration: such a row then reads as any other.
+    loose: row.matched.includes("loose"),
   };
   const shown = showsSharedTitle({
     kind: row.kind,

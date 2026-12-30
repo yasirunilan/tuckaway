@@ -55,7 +55,7 @@ const good = (change: Record<string, unknown> = {}) => ({
   createdAt: "2026-12-05T11:00:00+00:00",
   thumbUrl: null,
   titleFrom: "title",
-  match: { in: ["note"], meaning: false },
+  match: { in: ["note"], meaning: false, loose: false },
   ...change,
 });
 
@@ -80,7 +80,7 @@ describe("fetchSearch", () => {
     const result = await fetchSearch(fetcher, QUERY, ALICE, never);
     expect(result).toEqual({
       more: false,
-      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "example.com", titleFrom: "link", match: { in: ["link"], meaning: true } }],
+      items: [{ id: link.id, kind: "link", status: "ready", title: "example.com/pricing", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "example.com", titleFrom: "link", match: { in: ["link"], meaning: true, loose: false } }],
     });
   });
 
@@ -151,10 +151,22 @@ describe("fetchSearch", () => {
     if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
     expect(result.more).toBe(false);
     expect(result.items[0].thumbUrl).toBeNull();
-    expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false });
+    expect(result.items[0].match).toEqual({ in: ["note", "link"], meaning: false, loose: false });
     expect(result.items[1].thumbUrl).toBe(`/api/items/${PICTURE}/image?size=small`);
     expect(result.items[2].thumbUrl).toBeNull();
     expect(result.items[3].thumbUrl).toBeNull();
+  });
+
+  it("reads a loose row only from a plain true, and a row that doesn't say as not loose (USE-92)", async () => {
+    const matches = [{ in: [], meaning: true, loose: true }, { in: [], meaning: true }, { in: [], meaning: true, loose: "true" }, { in: ["note"], meaning: true, loose: false }];
+    const result = await fetchSearch(replying(200, { owner: ALICE, more: false, items: matches.map((match) => good({ match })) }), QUERY, ALICE, never);
+    if (!result || typeof result === "string" || "slowDown" in result) throw new Error("expected rows");
+    expect(result.items.map(({ match }) => match)).toEqual([
+      { in: [], meaning: true, loose: true },
+      { in: [], meaning: true, loose: false },
+      { in: [], meaning: true, loose: false },
+      { in: ["note"], meaning: true, loose: false },
+    ]);
   });
 
   // Its own limit is part of the test: with the caller's signal ignored, the

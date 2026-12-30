@@ -132,7 +132,7 @@ describe("a touch on a row on home", () => {
 });
 
 describe("a touch on a search result", () => {
-  const found = (n: number): SearchItem => ({ ...row(n), titleFrom: "title", match: { in: ["title"], meaning: false } });
+  const found = (n: number): SearchItem => ({ ...row(n), titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } });
   const RESULTS: SearchState = { ...startSearch(OWNER), text: "item", view: { kind: "results", query: "item", items: [found(1), found(2)], more: false } };
 
   it("asks for the empty frame and hands the result's heading over, as a row on home does", async () => {

@@ -49,7 +49,7 @@ function item(n: number): ListItem {
 
 const pageOf = (ns: number[], nextCursor: string | null = null): ItemsPage => ({ items: ns.map(item), nextCursor });
 const firstPage = (page: ItemsPage, more: Record<string, unknown> = {}) => () => Response.json({ ...page, importBacklog: null, budget: null, owner: OWNER, ...more });
-const found = (n: number): SearchItem => ({ ...item(n), titleFrom: "title", match: { in: ["title"], meaning: false } });
+const found = (n: number): SearchItem => ({ ...item(n), titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } });
 const RESULTS = { search: { ...startSearch(OWNER), text: "made-up", view: { kind: "results" as const, query: "made-up", items: [found(3), found(2), found(1)], more: false } } };
 
 type ListProps = ComponentProps<typeof ItemList>;

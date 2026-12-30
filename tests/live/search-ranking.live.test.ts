@@ -230,9 +230,9 @@ describe.skipIf(!process.env.LIVE_SPEND_CAP_USD)("the live check of search order
     };
     const withVector = (n: number, strong: number) => ({ p_embedding: queryVectors[n], p_embedding_model: embedder.model, p_min_similarity: FLOOR, p_strong_similarity: strong });
 
-    const results: Record<number, { first: number; top3: number; aboveDistractor: number; controlsFirst: number; unrelatedMeaningRows: number[] }> = {};
+    const results: Record<number, { first: number; top3: number; aboveDistractor: number; controlsFirst: number; unrelatedCloseRows: number[] }> = {};
     for (const strong of MARKS) {
-      const tally = { first: 0, top3: 0, aboveDistractor: 0, controlsFirst: 0, unrelatedMeaningRows: [] as number[] };
+      const tally = { first: 0, top3: 0, aboveDistractor: 0, controlsFirst: 0, unrelatedCloseRows: [] as number[] };
       for (const [n] of PAIRS.entries()) {
         const rows = await found(user.client, queries[n], withVector(n, strong));
         const target = ids[LIBRARY.findIndex((e) => e.role === "target" && e.pair === n)];
@@ -263,10 +263,13 @@ describe.skipIf(!process.env.LIVE_SPEND_CAP_USD)("the live check of search order
       for (const [u] of UNRELATED.entries()) {
         const n = PAIRS.length + CONTROLS.length + u;
         const rows = await found(user.client, queries[n], withVector(n, strong));
-        const meaningRows = rows.filter((row) => row.matched.includes("meaning"));
-        tally.unrelatedMeaningRows.push(meaningRows.length);
+        // A loose row is shown with words of its own, not as a match (USE-92), so only the close ones count here.
+        const looseRows = rows.filter((row) => row.matched.includes("loose"));
+        const closeRows = rows.filter((row) => row.matched.includes("meaning") && !row.matched.includes("loose"));
+        tally.unrelatedCloseRows.push(closeRows.length);
         const best = Math.max(0, ...vectors.map((vector) => cosine(queryVectors[n], vector)));
-        report({ event: "unrelated", strong, query: n + 1, meaningRows: meaningRows.length, bestSimilarity: round(best) });
+        const looseSimilarities = looseRows.map((row) => round(cosine(queryVectors[n], vectors[ids.indexOf(row.id)])));
+        report({ event: "unrelated", strong, query: n + 1, closeRows: closeRows.length, looseSimilarities, bestSimilarity: round(best) });
       }
       results[strong] = tally;
       report({ event: "summary", strong, ...tally });
@@ -297,6 +300,6 @@ describe.skipIf(!process.env.LIVE_SPEND_CAP_USD)("the live check of search order
     expect(at.first).toBeGreaterThanOrEqual(10);
     expect(at.top3).toBe(12);
     expect(at.controlsFirst).toBe(4);
-    expect(at.unrelatedMeaningRows).toEqual([0, 0]);
+    expect(at.unrelatedCloseRows).toEqual([0, 0]);
   }, 600_000);
 });

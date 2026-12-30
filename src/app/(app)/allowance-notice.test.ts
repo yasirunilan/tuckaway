@@ -126,7 +126,7 @@ describe("home's image allowance notice", () => {
 
   it("stays under the box while a search shows its results, whose image placeholders show the pause-circle", () => {
     const found = image();
-    const item = { ...found, titleFrom: "kind" as const, match: { in: ["note" as const], meaning: false } };
+    const item = { ...found, titleFrom: "kind" as const, match: { in: ["note" as const], meaning: false, loose: false } };
     let search = startSearch(ALICE);
     const actions = [
       { type: "type", text: "receipt" },

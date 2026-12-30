@@ -48,7 +48,7 @@ const results = (items: ListItem[]): SearchState => ({
   ...startSearch(OWNER),
   text: "made-up",
   announcement: `${items.length} matches`,
-  view: { kind: "results", query: "made-up", items: items.map((item) => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false } })), more: false },
+  view: { kind: "results", query: "made-up", items: items.map((item) => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } })), more: false },
 });
 
 /** The deletes sent, whose answers the test gives, and a save's. Home's own ask as it is shown again stays unanswered. */

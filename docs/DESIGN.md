@@ -1900,7 +1900,7 @@ From USE-249, home made again shows the search exactly as a kept home does. The 
 
 Stitch: no new screen, because nothing new is drawn. What shows is Search - Results, or Search - Best 50, with the opened result focused as in Home - Made again, back at the place (C) (USE-193).
 
-1. **The same search, at once.** The box holds the text it held, exactly as typed. Below it, in the first frame, is what was there when home was left: the matches with their label ("1 match", "14 matches" or "Best 50 matches") and the best-50 line; "No matches"; the error block, including "Too many searches" (USE-116); or the signed-out block. A refusal that came after home was left shows too (rule 3). With one character not yet searched, the list is below the box, as it was. There is no loading list and no "Searching…", and the list never shows first.
+1. **The same search, at once.** The box holds the text it held, exactly as typed. Below it, in the first frame, is what was there when home was left: the matches with their label ("1 match", "14 matches", "No close matches" or "Best 50 matches") and the best-50 line; "No matches"; the error block, including "Too many searches" (USE-116); or the signed-out block. A refusal that came after home was left shows too (rule 3). With one character not yet searched, the list is below the box, as it was. There is no loading list and no "Searching…", and the list never shows first.
 2. **The same place and the same focus,** as USE-193's rules 2 and 3. After a result was opened, that result has focus, at the height in the view where the person left it. A search left by "Settings" comes back from the top, with focus on "Settings". When the result that was opened is gone, because it was deleted in this visit, focus goes to the result that took its place, else the one above, else the "No matches" heading (USE-188, rule 3).
    * For the developer: no script places the view. Home's first frame has the text in the box, the invitation hidden as it is whenever the box holds text, the same label and the same rows. So the page has the same height, and the browser puts the view back where it was, as for a kept home.
 3. **Nothing is sent on return.** The text isn't searched again, so nothing more goes to the AI provider and nothing more counts against search's limits. A search is sent when the person asks for one, by Enter, by "Try again" or by changing the text, as on a kept home. With no connection, the search comes back the same, because it needs nothing from the server.
@@ -3066,7 +3066,8 @@ When the box shows:
 | Box empty, or only spaces, or one character not yet submitted | Recent | The home list, unchanged. Stitch: Search - Box empty |
 | Searching | See "Searching" below | What was on screen stays |
 | Results, 1 to 50 and no more | "1 match" or "12 matches" | The rows, best match first. No "Show more". Stitch: Search - Results |
-| Results, more than 50 matched | Best 50 matches | 50 rows, then the best-50 line 16px below the last row. Stitch: Search - Best 50 |
+| Results, 1 to 50 and no more, every row on screen loose (USE-92) | No close matches | The rows, best match first, each with "Might be similar in meaning". See [Loose meaning matches](#loose-meaning-matches-use-92). Layout as Stitch: Search - Results; only the words differ |
+| Results, more than 50 matched | Best 50 matches | 50 rows, then the best-50 line 16px below the last row. The same when every row is loose (USE-92). Stitch: Search - Best 50 |
 | No matches | none | The no-matches block. Stitch: Search - No matches |
 | Error | none | The error block. Stitch: Search - Error |
 | Signed out | none | The signed-out block |
@@ -3096,7 +3097,7 @@ Rules, applied in this order:
 2. Otherwise collect the reasons in this order: note, description, text, link.
 3. Drop a reason when the row's title is that same text: a note shown by its own opening words drops "note"; a link shown by its address drops "link".
 4. If one or two reasons remain, show "Found in" and their wording, two joined by "and". If more than two remain, show the first two.
-5. If no field matched and the meaning flag is set, show "Similar in meaning".
+5. If no field matched and the meaning flag is set, show "Similar in meaning", or "Might be similar in meaning" when the row is also marked loose ([Loose meaning matches](#loose-meaning-matches-use-92)).
 6. Otherwise show no line. The meaning flag is ignored whenever a field matched.
 
 | Reason from the server | Wording |
@@ -3109,7 +3110,36 @@ Rules, applied in this order:
 | text, on anything else | the saved text |
 | link | the link. Since USE-57 this covers a match in the saved address or in the address it led to; the wording stays. See [Search reason](#search-reason) |
 
-Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning". With USE-50: "Found in your tags", "Found in your note and your tags".
+Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning", "Might be similar in meaning" (USE-92). With USE-50: "Found in your tags", "Found in your note and your tags".
+
+### Loose meaning matches (USE-92)
+
+Designed for USE-92, from the architect's plan (decision 216). The owner approved the words, word for word, on 30 December 2026.
+
+A row is *loose* when it was found by meaning alone, with none of the query's words in any field, and its similarity is under the close mark: halfway between the floor and the strong mark, 0.375 by default. The server marks the row; the app never sees a score. A loose row is sometimes the very item the person saved (USE-27 saw a true paraphrase at 0.31, and an English query found a Sinhala screenshot at 0.36), and sometimes only a nearby subject. So the words say "maybe": they never call a loose row a close match, and never call it unrelated.
+
+| Where | Text |
+|---|---|
+| Reason line of a loose row | Might be similar in meaning |
+| Section label, 1 to 50 rows, every row on screen loose | No close matches |
+| Announcement, the same case | No close matches. 3 items might be similar in meaning. |
+| Announcement, the same case, one row | No close matches. 1 item might be similar in meaning. |
+
+- **The row.** A loose row keeps its place in the server's order and looks like every other row. Only its reason line differs: "Might be similar in meaning" where a close one says "Similar in meaning".
+- **Every row loose.** The section label reads "No close matches" in place of the count, and the rows stay below it, best first. The number in the announcement is the number of rows. If any row on screen is close, or holds one of the words, the label and the announcement are the count, as today.
+- **More than 50 matched.** "Best 50 matches", its announcement and the best-50 line stay, even when all 50 rows on screen are loose. As the search function is built, its meaning list stops at 50 rows, so a reply of 51 rows holds at least one item past the 50th with one of the typed words: "More items matched" stays true, and adding a word is still the way to narrow it down. "Best 50 matches" says the rows are the best ones, not that they are close, and each row still says "Might be similar in meaning".
+- **The rows still shown decide,** as for the count. Deleting the only close row in this visit turns "2 matches" into "No close matches", without searching again and without an announcement, as the count changes today. Deleting the last row shows "No matches", as today.
+- **Meaning search off, capped or failing:** no row is loose, and the screen is as today.
+- **A row that can't be read** ([USE-136](#this-item-cant-be-read-use-136)) shows no reason line, as now, and counts as loose or not by its marker.
+- **Nothing else changes.** No badge, colour, icon, dimming, divider, section of its own, "Show more" or change of order. A loose row is never hidden, folded away or moved down.
+
+Why these words:
+
+- "Might be similar in meaning" is the close row's line with "might be" in front: the smallest change that turns "is" into "may be". A close row and a loose row side by side read as a likely one and a maybe, in words only.
+- "No close matches" says what was found, not what the person did: no "try again", no spelling advice, nothing that suggests a mistake. Someone looking for something they never saved learns it at a glance and can stop. Someone whose item is a loose row still sees it, with its title, in its place.
+- The announcement adds the number and the rows' own words, so someone who can't see the rows knows they are there.
+
+Not taken: "Perhaps similar in meaning" (the same, more formal); "Possibly related" (it drops "meaning", so the line no longer says why the row is there); "3 possible matches" as the label (it keeps the count but doesn't say that nothing matched closely); "Nothing matched closely" (the same as "No close matches", longer); "No close matches" winning over "Best 50 matches" (the best-50 line under the last row would then read against the label, and a third new string would be needed).
 
 ### Copy
 
@@ -3120,6 +3150,7 @@ Examples: "Found in your note", "Found in the page text", "Found in your note an
 | Section label, searching | Searching… |
 | Section label, one result | 1 match |
 | Section label, 2 to 50 results | 12 matches |
+| Section label, 1 to 50 results, every row loose (USE-92) | No close matches |
 | Section label, more than 50 matched | Best 50 matches |
 | Best-50 line, `body-sm`, `muted` | These are the 50 best matches. More items matched, so add a word to narrow it down. |
 | No matches, heading | No matches |
@@ -3131,7 +3162,7 @@ Examples: "Found in your note", "Found in the page text", "Found in your note an
 | Error, button | Try again |
 | Signed out, message | You've been signed out. Sign in again to search. |
 | Signed out, action | Sign in again |
-| Reason line | Found in …, or: Similar in meaning (see the table above) |
+| Reason line | Found in …, or: Similar in meaning, or: Might be similar in meaning (see the tables above) |
 
 The words are "match" and "matches" throughout, never "results" or "hits".
 
@@ -3155,7 +3186,8 @@ A visually hidden polite status region, separate from the visible label, is writ
 |---|---|
 | Results, one | 1 match |
 | Results, 2 to 50 | 12 matches |
-| More than 50 matched | Best 50 matches shown. More items matched. |
+| Results, 1 to 50, every row loose (USE-92) | No close matches. 3 items might be similar in meaning. ("1 item" for one) |
+| More than 50 matched, loose rows or not | Best 50 matches shown. More items matched. |
 | No matches | No matches |
 | Error | Search didn't work |
 | Signed out | You've been signed out |
@@ -3169,7 +3201,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 - At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 48 by 48px, and the space kept for them stays 48px on the left and 52px on the right, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 64px.
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
-- Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
+- Nothing in search is conveyed by colour alone: the reason is words, a loose row differs from a close one only in its words, the error is a heading and words, signed out is an icon and words.
 - Nothing animates, except a swiped row settling open or closed (USE-214).
 
 ### Desktop
@@ -3186,7 +3218,8 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 - No highlighting, bold or excerpt of matched words, and no markup built from the query, a title, a note or an address. All of them are text nodes.
 - The query never appears in the address, in storage, in a log, in an announcement or in a title. `autocomplete="off"` stays.
-- No sign of how a result was found beyond the reason line, and no sign at all when meaning search is not running.
+- No sign of how a result was found beyond the reason line and the "No close matches" label (USE-92), and no sign at all when meaning search is not running.
+- A loose row is never hidden, folded away, moved down, dimmed or marked. Only its reason line's words differ (USE-92).
 - No "Show more", paging or automatic loading in results.
 - The 300 ms wait before "Searching…" shows, and the 400 ms pause before a search starts, are both kept.
 - The content on screen is never dimmed or replaced by skeletons while searching.
@@ -3198,7 +3231,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 ### Open points for this issue
 
-- Whether "Similar in meaning" should be shown at all.
+- Whether "Similar in meaning" should be shown at all: answered in USE-92. It is shown on a row found by meaning alone above the close mark, and a loose row has its own words ([Loose meaning matches](#loose-meaning-matches-use-92)).
 - The browser's back button does not go from results to the list, because the query is not in the address. Back from an item does return to the results. A history step without the query could be added later.
 
 ### Built in USE-20
@@ -4415,7 +4448,7 @@ Contents, top to bottom:
 - **From a row** (USE-214), the page is not left: see [After deleting from a row](#after-deleting-from-a-row). The deleted line and the search count are as below.
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
 - **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above the guide's "Save your first item" (USE-107), with the empty state's 24px side margins.
-- **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
+- **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. If every row left is loose, the label becomes "No close matches" ([Loose meaning matches](#loose-meaning-matches-use-92)). The deleted line sits under the search box as above.
 - **Home's import row** is not refreshed by a delete, as it is not refreshed by anything else; its count is right at the next load.
 - **Other tabs** that show the item keep showing it until they are reloaded or a press reaches the server; a press there that is answered "not found" shows "Page not found". A row for it on another tab's home opens "Page not found". Live updates are not designed.
 
@@ -6618,7 +6651,7 @@ Where the table says **the sheet stays**: the sheet stays open with everything a
 ### 5. Search
 
 - **Keyword search** finds the item by its new title and tags as soon as the save is confirmed, and no longer by a tag that was removed, unless the same word is in the summary or the text.
-- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
+- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" or "Might be similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
 - **The reason line** ([Why a row matched](#why-a-row-matched)) gains one wording:
 
 | Reason from the server | Wording |
@@ -6727,7 +6760,7 @@ The plan's revision of 7 December 2026 settles points 1, 2, 3, 6 and 7 as this l
 
 The owner answered the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). Nothing from them is left open.
 
-- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" for a removed tag. On screen this keeps the privacy line true.
+- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" or "Might be similar in meaning" for a removed tag. On screen this keeps the privacy line true.
 - **91: tags the owner adds are English only.** 1 to 40 characters, at most 20 tags; titles stay in any language. On screen: the tags helper and the tag messages in [2c](#2c-messages-before-sending), where adding stops at 20 tags in the sheet's list.
 - **92: after a new description, the owner's title stays, added tags stay, removed tags stay removed, and the AI's new tags join them.** On screen: the pending paragraph stays as it is, and the edited line says why a title did not change. Since the plan's revision a save sends only the tags added and removed ([2d](#2d-save-cancel-and-leaving)), so this holds while the sheet is open too. It also means the sheet can open with more than 20 tags ([2c](#2c-messages-before-sending)).
 - **93: `items.json` gains `edited`, and `description` stays as the AI wrote it.** `bookmarks.html` uses the corrected title and tags. Nothing on screen.

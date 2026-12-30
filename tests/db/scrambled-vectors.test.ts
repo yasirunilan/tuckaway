@@ -302,27 +302,36 @@ describe("search by meaning on a fixed set of made-up vectors", () => {
         p_strong_similarity: 0.45,
       });
       expect(error).toBeNull();
-      const before = (data as Hit[]).map((hit) => ({ n: indexOf(plainIds, hit.id), meaning: hit.matched.includes("meaning"), in: hit.matched.filter((field) => field !== "meaning").sort() }));
+      const before = (data as Hit[]).map((hit) => ({
+        n: indexOf(plainIds, hit.id),
+        meaning: hit.matched.includes("meaning"),
+        loose: hit.matched.includes("loose"),
+        in: hit.matched.filter((word) => word !== "meaning" && word !== "loose").sort(),
+      }));
 
       const after = await searchAs(b, query.text, query.vector);
       expect(after.embed).toBe("ok");
       // Still one database call for the search itself.
       expect(after.searches).toBe(1);
-      expect(after.items.map((item) => ({ n: indexOf(scrambledIds, item.id), meaning: item.match.meaning, in: [...item.match.in].sort() }))).toEqual(before);
+      expect(after.items.map((item) => ({ n: indexOf(scrambledIds, item.id), meaning: item.match.meaning, loose: item.match.loose, in: [...item.match.in].sort() }))).toEqual(before);
 
       // The set is what it was built to be: past the floor and only those.
       const byMeaning = before
         .filter((hit) => hit.meaning)
         .map((hit) => hit.n)
         .sort((x, y) => x - y);
+      // Found by meaning alone and under the close mark, 0.375: 0.36, 0.302 and 0.31 (USE-92).
+      const loose = before.filter((hit) => hit.loose).map((hit) => hit.n);
       if (query.text === "harbour") {
         expect(byMeaning).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+        expect(loose).toEqual([6, 7]);
         // The word and a meaning past the floor first; then a full score each
         // for the word alone and for a meaning at or past the strong mark,
         // the word first; then the rest by similarity.
         expect(before.map((hit) => hit.n)).toEqual([5, 11, 0, 1, 2, 3, 4, 6, 7]);
       } else {
         expect(byMeaning).toEqual([12, 13, 14, 15]);
+        expect(loose).toEqual([15]);
       }
     }
   });
