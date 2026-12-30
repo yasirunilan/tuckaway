@@ -249,6 +249,7 @@ export function CreateAccountForm({
             notice={answer?.kind === "notice" ? answer.text : undefined}
             info={answer?.kind === "info" ? answer.text : undefined}
             refusal={answer?.kind === "refusal" ? answer.text : undefined}
+            waiting={sending}
             value={email}
             onChange={(event) => {
               setEmail(event.target.value);

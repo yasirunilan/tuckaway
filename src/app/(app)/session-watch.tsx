@@ -113,7 +113,7 @@ function watch(owner: string): () => void {
     () => checkSession((input, init) => fetch(input, init), owner),
     (answer) => {
       // At most about 2 seconds, and it never fails.
-      over = answer === "ended" ? emptyKept(owner) : Promise.resolve();
+      over = answer === "ended" ? emptyKept(owner, false) : Promise.resolve();
       void loadAgain();
     },
     (answer) => {

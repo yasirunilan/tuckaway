@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type Ref } from "react";
+import { Fragment, useRef, useState, type Ref } from "react";
 
 import { Button } from "@/components/button";
 import { BUSY_LIMITS_TEXT } from "@/lib/auth/busy-words";
@@ -36,7 +36,8 @@ import { SECTION } from "./section-styles";
 
 const fetcher = (input: string, init: RequestInit) => fetch(input, init);
 
-type Load = { busy: boolean; error: "signed_out" | "session_busy" | "failed" | null };
+/** `answers` counts the answers to "Try again". */
+type Load = { busy: boolean; error: "signed_out" | "session_busy" | "failed" | null; answers: number };
 
 export function LimitsSection({
   owner,
@@ -55,7 +56,7 @@ export function LimitsSection({
 }) {
   const { dispatch: tell } = useSave();
   const [limits, setLimits] = useState(initial);
-  const [load, setLoad] = useState<Load>({ busy: false, error: null });
+  const [load, setLoad] = useState<Load>({ busy: false, error: null, answers: 0 });
   const tryAgain = useRef<HTMLButtonElement>(null);
   const signInAgain = useRef<HTMLAnchorElement>(null);
   const firstRow = useRef<HTMLDivElement>(null);
@@ -65,18 +66,20 @@ export function LimitsSection({
 
   async function reload() {
     if (load.busy) return;
-    setLoad({ busy: true, error: null });
+    // The line above the button is still true while it loads, so it stays as it is (USE-241).
+    setLoad((now) => ({ ...now, busy: true }));
     const result = await callServer(() => getMyLimits(owner), fetcher, owner);
     // Another failure leaves "Try again" there, with focus on it.
     handOver(tryAgain.current, () => (firstRow.current ?? signInAgain.current)?.focus());
     if (result.ok) {
       setLimits(result.value);
-      setLoad({ busy: false, error: null });
+      setLoad((now) => ({ busy: false, error: null, answers: now.answers + 1 }));
       return;
     }
     // Another account's session: the whole screen goes, and nothing from the reply is kept.
     if (result.error === "account_changed") return tell({ type: "account_changed" });
-    setLoad({ busy: false, error: result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed" });
+    const error = result.error === "signed_out" || result.error === "session_busy" ? result.error : "failed";
+    setLoad((now) => ({ busy: false, error, answers: now.answers + 1 }));
   }
 
   return (
@@ -100,7 +103,10 @@ export function LimitsSection({
       ) : (
         <div className="mt-4 px-4 md:px-0">
           <div role="alert">
-            {load.error === "signed_out" ? <SignedOutLine /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
+            {/* Each answer's line is a new one, so it is said even when its words are the same. */}
+            <Fragment key={load.answers}>
+              {load.error === "signed_out" ? <SignedOutLine /> : load.error === "session_busy" ? <BusyLine>{BUSY_LIMITS_TEXT}</BusyLine> : <ErrorLine>{LIMITS_UNREADABLE}</ErrorLine>}
+            </Fragment>
           </div>
           {load.error === "signed_out" ? (
             <SignInAgain ref={signInAgain} />

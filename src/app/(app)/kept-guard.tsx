@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { markerIsHere, removeMarkers } from "@/lib/auth/marker-cookies";
+import { markerIsHere, overIsHere, removeMarkers } from "@/lib/auth/marker-cookies";
 import { clearAllImportRecords } from "@/lib/import/device-store";
 import { markSignedOut } from "@/lib/import/writer";
 import { emptyKept, keepOnlyFor } from "@/lib/share/sign-out";
@@ -39,7 +39,7 @@ export function KeptGuard({ account }: { account: Promise<string | null> }) {
       // The time first, so a tab that is importing writes no record back after the clear.
       markSignedOut(Date.now());
       // Both asked at once, in this order: the marker's part is about the account this phone remembers, whoever this page is for.
-      await Promise.all([clearAllImportRecords(), emptyKept(null), keepOnlyFor(id)]);
+      await Promise.all([clearAllImportRecords(), emptyKept(null, overIsHere()), keepOnlyFor(id)]);
       removeMarkers();
     });
     return () => {

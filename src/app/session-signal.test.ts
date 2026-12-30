@@ -12,16 +12,16 @@ import { FakeCacheStorage } from "@/lib/share/fake-caches";
 // emptied in the background (threat 208, USE-173).
 
 const storage = { name: "fake cache storage" };
-const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, signedOut: false, deleted: false, steps: [] as string[], pictures: 0, emptied: (): void => {} }));
+const calls = vi.hoisted(() => ({ clear: [] as unknown[], announce: 0, notice: null as string | null, ended: false, signedOut: false, deleted: false, over: false, steps: [] as string[], pictures: 0, emptied: (): void => {} }));
 
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useEffect: (effect: () => void) => effect() }));
 vi.mock("@/lib/auth/session-watch", () => ({ announceSessionChange: () => (calls.announce += 1) }));
 vi.mock("@/lib/auth/ended-marker", () => ({ takeSignInNotice: () => ({ notice: calls.notice, ended: calls.ended, signedOut: calls.signedOut, deleted: calls.deleted }) }));
-vi.mock("@/lib/auth/marker-cookies", () => ({ removeMarkers: () => void calls.steps.push("remove markers") }));
+vi.mock("@/lib/auth/marker-cookies", () => ({ overIsHere: () => calls.over, removeMarkers: () => void calls.steps.push("remove markers") }));
 // Held until the test lets it finish, as the share worker takes a moment.
 vi.mock("@/lib/share/sign-out", () => ({
-  emptyKept: (account: string | null) => {
-    calls.steps.push(`empty ${account}`);
+  emptyKept: (account: string | null, over: boolean) => {
+    calls.steps.push(`empty ${account}${over ? ", for certain" : ""}`);
     return new Promise<void>((resolve) => (calls.emptied = resolve));
   },
 }));
@@ -59,6 +59,7 @@ async function signInPageAt(search: string) {
 
 /** The clearing's steps before the share worker has answered. */
 const CLEARED = ["mark number", "clear", "empty null"];
+const CLEARED_FOR_CERTAIN = [...CLEARED.slice(0, 2), "empty null, for certain"];
 
 beforeEach(() => {
   calls.clear = [];
@@ -67,6 +68,7 @@ beforeEach(() => {
   calls.ended = false;
   calls.signedOut = false;
   calls.deleted = false;
+  calls.over = false;
   calls.steps = [];
   calls.pictures = 0;
 });
@@ -125,14 +127,27 @@ describe("the sign-in page", () => {
   // when Settings' own clear was cut short by the page unloading.
   it("clears both, the marker first, after Sign out", async () => {
     calls.signedOut = true;
+    calls.over = true;
+    await signInPageAt("");
+    expect(calls.steps).toEqual(CLEARED_FOR_CERTAIN);
+  });
+
+  // USE-389: the notice is kept as long as the document is, and "Sign in again" comes back here without a new one.
+  it("goes by the marker that is there now, not by the notice, for whether the session is over for certain", async () => {
+    calls.signedOut = true;
+    calls.over = true;
+    await signInPageAt("");
+    calls.steps = [];
+    calls.over = false;
     await signInPageAt("");
     expect(calls.steps).toEqual(CLEARED);
   });
 
   it("clears both after the account was deleted, in case the page that deleted it closed before it had", async () => {
     calls.deleted = true;
+    calls.over = true;
     await signInPageAt("");
-    expect(calls.steps).toEqual(CLEARED);
+    expect(calls.steps).toEqual(CLEARED_FOR_CERTAIN);
   });
 
   // USE-389: while a marker is there, a press on "Continue with Google" that

@@ -28,42 +28,57 @@ beforeEach(async () => {
 
 const sorted = (...keys: string[]) => [...keys, metaKey(HELD)].sort();
 
-describe("a session that is over", () => {
+// Whether it is over for certain changes nothing while an account is known.
+describe.each([true, false])("a session that is over, for certain: %s", (over) => {
   it("empties the remembered account: its shares, their records, its items from home and that it was signed in here", async () => {
     await remember(cache, FIRST);
-    await emptyAccount(asCache(), null);
+    await emptyAccount(asCache(), null, over);
     expect(cache.paths()).toEqual(sorted(...allOf(second)));
   });
 
   it("goes by the remembered account, not by the page's: a page left open may be another account's", async () => {
     await remember(cache, FIRST);
-    await emptyAccount(asCache(), SECOND);
+    await emptyAccount(asCache(), SECOND, over);
     expect(cache.paths()).toEqual(sorted(...allOf(second)));
   });
 
   it("goes by the page's account when the phone remembers none", async () => {
-    await emptyAccount(asCache(), FIRST);
+    await emptyAccount(asCache(), FIRST, over);
     expect(cache.paths()).toEqual(sorted(...allOf(second)));
   });
 
   it("takes what a phone remembers for none when it can't be read, and removes it", async () => {
     await cache.put(REMEMBERED, new Response("not JSON"));
-    await emptyAccount(asCache(), FIRST);
+    await emptyAccount(asCache(), FIRST, over);
     expect(cache.paths()).toEqual(sorted(...allOf(second)));
     await cache.put(REMEMBERED, Response.json({ account: "../first" }));
-    await emptyAccount(asCache(), null);
+    await emptyAccount(asCache(), null, false);
     expect(cache.paths()).toEqual(sorted(...allOf(second)));
-  });
-
-  it("with no account known, removes only what names none", async () => {
-    await emptyAccount(asCache(), null);
-    expect(cache.paths()).toEqual(sorted(...allOf(first), ...allOf(second)));
   });
 
   it("takes an account that isn't written as one for none", async () => {
     await cache.put(second.home, new Response("made up", { headers: { "x-tuckaway-account": SECOND.toUpperCase() } }));
-    await emptyAccount(asCache(), FIRST);
+    await emptyAccount(asCache(), FIRST, over);
     expect(cache.paths()).toEqual(sorted(...second.share, second.record));
+  });
+});
+
+// As after "Sign in again", when the session ends before the phone remembers the account again.
+describe("a session that is over, with no account known", () => {
+  it("for certain: everything kept goes, whichever account it names, but the records that name one", async () => {
+    await emptyAccount(asCache(), null, true);
+    expect(cache.paths()).toEqual(sorted(first.record, second.record));
+  });
+
+  it("the same when what the phone remembers can't be read", async () => {
+    await cache.put(REMEMBERED, new Response("not JSON"));
+    await emptyAccount(asCache(), null, true);
+    expect(cache.paths()).toEqual(sorted(first.record, second.record));
+  });
+
+  it("not for certain: only what names no account goes, because the same person may be coming back", async () => {
+    await emptyAccount(asCache(), null, false);
+    expect(cache.paths()).toEqual(sorted(...allOf(first), ...allOf(second)));
   });
 });
 
@@ -76,7 +91,7 @@ describe("another account that signs in", () => {
 
   it("then signs out, and the first's records stay", async () => {
     await dropOthers(asCache(), SECOND);
-    await emptyAccount(asCache(), SECOND);
+    await emptyAccount(asCache(), SECOND, true);
     expect(cache.paths()).toEqual(sorted(first.record));
   });
 
@@ -98,8 +113,8 @@ describe("the same person signing in again", () => {
     await remember(cache, FIRST);
     await forgetAccount(asCache());
     expect(cache.paths()).toEqual(sorted(...allOf(first), ...allOf(second), ...allOf(nobody)));
-    // So a marker found on the way empties nobody's.
-    await emptyAccount(asCache(), null);
+    // So the ended marker, set by a reply on the way, empties nobody's.
+    await emptyAccount(asCache(), null, false);
     expect(cache.paths()).toEqual(sorted(...allOf(first), ...allOf(second)));
   });
 });
@@ -108,8 +123,9 @@ describe("a share that asks \"Save or Discard\"", () => {
   it("is left alone by all three", async () => {
     await remember(cache, FIRST);
     await dropOthers(asCache(), SECOND);
-    await emptyAccount(asCache(), null);
+    await emptyAccount(asCache(), null, true);
     await forgetAccount(asCache());
+    await emptyAccount(asCache(), null, true);
     expect(cache.paths()).toContain(metaKey(HELD));
   });
 });

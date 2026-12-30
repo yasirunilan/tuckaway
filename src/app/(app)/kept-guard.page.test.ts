@@ -7,16 +7,16 @@ import { KeptGuard } from "./kept-guard";
 // What a page drawn for an account tells this phone (USE-389). What then goes
 // is tested in kept-guard-store.page.test.ts, and in src/lib/share/.
 
-const { steps, state } = vi.hoisted(() => ({ steps: [] as string[], state: { marker: false, held: [] as (() => void)[] | null } }));
+const { steps, state } = vi.hoisted(() => ({ steps: [] as string[], state: { marker: false, over: false, held: [] as (() => void)[] | null } }));
 /** Takes its time when the test holds it. */
 const step = vi.hoisted(() => async (name: string) => {
   steps.push(name);
   if (state.held) await new Promise<void>((resolve) => state.held!.push(resolve));
 });
-vi.mock("@/lib/auth/marker-cookies", () => ({ markerIsHere: () => state.marker, removeMarkers: () => void steps.push("markers") }));
+vi.mock("@/lib/auth/marker-cookies", () => ({ markerIsHere: () => state.marker, overIsHere: () => state.over, removeMarkers: () => void steps.push("markers") }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => void steps.push(`signed out, ${typeof now}`) }));
 vi.mock("@/lib/import/device-store", () => ({ clearAllImportRecords: () => step("import records") }));
-vi.mock("@/lib/share/sign-out", () => ({ emptyKept: (account: string | null) => step(`empty for ${account}`), keepOnlyFor: (account: string) => step(account) }));
+vi.mock("@/lib/share/sign-out", () => ({ emptyKept: (account: string | null, over: boolean) => step(`empty for ${account}${over ? ", for certain" : ""}`), keepOnlyFor: (account: string) => step(account) }));
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -25,6 +25,7 @@ const guard = (account: Promise<string | null>) => createElement(KeptGuard, { ac
 beforeEach(() => {
   steps.length = 0;
   state.marker = false;
+  state.over = false;
   state.held = null;
 });
 
@@ -99,6 +100,14 @@ describe("a page that loads for an account while a sign-out marker is there", ()
     render(guard(Promise.resolve(FIRST)));
     await act(async () => {});
     expect(steps).toEqual([...ASKED, "markers"]);
+  });
+
+  it("passes on whether the marker is certain", async () => {
+    state.marker = true;
+    state.over = true;
+    render(guard(Promise.resolve(FIRST)));
+    await act(async () => {});
+    expect(steps).toEqual(["signed out, number", "import records", "empty for null, for certain", FIRST, "markers"]);
   });
 
   it("keeps the marker until all of it is done, so a page closed meanwhile leaves it for the sign-in page", async () => {

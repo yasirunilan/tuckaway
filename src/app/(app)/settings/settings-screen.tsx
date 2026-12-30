@@ -15,7 +15,7 @@ import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
 import { savedAt } from "@/lib/items/detail-view";
 import { relativeTime } from "@/lib/items/time";
-import { emptyKept } from "@/lib/share/sign-out";
+import { emptyKept, workerHearsOfCookies } from "@/lib/share/sign-out";
 import { callServer } from "@/lib/tokens/call";
 import { createToken, listTokens, revokeToken } from "@/lib/tokens/manage";
 import {
@@ -112,12 +112,18 @@ function Intro() {
  * works while Tuckaway is busy (USE-162; src/lib/auth/sign-out.ts). It also
  * deletes this device's import records, whoever's (threat 106; the
  * coordinator's decision of 6 Dec 2026): file names can say something
- * private, and the next person to use the browser is not the owner. What this
- * phone keeps for the account to be saved later goes too: the share worker
- * does it, and the import records again, even once this page is gone
- * (USE-389). The sign-in page clears both again on the route's marker, in case
- * the page unloads before the worker has been asked. `owner` is null while the
- * page is read.
+ * private, and the next person to use the browser is not the owner.
+ *
+ * What this phone keeps for the account to be saved later goes only once the
+ * sign-out has happened (USE-389; the product owner's decision of 29 December
+ * 2026). Pressed with no connection, or answered with an error, the person is
+ * still signed in, and what is kept waits for that connection. The route's
+ * reply sets a marker, and on it the share worker empties the phone and clears
+ * the import records again, with no page open. The sign-in page does both too.
+ *
+ * In a browser that can't wake the worker for a cookie, nothing would do it if
+ * Tuckaway is closed straight after, so there it goes at the press, also with
+ * no connection. `owner` is null while the page is read.
  */
 function SignOutButton({ owner }: { owner: string | null }) {
   return (
@@ -128,7 +134,7 @@ function SignOutButton({ owner }: { owner: string | null }) {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());
         void clearAllImportRecords();
-        void emptyKept(owner);
+        if (!workerHearsOfCookies()) void emptyKept(owner, true);
       }}
     >
       <button type="submit" className={ROW_BUTTON}>
