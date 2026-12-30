@@ -80,7 +80,7 @@ type ErrorLayout = {
 // characters on each side of every break inside "name@example.com." with its
 // closing dot, and whether the address starts a line.
 const ERROR_LAYOUT = `(() => {
-  const span = document.getElementById("email-note").querySelector("span");
+  const span = document.querySelector("#email-note p").lastElementChild;
   const main = document.querySelector("main");
   const chars = [];
   const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);

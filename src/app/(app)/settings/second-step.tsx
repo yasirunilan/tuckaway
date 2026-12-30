@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK, Button, TEXT_LINK } from "@/components/button";
 import { Disclosure } from "@/components/disclosure";
 import { CheckCircleIcon, CheckIcon, ClockIcon, CopyIcon, InfoIcon, KeyIcon, OpenInAppIcon, PadlockIcon, UploadIcon } from "@/components/icons";
@@ -452,7 +453,9 @@ export function SecondStep({ owner, screen, act, signedInAt, activeTokens, impor
           <>
             {section.kind === "on" ? (
               <p className="mt-1 flex items-start gap-2 text-meta">
-                <PadlockIcon className="mt-px" />
+                <BesideLine>
+                  <PadlockIcon />
+                </BesideLine>
                 <span>{section.since ? <>On since <time dateTime={section.since}>{savedAt(section.since, timeZone)?.date ?? ""}</time></> : "On"}</span>
               </p>
             ) : (
@@ -607,7 +610,7 @@ function SignInAgainButton() {
 function Line({ id, icon, children }: { id?: string; icon: ReactNode; children: ReactNode }) {
   return (
     <div id={id} className="flex items-start gap-2">
-      {icon}
+      <BesideLine>{icon}</BesideLine>
       <div>{children}</div>
     </div>
   );
@@ -631,10 +634,10 @@ function ConfirmView({ sheet, activeTokens, importOnDevice, act, onContinue }: C
         Once it&apos;s on, signing in needs the code from your email and then a 6-digit code from an authenticator app on your phone.
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
-        <Line id="second-step-when" icon={<ClockIcon className="mt-px" />}>
+        <Line id="second-step-when" icon={<ClockIcon />}>
           When you turn it on, your other devices are signed out the next time they load anything, and each needs both codes to get back in. An import running on one of them stops, and what it already saved stays.
         </Line>
-        <Line icon={<KeyIcon className="mt-px" />}>
+        <Line icon={<KeyIcon />}>
           <p id="second-step-tokens">{tokens.text}</p>
           {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. Not part of the description. */}
           {tokens.link ? (
@@ -647,12 +650,16 @@ function ConfirmView({ sheet, activeTokens, importOnDevice, act, onContinue }: C
       {sheet.old ? (
         <>
           <p id="second-step-sign-in" className="mt-4 flex items-start gap-2 text-body-sm">
-            <InfoIcon className="mt-1" />
+            <BesideLine>
+              <InfoIcon />
+            </BesideLine>
             <span>Turning it on needs a recent sign-in. You&apos;ll sign in again with a code from your email first, then come back here.</span>
           </p>
           {importOnDevice ? (
             <p id="second-step-import" className="mt-2 flex items-start gap-2 text-meta text-muted">
-              <UploadIcon className="mt-px" />
+              <BesideLine>
+                <UploadIcon />
+              </BesideLine>
               <span>{IMPORT_LINE}</span>
             </p>
           ) : null}
@@ -697,7 +704,9 @@ function KeyView({ sheet, phone, act, onTryAgain, onGiveUp }: KeyProps) {
       </p>
       {setup?.replacedUnfinished ? (
         <p data-fade-in className="mt-4 flex items-start gap-2 text-body-sm">
-          <InfoIcon className="mt-1" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>If your app already has a Tuckaway entry from a setup you didn&apos;t finish, delete it. This is a new key, so that entry&apos;s codes won&apos;t work.</span>
         </p>
       ) : null}
@@ -785,7 +794,9 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
       <div className="mt-2 min-h-5 text-label">
         {sheet.copy === "copied" ? (
           <p data-fade-in className="flex items-start gap-2">
-            <CheckIcon className="mt-0.5" />
+            <BesideLine>
+              <CheckIcon />
+            </BesideLine>
             <span>Copied. Paste it into your authenticator app.</span>
           </p>
         ) : null}
@@ -794,7 +805,9 @@ function SetupKey({ sheet, setup, leadWithLink, act }: { sheet: Extract<Sheet, {
         </div>
       </div>
       <p className="mt-4 flex items-start gap-2 text-body-sm">
-        <InfoIcon className="mt-1" />
+        <BesideLine>
+          <InfoIcon />
+        </BesideLine>
         <span>Keep a backup: add the same key to a second device or a password manager too. Then losing your phone won&apos;t lock you out.</span>
       </p>
       {leadWithLink ? (
@@ -949,12 +962,16 @@ function EndedView({ sheet, importOnDevice, act, onStartAgain }: EndedProps) {
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
         <p id="second-step-delete" className="flex items-start gap-2">
-          <InfoIcon className="mt-px" />
+          <BesideLine>
+            <InfoIcon />
+          </BesideLine>
           <span>{late ? "Delete the Tuckaway entry you just added to your app. The next setup gives you a new key." : "Delete the Tuckaway entry you added for it. The next setup gives you a new key."}</span>
         </p>
         {late && importOnDevice ? (
           <p id="second-step-import" className="flex items-start gap-2">
-            <UploadIcon className="mt-px" />
+            <BesideLine>
+              <UploadIcon />
+            </BesideLine>
             <span>{IMPORT_LINE}</span>
           </p>
         ) : null}
@@ -996,11 +1013,11 @@ function OffView({ sheet, focus, activeTokens, act, onSubmit }: OffProps) {
         Enter the 6-digit code your authenticator app shows for Tuckaway. Signing in will then need only the code from your email. Turning it off signs out your other devices.
       </p>
       <div className="mt-3 space-y-2 text-meta text-muted">
-        <Line id="second-step-when" icon={<ClockIcon className="mt-px" />}>
+        <Line id="second-step-when" icon={<ClockIcon />}>
           When you turn it off, your other devices are signed out the next time they load anything, and each needs a new code from your email to get back in. An import running on one of them stops, and what it already saved stays.
         </Line>
         {/* The token line without its link, as the design says. */}
-        <Line icon={<KeyIcon className="mt-px" />}>
+        <Line icon={<KeyIcon />}>
           <p id="second-step-tokens">{tokens.text}</p>
         </Line>
       </div>
@@ -1046,7 +1063,9 @@ function DoneLineView({ done, activeTokens, onSeeTokens }: { done: keyof typeof 
     <div className="mt-3">
       {/* Focus comes here after a change: the button that was pressed is now the other one. */}
       <div id={FOCUS_IDS.done} tabIndex={-1} className="flex items-start gap-2 outline-none">
-        <Icon className="mt-0.5" />
+        <BesideLine text="label">
+          <Icon />
+        </BesideLine>
         <div>
           <p className="text-label font-medium">{first}</p>
           <p className="text-meta text-muted">{second}</p>
@@ -1054,7 +1073,9 @@ function DoneLineView({ done, activeTokens, onSeeTokens }: { done: keyof typeof 
       </div>
       {done === "turned_on" || done === "turned_off" ? (
         <div className="mt-2 flex items-start gap-2 text-meta text-muted">
-          <KeyIcon className="mt-px" />
+          <BesideLine>
+            <KeyIcon />
+          </BesideLine>
           <div>
             <p>{tokens.text}</p>
             {tokens.link ? (

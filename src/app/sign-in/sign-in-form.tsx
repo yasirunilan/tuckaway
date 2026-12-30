@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { PadlockIcon } from "@/components/icons";
 import { KeptSpace, useKept } from "@/components/kept-message";
@@ -283,7 +284,9 @@ export function SignInForm({
         ) : null}
         {accountLine}
         <p className="mt-8 flex items-start gap-2 text-meta text-muted">
-          <PadlockIcon className="mt-px" />
+          <BesideLine>
+            <PadlockIcon />
+          </BesideLine>
           <span>{PRIVACY_LINE}</span>
         </p>
         {/* From the column's edge, not under the padlock line's text: the policy explains its promise. */}

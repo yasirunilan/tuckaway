@@ -2,6 +2,7 @@
 
 import type { FormEvent, KeyboardEvent, RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS_DANGER } from "@/components/button";
 import { CheckIcon, CopyIcon, WarningIcon } from "@/components/icons";
 import { KeptMessage } from "@/components/kept-message";
@@ -231,7 +232,9 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
     <>
       <Header title="Copy your token" onClose={() => act({ type: "done" })} />
       <p id="token-warning" className="mt-4 flex items-start gap-2 text-body-sm font-medium">
-        <WarningIcon size={20} className="mt-px" />
+        <BesideLine>
+          <WarningIcon size={20} />
+        </BesideLine>
         <span>This is the only time you will see this token. Copy it now.</span>
       </p>
       {/* A text element, not a field: nothing offers to save it, and it is not translated or spell-checked. A tap selects all of it. */}
@@ -249,7 +252,9 @@ function RevealStep({ sheet, act }: { sheet: Extract<Sheet, { step: "reveal" }>;
         <p role="status" className="empty:hidden">
           {sheet.copy === "copied" ? (
             <span data-fade-in className="flex items-start gap-2">
-              <CheckIcon className="mt-0.5" />
+              <BesideLine>
+                <CheckIcon />
+              </BesideLine>
               <span>Copied. Paste it into your device now.{again}</span>
             </span>
           ) : null}

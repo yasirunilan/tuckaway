@@ -1093,6 +1093,7 @@ Field text is never smaller than 16px, so phones do not zoom the page on focus.
   - The pending spinner turns once a second.
   - With "reduce motion" on, every sheet and its scrim fade in and out over 100ms and nothing moves, a pressed button doesn't shrink, the switch changes at once, a swiped row settles at once, and the spinner is replaced by a still clock icon.
 - **Icons:** outline style, 16px beside metadata and 20px in buttons and placeholders, drawn in the colour of the text beside them. Icons ship with the app; none are loaded from another site.
+- **An icon beside words** is level with the middle of their first line, at any text size (USE-390). The space above it is half of what that line's height leaves over the icon's, never less than 0: `calc((1lh - size) / 2)`. The icon keeps its size in px. This is what "aligned with the first line", "top-aligned with line 1" and "centred on the first line" mean everywhere below. In a metadata line, the " · " before the icon goes with it. An icon that stands above its words, because the column is narrow, has no such space. The rule isn't for icons in buttons, links and the search box, in tiles and placeholders, or beside a single number, nor for the share screen's result.
 
 ### Components
 
@@ -7837,7 +7838,7 @@ Phone at 390px. Stitch: Home - Play test invitation, two steps, for the layout; 
 | Part | Spec |
 | -- | -- |
 | Block | A `section` with `aria-labelledby` pointing at line 1. No box, fill, border or shadow. 16px below the search box or the last notice. Side padding 16px on a phone; from 768px, 12px inside the 640px column (`px-4 md:px-3`, as the other notices). "Recent" 20px below the block's last line |
-| Icon | 20px outline phone (`PhoneIcon`), `muted`, `aria-hidden`, top-aligned with line 1 (`mt-0.5`). 8px gap to the text |
+| Icon | 20px outline phone (`PhoneIcon`), `muted`, `aria-hidden`, top-aligned with line 1. 8px gap to the text |
 | Wrap | The icon and the text sit in `flex flex-wrap items-start`. The text column is `min-w-0 flex-1 basis-[calc(80px+7.5rem)]`, as in the guide's rows. When the column would be narrower than 200px (320px at 200% text), the icon moves 8px above line 1 and everything else takes the full width |
 | Line 1 | `h2`, `label` (Geist 14px) weight 500, `foreground` |
 | Paragraph | `p`, 4px below line 1, `meta` (13px, line height 1.4), `muted` |
@@ -8023,7 +8024,7 @@ Google Play's reviewers sign in to one shared review account with a fixed code (
 ### 1. Home notice
 
 * **Place:** first in home's notice slot, in this order: the search box; "Item deleted.", when it shows; **this notice**; the image allowance notice; the AI notice; "Recent".
-* **Layout:** USE-38's notice layout in its "Off" colours, as `PausedNotice` draws `off`: a 20px `InfoIcon` in `muted`, top-aligned with line 1 with no offset, as `PausedNotice` draws its icon, since the 20px icon matches `label`'s 19.6px line (the designer's comment said `mt-0.5`, which sets it 2px low; for the designer to confirm), with an 8px gap; line 1 in `label`, weight 500, `foreground`; line 2 4px below, in `meta`, `muted`. No box, fill, border, link, button or close control. Not `pending`, because nothing waits, and not `danger`, because nothing is wrong.
+* **Layout:** USE-38's notice layout in its "Off" colours, as `PausedNotice` draws `off`: a 20px `InfoIcon` in `muted`, top-aligned with line 1, as `PausedNotice` draws its icon, with an 8px gap; line 1 in `label`, weight 500, `foreground`; line 2 4px below, in `meta`, `muted`. No box, fill, border, link, button or close control. Not `pending`, because nothing waits, and not `danger`, because nothing is wrong.
 * **Spacing:** 16px below the search box or "Item deleted." (`mt-4 px-4 md:px-3`). The next notice sits 16px below it. When it is the last notice, "Recent" sits 20px below it (`mb-5`).
 * **Empty-library guide:** 24px below the top bar, or 16px below "Item deleted.", with the guide's 24px side margins (`px-6 md:px-0`). "Save your first item" sits 24px below it, instead of 40px.
 * **When it shows:** only when the server's `my_review_account()` read says true. The server draws it, so it is in the page as first drawn and the list never jumps. It doesn't change during a visit; a change shows at home's next load.
@@ -8033,7 +8034,7 @@ Google Play's reviewers sign in to one shared review account with a fixed code (
 
 ### 2. Settings
 
-All three lines use the "10 active tokens" line's style: a `p` with a 16px `InfoIcon` top-aligned with the first line (`mt-1`) and an 8px gap, in `body-sm`, `foreground`, with the margins of the control it replaces (16px on a phone, the column's edge from 768px). No id, no `tabindex`, and not a live region.
+All three lines use the "10 active tokens" line's style: a `p` with a 16px `InfoIcon` top-aligned with the first line and an 8px gap, in `body-sm`, `foreground`, with the margins of the control it replaces (16px on a phone, the column's edge from 768px). No id, no `tabindex`, and not a live region.
 
 | Section | What the line replaces | Where it goes |
 |---|---|---|

@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { Checkbox } from "@/components/checkbox";
 import { InfoIcon, PadlockIcon } from "@/components/icons";
@@ -199,7 +200,9 @@ export function CreateAccountForm({
           message={SIGN_UP_CODE_MESSAGE}
           spamLine={
             <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-              <InfoIcon className="mt-px" />
+              <BesideLine>
+                <InfoIcon />
+              </BesideLine>
               <span>{SIGN_UP_SPAM_LINE}</span>
             </p>
           }
@@ -300,7 +303,9 @@ export function CreateAccountForm({
         </Button>
         <AccountLine words="Already have an account?" link="Sign in" href={signIn} />
         <p className="mt-8 flex items-start gap-2 text-meta text-muted">
-          <PadlockIcon className="mt-px" />
+          <BesideLine>
+            <PadlockIcon />
+          </BesideLine>
           <span>{PRIVACY_LINE}</span>
         </p>
       </div>

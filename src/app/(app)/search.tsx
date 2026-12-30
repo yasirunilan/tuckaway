@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS, TEXT_LINK } from "@/components/button";
 import { CloseIcon, ErrorIcon, SearchIcon } from "@/components/icons";
 import { BUSY_HEADING, BUSY_PARAGRAPH } from "@/lib/auth/busy-words";
@@ -429,7 +430,9 @@ function SearchView({ owner, search, slow, now, timeZone, onClear, onRetry }: Se
         ) : (
           <>
             <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-              <ErrorIcon className="mt-0.5" />
+              <BesideLine>
+                <ErrorIcon />
+              </BesideLine>
               <span>You&apos;ve been signed out. Sign in again to search.</span>
             </p>
             {/* A plain link, so the sign-in page loads as a new document. */}

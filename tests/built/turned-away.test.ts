@@ -65,7 +65,7 @@ const LINES = `
   const look = (line) => {
     if (!line) return null;
     const icon = line.querySelector("svg").getBoundingClientRect();
-    const words = line.querySelector("span").getBoundingClientRect();
+    const words = line.lastElementChild.getBoundingClientRect();
     const style = getComputedStyle(line);
     return {
       words: line.textContent,

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK } from "@/components/button";
 import { DownloadIcon, WarningIcon } from "@/components/icons";
 
@@ -18,7 +19,9 @@ export function ExportSection({ headingClassName }: { headingClassName: string }
       <div className="px-4 md:px-0">
         <p className="mt-4 text-body-sm text-muted">Download everything you&apos;ve saved: your items, your links as bookmarks, and every image, as files other apps can open.</p>
         <p className="mt-2 flex items-start gap-2 text-meta text-muted">
-          <WarningIcon className="mt-px" />
+          <BesideLine>
+            <WarningIcon />
+          </BesideLine>
           <span>The files aren&apos;t encrypted.</span>
         </p>
         {/* Not prefetched: the page counts what has been saved as soon as it opens. */}

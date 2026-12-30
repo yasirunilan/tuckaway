@@ -229,7 +229,7 @@ describe("the invitation to the Play test", () => {
     const hint = within(regions()[1]).getByText(HINT);
     expect(hint.parentElement).toBe(followed.parentElement);
     expect(followed.parentElement!.querySelector("svg")).toBeNull();
-    expect(followed.parentElement!.parentElement!.querySelector(":scope > svg")).not.toBeNull();
+    expect(followed.parentElement!.parentElement!.querySelector(":scope > span > svg")).not.toBeNull();
     expect(hint.className).not.toMatch(/(^|\s)p[lsx]?-/);
     expect(document.activeElement).toBe(playLink());
     // Everything else stays, both links included.

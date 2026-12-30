@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon } from "@/components/icons";
 import { TextField } from "@/components/text-field";
@@ -227,7 +228,9 @@ function AnswerLine({ answer }: { answer: RefusedAnswer }) {
   const Icon = { notice: ClockIcon, info: InfoIcon, refusal: ErrorIcon }[answer.kind];
   return (
     <p data-fade-in className={`mt-2 flex items-start gap-2 text-label ${look}`}>
-      <Icon className="mt-0.5" />
+      <BesideLine>
+        <Icon />
+      </BesideLine>
       <span className="min-w-0 wrap-break-word">{answer.text}</span>
     </p>
   );

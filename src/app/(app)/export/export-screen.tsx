@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { BUTTON_LINK, Button } from "@/components/button";
 import {
   BookmarkIcon,
@@ -894,7 +895,9 @@ function Spinner({ size: iconSize = 20 }: { size?: 16 | 20 }) {
 function NotEncrypted({ children }: { children: ReactNode }) {
   return (
     <p className="mt-5 flex items-start gap-2 text-body-sm font-medium text-foreground">
-      <WarningIcon size={20} className="mt-px" />
+      <BesideLine>
+        <WarningIcon size={20} />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -924,9 +927,9 @@ export function ExportIntro({ counting = false, headingRef, children }: { counti
         {counting ? (
           <>
             <p className="flex items-start gap-2 text-label text-pending">
-              <span className="mt-px">
+              <BesideLine>
                 <Spinner size={16} />
-              </span>
+              </BesideLine>
               <span>Counting what you&apos;ve saved…</span>
             </p>
             <div aria-hidden="true" className="mt-6 h-[52px] rounded-control bg-sunken md:w-48" />
@@ -1141,7 +1144,9 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
         // The image allowance is reached (USE-166): the weekly limit's layout and button, with its own words.
         <>
           <div className="mt-4 flex items-start gap-2">
-            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <BesideLine text="label">
+              <PauseCircleIcon size={20} className="text-pending" />
+            </BesideLine>
             <div>
               <p className="text-label font-medium text-pending">{held.line1}</p>
               <p className="mt-1 text-meta text-muted">{exportReachedNotice(budget.budgetBytes, allowanceTime(budget.resetsAt, now)).line2}</p>
@@ -1157,7 +1162,9 @@ export function PlanReady({ plan, onStart, now }: { plan: ExportPlan; onStart(wi
       ) : (
         <>
           <div className="mt-4 flex items-start gap-2">
-            <PauseCircleIcon size={20} className="mt-px text-pending" />
+            <BesideLine text="label">
+              <PauseCircleIcon size={20} className="text-pending" />
+            </BesideLine>
             <div>
               <p className="text-label font-medium text-pending">
                 {limitLine(plan)}

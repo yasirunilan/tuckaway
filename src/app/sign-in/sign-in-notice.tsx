@@ -1,3 +1,4 @@
+import { BesideLine } from "@/components/beside-line";
 import { CheckCircleIcon, ErrorIcon, InfoIcon } from "@/components/icons";
 import type { SignInNotice } from "@/lib/auth/ended-marker";
 import { GOOGLE_NOTICES } from "@/lib/auth/google";
@@ -62,7 +63,9 @@ export function SignInNoticeLine({ notice, signUps = false }: { notice: SignInNo
   const Icon = icon === "done" ? CheckCircleIcon : error ? ErrorIcon : InfoIcon;
   return (
     <div data-fade-in className={error ? "mt-6 flex items-start gap-2 text-danger" : "mt-6 flex items-start gap-2"}>
-      <Icon className="mt-0.5" />
+      <BesideLine text="label">
+        <Icon />
+      </BesideLine>
       <div>
         <p className="text-label font-medium">{first}</p>
         {second === null ? null : <p className="text-meta text-muted">{second}</p>}

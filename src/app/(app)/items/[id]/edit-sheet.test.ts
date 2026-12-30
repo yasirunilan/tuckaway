@@ -100,7 +100,7 @@ describe("Edit title and tags, on the item page", () => {
 
   it("is a text button named by its words, with a pencil, and draws nothing of the sheet until pressed", () => {
     const html = control(detail());
-    expect(html).toMatch(/^<button type="button" class="[^"]*text-accent[^"]*"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg><span>Edit title and tags<\/span><\/button><dialog/);
+    expect(html).toMatch(/^<button type="button" class="[^"]*text-accent[^"]*"><span class="flex min-h-\[1lh\] shrink-0 items-center"><svg[^>]*aria-hidden="true"[^>]*>.*<\/svg><\/span><span>Edit title and tags<\/span><\/button><dialog/);
     expect(html).not.toContain("Save");
   });
 

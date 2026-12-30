@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, TrashIcon } from "@/components/icons";
 import { KeptMessage } from "@/components/kept-message";
@@ -61,7 +62,9 @@ const BUSY = "aria-disabled:bg-disabled aria-disabled:text-muted";
 function ErrorLine({ children }: { children: ReactNode }) {
   return (
     <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-      <ErrorIcon className="mt-0.5" />
+      <BesideLine>
+        <ErrorIcon />
+      </BesideLine>
       <span>{children}</span>
     </p>
   );
@@ -352,13 +355,17 @@ export function DeleteSheet({ item, owner, backups, open, waitingRef, onCancel, 
             </p>
             {shown.item.status === "pending" ? (
               <p id={ids.pending} className="mt-2 flex items-start gap-2 text-meta text-muted">
-                <ClockIcon className="mt-px" />
+                <BesideLine>
+                  <ClockIcon />
+                </BesideLine>
                 <span>{DELETE_PENDING_LINE}</span>
               </p>
             ) : null}
             {shown.item.skipAi ? null : (
               <p id={ids.provider} className="mt-2 flex items-start gap-2 text-meta text-muted">
-                <InfoIcon className="mt-px" />
+                <BesideLine>
+                  <InfoIcon />
+                </BesideLine>
                 <span>{DELETE_PROVIDER_LINE}</span>
               </p>
             )}

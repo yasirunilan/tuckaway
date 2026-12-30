@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, TEXT_LINK } from "@/components/button";
 import { ClockIcon, KeyIcon, PhoneIcon, UploadIcon } from "@/components/icons";
 import { KeptMessage } from "@/components/kept-message";
@@ -298,11 +299,15 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
             </p>
             <div className="mt-3 space-y-2 text-meta text-muted">
               <p id={ids.when} className="flex items-start gap-2">
-                <ClockIcon className="mt-px" />
+                <BesideLine>
+                  <ClockIcon />
+                </BesideLine>
                 <span>{WHEN_LINE}</span>
               </p>
               <div className="flex items-start gap-2">
-                <KeyIcon className="mt-px" />
+                <BesideLine>
+                  <KeyIcon />
+                </BesideLine>
                 <div>
                   <p id={ids.tokens}>{tokens.text}</p>
                   {/* A button, not a link: the page behind a modal cannot be reached until the sheet closes. */}
@@ -316,13 +321,17 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
               {/* Read when the sheet opens: it matters most to someone who has lost the phone that holds the app. */}
               {shown.authenticator === "on" ? (
                 <p id={ids.authenticator} className="flex items-start gap-2">
-                  <PhoneIcon className="mt-px" />
+                  <BesideLine>
+                    <PhoneIcon />
+                  </BesideLine>
                   <span>{AUTHENTICATOR_LINE}</span>
                 </p>
               ) : null}
               {shown.importOnDevice ? (
                 <p id={ids.importing} className="flex items-start gap-2">
-                  <UploadIcon className="mt-px" />
+                  <BesideLine>
+                    <UploadIcon />
+                  </BesideLine>
                   <span>{IMPORT_LINE}</span>
                 </p>
               ) : null}

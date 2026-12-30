@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
+import { BesideLine } from "@/components/beside-line";
 import { Button, FOCUS, PRESS_FILLED, TEXT_LINK } from "@/components/button";
 import { ClockIcon, ErrorIcon, InfoIcon, PauseCircleIcon, PlusIcon } from "@/components/icons";
 import { KeptMessage } from "@/components/kept-message";
@@ -348,7 +349,9 @@ function SheetMessageLines({ message }: { message: SheetMessage }) {
     <>
       {message.look === "busy" ? (
         <p data-fade-in className="flex items-start gap-2 text-label text-pending">
-          <ClockIcon className="mt-0.5" />
+          <BesideLine>
+            <ClockIcon />
+          </BesideLine>
           {/* The draft lives only in this page's memory, so the words say so: "screen" on a phone, "tab" from 768px. */}
           <span>
             Couldn&apos;t save. <span className="md:hidden">{BUSY_SHEET_TEXT.screen}</span>
@@ -357,12 +360,14 @@ function SheetMessageLines({ message }: { message: SheetMessage }) {
         </p>
       ) : message.look === "error" ? (
         <p data-fade-in className="flex items-start gap-2 text-label text-danger">
-          <ErrorIcon className="mt-0.5" />
+          <BesideLine>
+            <ErrorIcon />
+          </BesideLine>
           <span>{message.text}</span>
         </p>
       ) : (
         <p data-fade-in className="flex items-start gap-2 text-label text-foreground">
-          {message.look === "pause" ? <PauseCircleIcon className="mt-0.5 text-pending" /> : <InfoIcon className="mt-0.5" />}
+          <BesideLine>{message.look === "pause" ? <PauseCircleIcon className="text-pending" /> : <InfoIcon />}</BesideLine>
           <span>{message.text}</span>
         </p>
       )}

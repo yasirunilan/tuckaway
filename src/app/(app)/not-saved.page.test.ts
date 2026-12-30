@@ -333,7 +333,7 @@ describe("a row whose save failed", () => {
       await wait(LANDING_MS);
       expect(said()).toBe("Not saved. Tuckaway is busy right now. Wait a minute, then try again.");
       // The clock, in the pending colour, beside "Not saved" in the text colour: never red.
-      const status = within(row).getByText("Not saved");
+      const status = within(row).getByText("Not saved").parentElement!;
       expect(status.className).toContain("text-foreground");
       expect(status.querySelector("svg")?.getAttribute("class")).toContain("text-pending");
       expect(row.innerHTML).not.toContain("text-danger");

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { CHECK_WAITING_MESSAGE } from "@/lib/auth/check-answers";
 import { createSecurityCheck, NO_CHECK, type BotAction, type SecurityCheck, type Taken } from "@/lib/auth/security-check";
 
+import { BesideLine } from "./beside-line";
 import { InfoIcon } from "./icons";
 
 // The security check's slot (USE-103; docs/DESIGN.md, "Security check
@@ -61,7 +62,9 @@ function SecurityCheckSlot({ check, className }: { check: SecurityCheck; classNa
       <div role="status">
         {waiting && showing ? (
           <p data-fade-in className="mt-2 flex items-start gap-2 text-label text-foreground">
-            <InfoIcon className="mt-0.5" />
+            <BesideLine>
+              <InfoIcon />
+            </BesideLine>
             <span>{CHECK_WAITING_MESSAGE}</span>
           </p>
         ) : null}

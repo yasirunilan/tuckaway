@@ -44,7 +44,7 @@ const html = (state: Done) => renderToStaticMarkup(createElement(DoneSummary, { 
 const labels = (markup: string) => [...markup.matchAll(/<dt class="[^"]*">([^<]*)<\/dt>/g)].map((match) => match[1]);
 /** A line under the rows: the 16px error icon, an 8px gap, `meta` and `muted`, `space` below what is above it. */
 const line = (space: "mt-2" | "mt-3") =>
-  new RegExp(`<p data-fade-in="true" class="flex items-start gap-2 text-meta text-muted ${space}"><span class="mt-px"><svg width="16" height="16"[^>]*><circle cx="10" cy="10" r="7.25"></circle><path d="M10 6.5v4"></path>`);
+  new RegExp(`<p data-fade-in="true" class="flex items-start gap-2 text-meta text-muted ${space}"><span class="flex min-h-\\[1lh\\] shrink-0 items-center"><svg width="16" height="16"[^>]*><circle cx="10" cy="10" r="7.25"></circle><path d="M10 6.5v4"></path>`);
 
 const SEVERAL = "2 items can&#x27;t be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for them. In items.json they&#x27;re marked as unreadable.";
 const ONE = "1 item can&#x27;t be shown in Tuckaway, so the export has no link, note, title, summary, tags or read text for it. In items.json it&#x27;s marked as unreadable.";

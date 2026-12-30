@@ -1,3 +1,4 @@
+import { BesideLine } from "@/components/beside-line";
 import { InfoIcon } from "@/components/icons";
 
 // One line for the shared review account (USE-110, docs/DESIGN.md "Review
@@ -10,7 +11,9 @@ import { InfoIcon } from "@/components/icons";
 export function ReviewAccountLine({ text, className = "" }: { text: string; className?: string }) {
   return (
     <p className={`flex items-start gap-2 text-body-sm ${className}`}>
-      <InfoIcon className="mt-1" />
+      <BesideLine>
+        <InfoIcon />
+      </BesideLine>
       <span>{text}</span>
     </p>
   );
