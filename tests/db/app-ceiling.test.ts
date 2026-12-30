@@ -9,7 +9,7 @@ import { createRunState, processJob } from "@/lib/worker/enrich";
 import { createQueue, type ClaimedJob, type Queue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
-import { admin, anon, blockedBy, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createUserWithData, deleteUser, parkQueuedJobs, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { deleteNotes, getJob, getJobForItem, itemStatus, NOTES_ONLY } from "./queue-helpers";
 
 // USE-100: the whole app's daily AI ceiling, in the database.
@@ -614,14 +614,11 @@ describe("the admission's one read, while another job ends", () => {
 
       let verdict: Promise<string> | undefined;
       await side.begin(async (tx) => {
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
         await tx`lock table public.jobs in access exclusive mode`;
         verdict = side`select public.ai_admit_job(${mine.userId}, ${mine.jobId}, ${mine.lockToken}, 0, 0, 0, 1, 1, 1, 1000, ${ceiling}, ${reserve}) as v`.then((rows) => rows[0].v as string);
-        // Wait until the admission is waiting on the lock.
-        for (let tries = 0; tries < 100; tries++) {
-          const [row] = await side`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%ai_admit_job%' and pid <> pg_backend_pid()`;
-          if (row.n > 0) break;
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        // Until the admission is waiting on the lock.
+        await waiterOf(side, pid, verdict, "postgres");
         // Bob's job ends, its spend written with it.
         await tx`insert into public.usage as u (user_id, day, ai_input_tokens) values (${b.id}, (now() at time zone 'utc')::date, ${0.2 * DOLLAR})
                  on conflict (user_id, day) do update set ai_input_tokens = u.ai_input_tokens + excluded.ai_input_tokens`;

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "v
 import { createQueue } from "@/lib/worker/queue";
 
 import { seededRandom } from "../fixtures/word-cases";
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 
 // Each account's image allowance per billing cycle (USE-166, decision 145,
 // threat 240): what counts against it (the image route's sent units and the
@@ -671,32 +671,35 @@ describe("a read counted while its account is deleted", () => {
   // Both clients send a query only once it is awaited; this sends it now.
   const send = <T,>(query: PromiseLike<T>): Promise<T> => Promise.resolve(query);
 
+  /** `lock` in a transaction kept open until `release` is called, which resolves once it has ended. Resolves once `lock` has run, with the transaction's process id. */
+  async function hold(lock: (tx: postgres.TransactionSql) => Promise<unknown>) {
+    let go!: () => void;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    let held!: (pid: number) => void;
+    const ready = new Promise<number>((resolve) => (held = resolve));
+    const done = sql.begin(async (tx) => {
+      const [{ pid }] = await tx`select pg_backend_pid() as pid`;
+      await lock(tx);
+      held(pid as number);
+      await gate;
+    });
+    return { pid: await Promise.race([ready, done.then(() => 0)]), release: () => (go(), done) };
+  }
+
   async function both(first: "count" | "delete") {
     const c = await signedIn(`allowance-lock-${first}`);
     await countRead(c.id, 1000);
     const before = await counted();
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
-    const started = Date.now();
-    const holder = sql.begin(async (tx) => {
-      if (first === "count") await tx`select public.count_file_read(${c.id}::uuid, 1000)`;
-      else await tx`select private.delete_account_now(${c.id}::uuid)`;
-      await gate;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const other = first === "count" ? send(sql`select private.delete_account_now(${c.id}::uuid)`) : send(countRead(c.id, 1000));
-    let settled = false;
-    void other.then(
-      () => (settled = true),
-      () => (settled = true),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    // It waits for the first, which still holds what it took.
-    expect(settled).toBe(false);
-    release();
-    const [, answer] = await Promise.all([holder, other]);
-    expect(Date.now() - started).toBeLessThan(2000);
-    if (first === "delete") expect((answer as { error: unknown }).error).toBeNull();
+    const holder = await hold((tx) => (first === "count" ? tx`select public.count_file_read(${c.id}::uuid, 1000)` : tx`select private.delete_account_now(${c.id}::uuid)`));
+    try {
+      const other = first === "count" ? send(sql`select private.delete_account_now(${c.id}::uuid)`) : send(countRead(c.id, 1000));
+      // It waits for the first, which still holds what it took.
+      await waiterOf(sql, holder.pid, other, first === "count" ? "postgres" : "authenticator");
+      const [, answer] = await Promise.all([holder.release(), other]);
+      if (first === "delete") expect((answer as { error: unknown }).error).toBeNull();
+    } finally {
+      await holder.release();
+    }
     expect(await row(c)).toBeNull();
     // The read is in the shared count, whichever came first.
     expect(await counted()).toBe(before + 1000);
@@ -704,28 +707,25 @@ describe("a read counted while its account is deleted", () => {
 
   it("takes the account's row before the capacity row", async () => {
     await countRead(a.id, 1);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => (release = resolve));
     // The capacity row held, as check_capacity or a deletion's trigger holds it.
-    const holder = sql.begin(async (tx) => {
-      await tx`select 1 from private.capacity for update`;
-      await gate;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const reading = send(countRead(a.id, 1));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    // The read waits for capacity while it holds A's row: in the other order it would hold nothing yet.
-    const taken = await sql
-      .begin(async (tx) => {
-        await tx`set local lock_timeout = '200ms'`;
-        await tx`select 1 from private.request_counts where user_id = ${a.id} and kind = 'image' for update`;
-        return "free";
-      })
-      .catch((error: { code?: string }) => (error.code === "55P03" ? "held" : Promise.reject(error)));
-    release();
-    await holder;
-    expect((await reading).error).toBeNull();
-    expect(taken).toBe("held");
+    const holder = await hold((tx) => tx`select 1 from private.capacity for update`);
+    try {
+      const reading = send(countRead(a.id, 1));
+      await waiterOf(sql, holder.pid, reading, "authenticator");
+      // The read waits for capacity while it holds A's row: in the other order it would hold nothing yet.
+      const taken = await sql
+        .begin(async (tx) => {
+          await tx`set local lock_timeout = '200ms'`;
+          await tx`select 1 from private.request_counts where user_id = ${a.id} and kind = 'image' for update`;
+          return "free";
+        })
+        .catch((error: { code?: string }) => (error.code === "55P03" ? "held" : Promise.reject(error)));
+      await holder.release();
+      expect((await reading).error).toBeNull();
+      expect(taken).toBe("held");
+    } finally {
+      await holder.release();
+    }
   });
 
   it("finishes both when the count comes first", async () => {

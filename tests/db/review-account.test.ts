@@ -717,7 +717,7 @@ describe("a mark and an authenticator app at the same moment (USE-228)", () => {
   /** A call's answer, or its error's code and message: the mark's refusals are known by their words. */
   const answerOf = (run: Promise<string>) => run.catch((error: { code?: string; message?: string }) => `error:${error.code ?? "unknown"}:${error.message ?? ""}`);
 
-  /** The answer, or "no answer in N s": a call that answers in time never waited for a lock timeout (20 s). */
+  /** The answer, or "no answer in N s": a call that answers in time never waited for a lock timeout (20 s), so any time below that can't pass wrongly. */
   const within = (ms: number, answer: Promise<string>) =>
     Promise.race([answer, new Promise<string>((resolve) => setTimeout(() => resolve(`no answer in ${ms / 1000} s`), ms))]);
 

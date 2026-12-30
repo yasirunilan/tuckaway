@@ -748,6 +748,7 @@ describe("the folders of deleted accounts", () => {
         })
         .catch((error: unknown) => error);
       await read;
+      // A deletion that waited for the reads can't end while they are open, so this can't pass wrongly; one that doesn't wait takes far less than 10 s.
       const timedOut = Symbol("timed out");
       const outcome = await Promise.race([deleteAccount(id, { keepFiles: true }), new Promise((resolve) => setTimeout(resolve, 10_000, timedOut))]);
       release();

@@ -12,7 +12,7 @@ import { createQueue } from "@/lib/worker/queue";
 
 import { TABLES_IT_REACHES } from "../remove-authenticator";
 import { linkGoogle, returnSteps, serviceRole, startGoogle, swapFindsAccount, WORKSPACE, type GoogleAccount } from "./google-return";
-import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, blockedBy, createAccount, createUserWithData, deleteAccount, parkQueuedJobs, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { completeArgs, completeIn, SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
 import { totp } from "./totp";
 
@@ -643,15 +643,18 @@ const outcome = (run: Promise<string>) => run.catch((error: { code?: string }) =
 
 /**
  * Open a transaction on `conn`, run `lock` in it, and keep it open until
- * `commit` is called. Resolves once `lock` has run.
+ * `commit` is called. Resolves once `lock` has run, with the transaction's
+ * process id.
  */
 async function holdOpen(conn: postgres.Sql, lock: (tx: postgres.TransactionSql) => Promise<string>) {
   let commit!: () => void;
   const gate = new Promise<void>((resolve) => (commit = resolve));
   let held!: (value: string) => void;
   const ready = new Promise<string>((resolve) => (held = resolve));
+  let pid = 0;
   const done = outcome(
     conn.begin(async (tx) => {
+      [{ pid }] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
       const value = await lock(tx);
       held(value);
       await gate;
@@ -659,7 +662,7 @@ async function holdOpen(conn: postgres.Sql, lock: (tx: postgres.TransactionSql) 
     }),
   );
   const value = await Promise.race([ready, done]);
-  return { value, commit: () => (commit(), done) };
+  return { value, pid, commit: () => (commit(), done) };
 }
 
 /** As deleteAs, inside a transaction held open. */
@@ -712,22 +715,49 @@ describe("deleting while the worker works on the account (threat 92)", () => {
   it.each(WORKER_CALLS.map((call) => [call.name, call] as const))("%s first: the deletion waits for it, then deletes everything", async (_name, call) => {
     const r = await newRacer(call);
     const held = await holdOpen(other, (tx) => call.run(tx, r));
-    expect(held.value).not.toMatch(/^error:/);
-    const deleting = outcome(deleteAs(sql, r.claims));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(await held.commit()).not.toMatch(/^error:/);
-    expect(await deleting).toBe("deleted");
+    try {
+      expect(held.value).not.toMatch(/^error:/);
+      const deleting = await startOn(sql, (tx) => deleteIn(tx, r.claims));
+      await blockedBy(third, deleting.pid, held.pid, deleting.answer, { what: "the deletion" });
+      expect(await held.commit()).not.toMatch(/^error:/);
+      expect(await deleting.answer).toBe("deleted");
+    } finally {
+      await held.commit();
+    }
     expect(await leftOf(r.id)).toEqual({});
   });
 
-  it.each(WORKER_CALLS.map((call) => [call.name, call] as const))("%s after: it waits for the deletion, then finds nothing or fails its foreign key", async (_name, call) => {
-    const r = await newRacer(call);
+  it.each(WORKER_CALLS.filter((call) => call.name !== "claim_jobs").map((call) => [call.name, call] as const))(
+    "%s after: it waits for the deletion, then finds nothing or fails its foreign key",
+    async (_name, call) => {
+      const r = await newRacer(call);
+      const held = await holdOpen(other, (tx) => deleteIn(tx, r.claims));
+      try {
+        expect(held.value).toBe("deleted");
+        const late = await startOn(sql, (tx) => call.run(tx, r));
+        await blockedBy(third, late.pid, held.pid, late.answer, { what: call.name });
+        expect(await held.commit()).toBe("deleted");
+        expect(await late.answer).toMatch(/^(stale|gone|recorded|keys:0|unauthorized|changed|error:23503)$/);
+      } finally {
+        await held.commit();
+      }
+      expect(await leftOf(r.id)).toEqual({});
+    },
+  );
+
+  it("claim_jobs after: it passes over the rows the deletion holds without waiting, and claims nothing", async () => {
+    const claim = WORKER_CALLS[0];
+    const r = await newRacer(claim);
     const held = await holdOpen(other, (tx) => deleteIn(tx, r.claims));
-    expect(held.value).toBe("deleted");
-    const late = outcome(sql.begin((tx) => call.run(tx, r)));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(await held.commit()).toBe("deleted");
-    expect(await late).toMatch(/^(claimed:0|stale|gone|recorded|keys:0|unauthorized|changed|error:23503)$/);
+    try {
+      expect(held.value).toBe("deleted");
+      // Answered before the deletion commits.
+      const late = outcome(sql.begin((tx) => claim.run(tx, r)));
+      expect(await answerWithoutWaitingFor(third, held.pid, late, "the claim")).toBe("claimed:0");
+      expect(await held.commit()).toBe("deleted");
+    } finally {
+      await held.commit();
+    }
     expect(await leftOf(r.id)).toEqual({});
   });
 
@@ -743,13 +773,19 @@ describe("deleting while the worker works on the account (threat 92)", () => {
       await tx`select 1 from public.usage where user_id = ${r.id} for update`;
       return "held";
     });
-    const deleting = outcome(deleteAs(sql, r.claims));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    const admitting = outcome(third.begin((tx) => WORKER_CALLS.find((call) => call.name === "ai_admit_job")!.run(tx, r)));
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    await usage.commit();
-    expect(await deleting).toBe("deleted");
-    expect(await admitting).toMatch(/^(stale|error:23503)$/);
+    try {
+      const deleting = await startOn(sql, (tx) => deleteIn(tx, r.claims));
+      // At the usage row it holds the jobs, which it takes first.
+      await blockedBy(fourth, deleting.pid, usage.pid, deleting.answer, { what: "the deletion" });
+      const admitting = await startOn(third, (tx) => WORKER_CALLS.find((call) => call.name === "ai_admit_job")!.run(tx, r));
+      // Any lock of the deletion's: without the admission lock it waits for the job, and the two then deadlock.
+      await blockedBy(fourth, admitting.pid, deleting.pid, admitting.answer, { what: "the admission" });
+      await usage.commit();
+      expect(await deleting.answer).toBe("deleted");
+      expect(await admitting.answer).toMatch(/^(stale|error:23503)$/);
+    } finally {
+      await usage.commit();
+    }
     expect(await leftOf(r.id)).toEqual({});
   });
 
@@ -1293,8 +1329,9 @@ async function swapToken(tx: postgres.TransactionSql, a: LogAccount, t: Token): 
  * pg_stat_database's deadlock count for this database, once it has held still
  * for 11 s. A backend reports its count when a transaction ends, at most once
  * a second, and an idle one within 10 s, so a deadlock just before the call is
- * in it by then, whichever side Postgres aborted. Database test files run one
- * at a time, so only this file moves it.
+ * in it by then, whichever side Postgres aborted. Those are Postgres's own
+ * times, so a slow machine needs no longer. Database test files run one at a
+ * time, so only this file moves it.
  */
 async function settledDeadlocks(): Promise<number> {
   let seen = -1;
@@ -2486,6 +2523,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
         while (watching) {
           const rows = await third`select pid from pg_stat_activity where ${stopping.pid}::int = any(pg_blocking_pids(pid))`;
           for (const row of rows) waited.add(row.pid as number);
+          // Only how often it looks: a call that waited in between can't give its answer below either, as nothing lets go while they run.
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       })();
@@ -2509,7 +2547,7 @@ describe("a deletion makes the rows it locks, and stopping an account takes the 
         }),
         setting: await quick(firstSettingChange(b)),
         renewal: await within(
-          2_000,
+          10_000,
           bDevice.auth.refreshSession().then(({ error }) => (error ? `error:${error.status ?? "none"}:${error.code ?? "none"}` : "renewed")),
         ),
       };
@@ -2581,7 +2619,11 @@ const verifyAnswer = (a: AppAccount, code = totp(a.key)) =>
     (error: Error) => `threw:${error.name}`,
   );
 
-/** The answer, or "no answer in N s": a call that answers in time never waited for a lock timeout (20 s). */
+/**
+ * The answer, or "no answer in N s": a call that answers in time never
+ * waited for a lock timeout (20 s). So any time below 20 s can't pass
+ * wrongly, and it is 10 s everywhere, so that a slow machine doesn't fail it.
+ */
 const within = (ms: number, answer: Promise<string>) =>
   Promise.race([answer, new Promise<string>((resolve) => setTimeout(() => resolve(`no answer in ${ms / 1000} s`), ms))]);
 
@@ -3484,8 +3526,7 @@ describe("the owner's removal by address takes every row first, without waiting 
       expect(t.first).toBe("removed");
       const verifying = verifyAnswer(s);
       await waiterOf(third, t.pid, verifying, "supabase_auth_admin");
-      // Inside the service's 10 s request limit.
-      expect(await within(5_000, t.finish())).toBe("committed");
+      expect(await within(10_000, t.finish())).toBe("committed");
       expect(await verifying).not.toBe("verified");
     } finally {
       await t.finish();
@@ -3506,9 +3547,9 @@ describe("the owner's removal by address takes every row first, without waiting 
     const t = await holdSteps(other, removalStep(x.email), async () => "committed");
     try {
       expect(t.first).toBe("removed");
-      expect(await within(3_000, verifyAnswer(ySignIn))).toBe("verified");
-      expect(await within(3_000, unenrollAnswer(w))).toBe("removed");
-      expect(await within(3_000, answered(y.client.auth.refreshSession()))).toBe("session");
+      expect(await within(10_000, verifyAnswer(ySignIn))).toBe("verified");
+      expect(await within(10_000, unenrollAnswer(w))).toBe("removed");
+      expect(await within(10_000, answered(y.client.auth.refreshSession()))).toBe("session");
       expect(await t.finish()).toBe("committed");
     } finally {
       await t.finish();
@@ -3529,6 +3570,7 @@ describe("the owner's removal by address takes every row first, without waiting 
       // A removal that met the code's rows failed at once and changed nothing: the owner runs it again, as the README says.
       let removal = first.answer;
       for (let again = 0; again < 5 && removal.startsWith("error:55P03:"); again += 1) {
+        // Only a margin: the code's confirmation has answered by now, so its rows are free.
         await new Promise((resolve) => setTimeout(resolve, 200));
         removal = (await removeByAddress(other, r.email)).answer;
       }

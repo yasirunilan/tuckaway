@@ -10,7 +10,7 @@ import { DEFAULT_REQUEST_LIMITS } from "@/lib/limits/requests";
 import { createQueue, type CapacityCheckArgs } from "@/lib/worker/queue";
 
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
-import { admin, anon, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, PNG, signInWithCode, type TestUser } from "./helpers";
 import { storeSealedImage } from "./sealed-files";
 
 // Sign-ups that close by themselves before a free limit runs out (USE-108,
@@ -593,18 +593,12 @@ describe("the egress estimate", () => {
     ]);
   });
 
-  it("never holds an upload up: the capacity row locked in another session, an upload still finishes in under 2 seconds", async () => {
-    let took = Infinity;
-    let stored: { path: string } | undefined;
-    await sql.begin(async (tx) => {
-      await tx`select 1 from private.capacity for update`;
-      const started = Date.now();
-      stored = await Promise.race([storeImage(a, 100_000), new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2_500))]);
-      took = Date.now() - started;
+  it("never holds an upload up: the capacity row locked in another session, an upload still finishes, and never waits for it", async () => {
+    const stored = await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`select pg_backend_pid() as pid from private.capacity for update`;
+      return answerWithoutWaitingFor(sql, pid, storeImage(a, 100_000), "the upload");
     });
-    expect(stored).toBeDefined();
-    expect(took).toBeLessThan(2_000);
-    expect((await a.client.storage.from("items").remove([stored!.path])).error).toBeNull();
+    expect((await a.client.storage.from("items").remove([stored.path])).error).toBeNull();
   });
 
   it("holds the image limit's day within the units the estimate counts", async () => {

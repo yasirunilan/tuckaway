@@ -7,7 +7,7 @@ import { openAccountKey, type AccountKey } from "@/lib/crypto";
 import { headWords, ownWords, textWords } from "@/lib/search/fingerprints";
 import { TOKENIZER_VERSION } from "@/lib/search/words";
 
-import { admin, anon, createAccount, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedContent, sealedItem, signInWithCode, withImageReadKey, type TestUser } from "./helpers";
+import { admin, anon, blockedBy, createAccount, createUserWithData, deleteUser, keyOf, parkQueuedJobs, PNG, sealedContent, sealedItem, signInWithCode, withImageReadKey, type TestUser } from "./helpers";
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
 import { foundByWords } from "./opened";
 import { SEALED_SHAPE, tokenSaveArgs } from "./queue-helpers";
@@ -481,24 +481,25 @@ describe("a deleted id cannot be saved again", () => {
     try {
       let commit!: () => void;
       const gate = new Promise<void>((resolve) => (commit = resolve));
-      let held!: () => void;
-      const ready = new Promise<void>((resolve) => (held = resolve));
+      let held!: (pid: number) => void;
+      const ready = new Promise<number>((resolve) => (held = resolve));
+      const [{ pid: waiter }] = await second`select pg_backend_pid() as pid`;
       const deleting = first.begin(async (tx) => {
+        const [{ pid }] = await tx`select pg_backend_pid() as pid`;
         // The owner's session, as the database API sets it.
         await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: a.id, role: "authenticated" })}, true)`;
         const [row] = await tx`select public.delete_item(${id}) as answer`;
-        held();
+        held(pid);
         await gate;
         return row.answer;
       });
-      await ready;
+      const holder = await ready;
       const inserting = second`insert into public.items (id, user_id, kind, user_note_sealed) values (${id}, ${a.id}, 'note', ${SEALED_SHAPE})`.then(
         () => "inserted",
         (error: { code?: string }) => `error:${error.code}`,
       );
       // The insert is waiting on the id now.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      commit();
+      await blockedBy(sql, waiter, holder, inserting, { what: "the insert" }).finally(commit);
       expect(await deleting).toBe("deleted");
       expect(await inserting).toBe("error:23505");
       expect(await traces(id)).toEqual(GONE);

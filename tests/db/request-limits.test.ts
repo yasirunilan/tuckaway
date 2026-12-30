@@ -5,7 +5,7 @@ import postgres from "postgres";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it, vi } from "vitest";
 
 import { cookieHeader, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs } from "./helpers";
+import { admin, anon, createUserWithData, deleteUser, parkQueuedJobs, waiterOf } from "./helpers";
 
 // Each account's requests a minute and a day (USE-116, threats 94 and 207):
 // the count in the database, its function for signed-in requests and its
@@ -184,23 +184,20 @@ describe("take_request: one signed-in account's count", () => {
     await take(a, "search", 1000, 1000);
     await take(b, "search", 1000, 1000);
     let aDone = false;
-    let aCall: PromiseLike<unknown> = Promise.resolve();
-    const timed = await sql.begin(async (tx) => {
+    let aCall: Promise<unknown> = Promise.resolve();
+    const whileHeld = await sql.begin(async (tx) => {
+      const [{ pid }] = await tx`select pg_backend_pid() as pid`;
       // A's row is locked, as by a request of A's that has not finished.
       await tx`select 1 from private.request_counts where user_id = ${a.id} and kind = 'search' for update`;
-      aCall = take(a, "search", 1000, 1000).then(() => (aDone = true));
-      const started = performance.now();
+      aCall = Promise.resolve(take(a, "search", 1000, 1000).then(() => (aDone = true)));
+      // Without this the test would pass if the lock held nothing up.
+      await waiterOf(sql, pid, aCall, "authenticator");
+      // B is answered while A's row is still held.
       const answer = await take(b, "search", 1000, 1000);
-      const ms = performance.now() - started;
-      // Give A's request time to finish if it could: it cannot while the row is held.
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      return { answer: answer.data, ms, aDoneWhileHeld: aDone };
+      return { answer: answer.data, aDone };
     });
     await aCall;
-    expect(timed.answer).toEqual({ allowed: true, retry_after_seconds: 0 });
-    expect(timed.ms).toBeLessThan(1000);
-    // Without this the test would pass if the lock held nothing up.
-    expect(timed.aDoneWhileHeld).toBe(false);
+    expect(whileHeld).toEqual({ answer: { allowed: true, retry_after_seconds: 0 }, aDone: false });
     expect(aDone).toBe(true);
   });
 

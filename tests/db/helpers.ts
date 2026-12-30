@@ -309,3 +309,29 @@ export async function waiterOf(watcher: postgres.Sql, holder: number, answer: Pr
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
+
+/**
+ * The answer of a call that must never wait for the backend `holder`:
+ * resolves with it, and fails the moment any backend waits for a lock
+ * `holder` holds. Asked every 25 ms on `watcher`, a connection neither of the
+ * two holds. The answer alone can't tell: a call that waited can still give
+ * it once its own lock_timeout runs out. Whether it waited is read from the
+ * database, not from a clock, so a slow machine can't fail it and a wait of
+ * any length can't pass. The 15 s only bounds a call that never answers.
+ * `what` names the call in the messages.
+ */
+export async function answerWithoutWaitingFor<T>(watcher: postgres.Sql, holder: number, answer: Promise<T>, what = "the call"): Promise<T> {
+  let ended = false;
+  void answer.then(
+    () => (ended = true),
+    () => (ended = true),
+  );
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    if (ended) return answer;
+    const [row] = await watcher`select exists (select 1 from pg_stat_activity where ${holder}::int = any(pg_blocking_pids(pid))) as blocked`;
+    if (row.blocked) throw new Error(`${what} waited for the held lock`);
+    if (Date.now() > deadline) throw new Error(`${what} neither answered nor waited for the held lock`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

@@ -34,7 +34,11 @@ export async function waitForMail(address: string, atLeast = 1, timeoutMs = 10_0
   }
 }
 
-/** What is in the inbox for one address right now, after giving a stray message time to arrive. */
+/**
+ * What is in the inbox for one address right now, after giving a stray
+ * message time to arrive. That time is only a margin: the sign-in service
+ * hands its mail over before it answers the request that sends it.
+ */
 export async function mailAfter(address: string, waitMs: number): Promise<Mail[]> {
   await new Promise((resolve) => setTimeout(resolve, waitMs));
   return messagesTo(address);

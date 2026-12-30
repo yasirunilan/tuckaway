@@ -17,7 +17,7 @@ import { createQueue } from "@/lib/worker/queue";
 import { runWorker } from "@/lib/worker/run";
 
 import { PAGE_HEADERS, signIn, withJar, type SessionUser } from "./app-session";
-import { admin, anon, createUserWithData, deleteUser, sealedItem, type TestUser } from "./helpers";
+import { admin, anon, answerWithoutWaitingFor, createUserWithData, deleteUser, sealedItem, waiterOf, type TestUser } from "./helpers";
 import { correctAs, openedContent, openedFinalUrl } from "./opened";
 import { completeArgs } from "./queue-helpers";
 
@@ -235,7 +235,7 @@ async function expectStopped(itemId: string) {
 /** Transactions held open on the other connection and not yet let go. */
 const stillHeld: (() => Promise<unknown>)[] = [];
 
-/** Open a transaction on the other connection, run `lock` in it, and keep it open until `commit` is called. */
+/** Open a transaction on the other connection, run `lock` in it, and keep it open until `commit` is called. Resolves with its process id. */
 async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   let commit!: () => void;
   const gate = new Promise<void>((resolve) => (commit = resolve));
@@ -245,7 +245,9 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   });
   let held!: (value: T) => void;
   const ready = new Promise<T>((resolve) => (held = resolve));
+  let pid = 0;
   const done = other.begin(async (tx) => {
+    [{ pid }] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
     const value = await lock(tx);
     held(value);
     await gate;
@@ -254,6 +256,7 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
   const value = await ready;
   return {
     value,
+    pid,
     commit: async () => {
       commit();
       return done;
@@ -265,17 +268,6 @@ async function holdOpen<T>(lock: (tx: postgres.TransactionSql) => Promise<T>) {
 async function asSession(tx: postgres.TransactionSql, user: TestUser) {
   const [session] = await tx`select id from auth.sessions where user_id = ${user.id} order by created_at desc limit 1`;
   return tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: user.id, role: "authenticated", session_id: session.id, aal: "aal1" })}, true)`;
-}
-
-/** Whether the promise settles within `ms`. */
-async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let settled = false;
-  void promise.then(
-    () => (settled = true),
-    () => (settled = true),
-  );
-  await new Promise((resolve) => setTimeout(resolve, ms));
-  return settled;
 }
 
 /** The fake models, counting what they are asked, with an adapter that does not retry. */
@@ -440,7 +432,7 @@ describe("analyze_item while \"Don't analyze new items\" is on", () => {
     });
     expect(analyzing.value).toBe("queued");
     const turning = setSetting(a, true);
-    expect(await settlesWithin(turning, 500)).toBe(false);
+    await waiterOf(sql, analyzing.pid, turning, "authenticator");
     await analyzing.commit();
     await turning;
     await expectStopped(id);
@@ -453,7 +445,7 @@ describe("analyze_item while \"Don't analyze new items\" is on", () => {
     });
     // Sent once: each `then` of a query builder sends it again.
     const analyzing = Promise.resolve(a.client.rpc("analyze_item", { p_item_id: id }));
-    expect(await settlesWithin(analyzing, 500)).toBe(false);
+    await waiterOf(sql, change.pid, analyzing, "authenticator");
     await change.commit();
     expect((await analyzing).data).toBe("setting_on");
     expect(await itemRow(id)).toMatchObject({ status: "ready", skip_ai: true });
@@ -776,11 +768,10 @@ describe("cross-account: B never reaches A's item", () => {
     });
     try {
       const analyzing = Promise.resolve(b.client.rpc("analyze_item", { p_item_id: mine }));
-      expect(await settlesWithin(analyzing, 3000)).toBe(true);
-      expect((await analyzing).data).toBe("queued");
+      expect((await answerWithoutWaitingFor(sql, change.pid, analyzing, "B's analyze")).data).toBe("queued");
       // Positive case: A's own analyze does wait, and then reads the setting on.
       const waiting = Promise.resolve(a.client.rpc("analyze_item", { p_item_id: theirs }));
-      expect(await settlesWithin(waiting, 500)).toBe(false);
+      await waiterOf(sql, change.pid, waiting, "authenticator");
       await change.commit();
       expect((await waiting).data).toBe("setting_on");
     } finally {
