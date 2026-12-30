@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WRONG_CODE_MESSAGE } from "@/lib/auth/sign-in-state";
 import { NO_ROOM_AT_CODE_MESSAGE } from "@/lib/auth/sign-up-state";
 
+import { whenDrawn } from "../../../tests/focus-when-gone";
 import { CodeStep } from "./code-step";
 
 // The code step itself, on a simulated page. The sign-in and create-account
@@ -89,17 +90,19 @@ describe("the code step, while the code is checked", () => {
 
   // Every check a test starts is answered: React holds back the answers of
   // later actions while an earlier one is still on its way.
-  let check: { answer(state: object): Promise<void> } = { answer: async () => {} };
+  let check: { answer(state: object): Promise<void>; release(state: object): void } = { answer: async () => {}, release() {} };
   afterEach(async () => {
     await check.answer({});
   });
 
   /** The code step, with a check that waits until `answer` is called. */
   function draw(submitLabel: string, busyLabel: string) {
-    check = { answer: async () => {} };
+    check = { answer: async () => {}, release() {} };
     auth.verifyCode.mockImplementation(
       () =>
         new Promise((resolve) => {
+          // Outside `act`, for `whenDrawn`.
+          check.release = resolve;
           check.answer = async (state) => {
             resolve(state);
             await act(async () => void (await new Promise((done) => setTimeout(done, 0))));
@@ -119,6 +122,7 @@ describe("the code step, while the code is checked", () => {
     );
   }
 
+  type User = ReturnType<typeof userEvent.setup>;
   const field = () => screen.getByRole("textbox", { name: "10-digit code" });
 
   function expectBusy(button: HTMLElement, words: string) {
@@ -204,6 +208,31 @@ describe("the code step, while the code is checked", () => {
     await check.answer({ refusal: STOPPED });
     await user.click(button);
     expect(auth.verifyCode).toHaveBeenCalledTimes(2);
+    expectBusy(button, "Signing in…");
+  });
+
+  // USE-256: in a browser an answer can be painted, and pressed on, before
+  // React's passive effects run. `act` runs them before it returns, so the
+  // test above can't tell; here the press comes in the task that draws it.
+  it.each([
+    ["on Sign in", (user: User) => user.click(screen.getByRole("button", { name: "Sign in" }))],
+    ["of Enter in the code field", (user: User) => user.type(field(), "{Enter}")],
+  ])("checks the code again for a press %s the moment the answer shows", async (_where, press) => {
+    draw("Sign in", "Signing in…");
+    // No wait between the parts of a press, which would let the effects run.
+    const user = userEvent.setup({ delay: null });
+    await user.type(field(), "0123456789");
+    await press(user);
+    const button = screen.getByRole("button", { name: "Signing in…" });
+    const checks = await whenDrawn(
+      () => screen.queryByText(WRONG_CODE_MESSAGE) !== null,
+      () => check.release({ error: WRONG_CODE_MESSAGE }),
+      async () => {
+        await press(user);
+        return auth.verifyCode.mock.calls.map(([, form]) => (form as FormData).get("code"));
+      },
+    );
+    expect(checks).toEqual(["0123456789", "0123456789"]);
     expectBusy(button, "Signing in…");
   });
 });

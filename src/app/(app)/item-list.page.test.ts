@@ -370,6 +370,51 @@ describe("home's Show more, when its answer takes it away", () => {
   });
 });
 
+// The list can start over while a page loads, as when a link to home brings
+// newer rows. The answer then belongs to a list that is gone (USE-256).
+describe("home's Show more, when the list starts over while it loads", () => {
+  beforeEach(() => {
+    resetOpened();
+  });
+
+  it.each([
+    ["the last page", PAGE([6, 5], null)],
+    ["signed out", SIGNED_OUT],
+    ["the day's line", DAY],
+  ])("drops an answer that is %s, and moves focus neither then nor when the list next changes", async (_name, answer) => {
+    const network = server(answer);
+    const user = userEvent.setup();
+    const at = (minutes: number, initial: ItemsPage) =>
+      createElement(SaveProvider, null, createElement("main", null, createElement(ItemList, { owner: OWNER, initial, serverNow: LOADED_AT + minutes * 60_000, importBacklog: null })));
+    const view = render(at(0, pageOf([9, 8, 7], "after-7")));
+    const more = button();
+    await user.click(more);
+    expectBusy(more);
+    view.rerender(at(1, pageOf([30, 29, 28], "after-28")));
+    expect(titles()).toEqual(["Item 30", "Item 29", "Item 28"]);
+    expect(button()).toBe(more);
+    expect(more.textContent).toBe("Show more");
+    expect(document.activeElement).toBe(more);
+
+    await network.answer();
+    expect(network.asked).toEqual(["/api/items?cursor=after-7"]);
+    expect(titles()).toEqual(["Item 30", "Item 29", "Item 28"]);
+    expect(shownLines()).toEqual([]);
+    expect(button()).toBe(more);
+    expect(more.textContent).toBe("Show more");
+    expect(document.activeElement).toBe(more);
+
+    // The person goes on to the search box, and newer rows then take "Show more" away.
+    const box = screen.getByRole("textbox", { name: "Search everything you've saved" });
+    await user.click(box);
+    view.rerender(at(2, pageOf([31, 30, 29], null)));
+    await settle();
+    expect(titles()).toEqual(["Item 31", "Item 30", "Item 29"]);
+    expect(document.querySelector(LIST_BUTTON)).toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+});
+
 // A line drawn above "Try again" never leaves it under the floating Save
 // button (USE-258, docs/DESIGN.md "Save button"). happy-dom has no layout, so
 // these tests put the button on screen or below it, say whether the page keeps

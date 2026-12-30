@@ -1,6 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createElement, type ReactNode, type Ref } from "react";
+import { Activity, createElement, type ActivityProps, type ReactNode, type Ref } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BUSY_SHEET_TEXT } from "@/lib/auth/busy-words";
@@ -938,6 +938,32 @@ describe("what TalkBack speaks of a save, as the sheet closes", () => {
       expect(heard).toEqual([]);
       await wait(1);
       expect(heard).toEqual([{ words: FAILED, under: false }]);
+    });
+
+    // USE-369: a new home has its Save button, and this region, before its
+    // list, whose rows would tell the region that none of their sheets is open.
+    it.each([
+      ["keeps, hidden", true],
+      ["let go", false],
+    ])("says it on a new home whose list is still loading, after one that was left with a row's Delete sheet open and that the router %s", async (_how, kept) => {
+      const user = typist();
+      const network = server();
+      const list = createElement(ItemList, { owner: OWNER, initial: { items: [saved(2), saved(1)], nextCursor: null }, serverNow: NOW, importBacklog: null });
+      const first = (mode: "visible" | "hidden") => createElement(Activity, { mode } as ActivityProps, createElement("main", null, list, createElement(AddControl)));
+      const app = (left: ReactNode, next: ReactNode) => createElement(SaveProvider, null, left, next);
+      const view = render(app(first("visible"), null));
+      await add(user, "a made-up note");
+      await wait(3_000);
+      await user.click(rowOf("Item 2").querySelector<HTMLButtonElement>("[data-row-delete]")!);
+      expect(screen.getByRole("alertdialog")).toBeTruthy();
+
+      view.rerender(app(kept ? first("hidden") : null, createElement("main", { id: "new-home" }, createElement(AddControl))));
+      const region = document.querySelector("#new-home dialog + p[role=status]")!;
+      network.release(SERVER());
+      await wait(LANDING_MS - 1);
+      expect(region.textContent).toBe("");
+      await wait(1);
+      expect(region.textContent).toBe(FAILED);
     });
 
     it("doesn't say Saved. again when the add sheet is opened after it and closed", async () => {
