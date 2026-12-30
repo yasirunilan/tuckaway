@@ -122,9 +122,9 @@ export function pullRequestPlan(git, base, head) {
 
 /**
  * The plan for a push to main. Its pull request ran the checks its files
- * needed, and a pull request is merged only when its branch contains the
- * current main (CONTRIBUTING.md, "Merging"). If that was missed, the files on
- * main differ from the branch's, and every check runs here.
+ * needed, and when its branch contained the current main, those are the files
+ * on main now. When it did not (CONTRIBUTING.md, "Merging"), the files on main
+ * differ from the branch's, and every check runs here.
  */
 export async function pushPlan(git, sha, api, { attempts = 3, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   try {
