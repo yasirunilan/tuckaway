@@ -1,5 +1,6 @@
+import type { ItemDetail } from "@/lib/items/detail";
 import { showsSharedTitle } from "@/lib/items/shared-title";
-import { toListItem, type ListItem } from "@/lib/items/summary";
+import { toListItem, type ListItem, unreadableListItem } from "@/lib/items/summary";
 
 import type { Interpretation } from "./interpret";
 
@@ -32,4 +33,11 @@ export function savedRow(
     },
     what.kind === "image" ? previewUrl : null,
   );
+}
+
+/** The row of an item the share worker saved (USE-404), read back by its id: the page may hold nothing of the share by then. */
+export function savedItemRow(item: ItemDetail): ListItem {
+  if (item.unreadable) return unreadableListItem(item);
+  const { id, kind, status, url: sourceUrl, note, skipAi, createdAt, title, sharedTitle } = item;
+  return toListItem({ id, kind, status, sourceUrl, note, skipAi, createdAt, title, sharedTitle }, item.image?.url ?? null);
 }

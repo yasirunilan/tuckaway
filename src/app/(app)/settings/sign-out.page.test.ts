@@ -15,7 +15,7 @@ const steps = vi.hoisted((): string[] => []);
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {}, push() {}, replace() {}, prefetch() {} }) }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => steps.push(`mark ${typeof now}`) }));
 vi.mock("@/lib/import/manifest", async (original) => ({ ...(await original<typeof import("@/lib/import/manifest")>()), clearAllImportRecords: async () => void steps.push("clear") }));
-vi.mock("@/lib/share/sign-out", async (original) => ({ ...(await original<typeof import("@/lib/share/sign-out")>()), emptyKept: async (account: string | null, over: boolean) => void steps.push(`empty ${account}, ${over}`) }));
+vi.mock("@/lib/share/sign-out", async (original) => ({ ...(await original<typeof import("@/lib/share/sign-out")>()), emptyKept: async (account: string | null, why: string) => void steps.push(`empty ${account}, ${why}`) }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));
 vi.mock("@/lib/auth/actions", () => ({ signOutEverywhere: vi.fn(), signInAgain: vi.fn() }));
 vi.mock("@/lib/tokens/manage", () => ({ createToken: vi.fn(), listTokens: vi.fn(), revokeToken: vi.fn() }));
@@ -63,12 +63,12 @@ describe("Sign out", () => {
     vi.stubGlobal("ServiceWorkerRegistration", class {});
     draw(settings());
     pressSignOut();
-    expect(steps).toEqual(["mark number", "clear", `empty ${OWNER}, true`]);
+    expect(steps).toEqual(["mark number", "clear", `empty ${OWNER}, signed_out`]);
   });
 
   it("does so while the page is read too, for the account this phone remembers", () => {
     draw(createElement(SettingsLoading));
     pressSignOut();
-    expect(steps).toEqual(["mark number", "clear", "empty null, true"]);
+    expect(steps).toEqual(["mark number", "clear", "empty null, signed_out"]);
   });
 });

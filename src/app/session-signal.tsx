@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 
 import { takeSignInNotice } from "@/lib/auth/ended-marker";
-import { overIsHere, removeMarkers } from "@/lib/auth/marker-cookies";
+import { reasonHere, removeMarkers } from "@/lib/auth/marker-cookies";
 import { announceSessionChange } from "@/lib/auth/session-watch";
 import { clearAllImportRecords } from "@/lib/import/manifest";
 import { markSignedOut } from "@/lib/import/writer";
@@ -38,10 +38,10 @@ import { emptyKept } from "@/lib/share/sign-out";
  * On any of these markers it also empties what this phone keeps for the
  * account to be saved later (USE-389). The page was drawn for no one, so the
  * account is the one this phone remembers. The markers are deleted only once
- * both are done. Whether the session is over for certain is read from the
- * cookies now, not from the notice, which this document keeps: a page change
- * can bring the same person back here for "Sign in again", with the marker long
- * gone.
+ * both are done. Why the session is over is read from the cookies now, not
+ * from the notice, which this document keeps: a page change can bring the same
+ * person back here for "Sign in again", with the marker long gone. It then
+ * counts as ended, which is not for certain.
  *
  * What the page says of the shares this phone keeps is read only after that
  * (src/lib/share/sign-in-news.ts, USE-403), so it is told when there is
@@ -62,7 +62,7 @@ export function SessionSignal() {
       // The marker first, so a tab that is importing writes no record back after the clear.
       markSignedOut(Date.now());
       clearThisDevice(async () => {
-        await Promise.all([clearAllImportRecords(), emptyKept(null, overIsHere())]);
+        await Promise.all([clearAllImportRecords(), emptyKept(null, reasonHere() ?? "ended")]);
         removeMarkers();
       });
     } else {

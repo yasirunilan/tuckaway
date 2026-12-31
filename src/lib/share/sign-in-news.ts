@@ -1,17 +1,18 @@
 import { z } from "zod";
 
 import type { SignInNotice } from "@/lib/auth/ended-marker";
+import { clearAllImportRecords } from "@/lib/import/device-store";
+import { markSignedOut } from "@/lib/import/writer";
 
 import { browserCaches } from "./inbox";
-import { whenCleared } from "./sign-in-settle";
+import { clearThisDevice, whenCleared } from "./sign-in-settle";
 import { keepsShares, SHARE_CACHE, shareState, takeNote, type ShareState } from "./store";
 
 // What the sign-in pages say of the shares this phone keeps to be saved later
 // (USE-403, decision 201): how many a sign-out removed, and whether the share
 // the person is on the way to is one that waits. Read from this phone alone.
 // Nothing is sent, so no server and no website learns it, and nothing that was
-// shared is read. Nothing keeps a share yet; this is live first, so that none
-// can go without a word. In the browser only.
+// shared is read. No share goes without a word. In the browser only.
 
 /**
  * A sign-out's note: how many kept shares it removed, and why the person was
@@ -45,9 +46,24 @@ export async function shareAhead(id: string): Promise<ShareState> {
 
 let taken: Promise<SignOutNote | null> | null = null;
 
-/** The note, as this document found it: a reload finds none, and drawing the page again finds the same. */
+/**
+ * The note, as this document found it: a reload finds none, and drawing the
+ * page again finds the same.
+ *
+ * The worker that left it has cleared this device's import records, but it
+ * can't mark the time for a tab that was importing meanwhile. So the page does
+ * both here, as at any sign-out (threat 106): the time first, so that no tab
+ * writes a record back after the clear.
+ */
 function noteOnce(): Promise<SignOutNote | null> {
-  taken ??= read<unknown>(takeNote, null, null).then((stored) => noteSchema.safeParse(stored).data ?? null);
+  taken ??= read<unknown>(takeNote, null, null).then((stored) => {
+    const note = noteSchema.safeParse(stored).data ?? null;
+    if (note !== null) {
+      markSignedOut(Date.now());
+      clearThisDevice(clearAllImportRecords);
+    }
+    return note;
+  });
   return taken;
 }
 

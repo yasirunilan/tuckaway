@@ -285,7 +285,7 @@ describe("the code view", () => {
     expect(mocks.deleteAccount).toHaveBeenCalledWith(OWNER, CODE, null);
     expect(mocks.markSignedOut).toHaveBeenCalled();
     expect(mocks.clearAllImportRecords).toHaveBeenCalled();
-    expect(mocks.emptyKept).toHaveBeenCalledExactlyOnceWith(OWNER, true);
+    expect(mocks.emptyKept).toHaveBeenCalledExactlyOnceWith(OWNER, "deleted");
     // "Deleting…" stays until the page goes.
     expect(screen.getByRole("button", { name: "Deleting…" }).getAttribute("aria-disabled")).toBe("true");
   });

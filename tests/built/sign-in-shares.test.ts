@@ -19,16 +19,18 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // the same whatever this phone keeps. Which words show when is checked in
 // src/app/sign-in/share-line.page.test.ts.
 //
-// The app keeps no share for later yet, so the tests put made-up ones in the
-// share worker's cache, as src/lib/share/store.ts describes them, from a tab
-// that rests on one of the app's icons, which runs none of its code. Needs
-// `pnpm build`, the local stack, and Google Chrome or Chromium (README, "Checks").
+// The tests put made-up shares in the share worker's cache, as
+// src/lib/share/store.ts describes them, from a tab that rests on one of the
+// app's icons, which runs none of its code. The phone remembers no account, so
+// the worker sends none of them. Needs `pnpm build`, the local stack, and
+// Google Chrome or Chromium (README, "Checks").
 
 const local = inject("supabase");
 const RESTING = "/icons/icon-192.png";
 // In everything made up that is kept, so a page that showed any of it would hold it.
 const WORDS = "MADE-UP-KEPT-403";
-const NOTE = "/share/state/signed-out";
+/** A sign-out's note, as the worker leaves one. */
+const NOTE = "/share/state/signed-out/6a0c4d3f-7e91-4ba2-9fb0-2e3f4a5b6c7d";
 const LONG = 60_000;
 
 const SIZES = [

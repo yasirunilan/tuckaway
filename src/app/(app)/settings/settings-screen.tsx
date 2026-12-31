@@ -136,7 +136,7 @@ function SignOutButton({ owner }: { owner: string | null }) {
         // The marker first, so a tab that is importing writes no record back after the clear.
         markSignedOut(Date.now());
         void clearAllImportRecords();
-        if (!workerHearsOfCookies()) void emptyKept(owner, true);
+        if (!workerHearsOfCookies()) void emptyKept(owner, "signed_out");
       }}
     >
       <button type="submit" className={ROW_BUTTON}>

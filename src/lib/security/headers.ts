@@ -184,15 +184,14 @@ export function busyPagePolicy(styleHash: string): string {
 }
 
 /**
- * The policy of the share worker's offline page (USE-22;
+ * The policy of the share worker's own page (USE-22, USE-404;
  * src/lib/share/worker/offline-page.ts), which the worker builds on the
- * device and the server never sends: nothing loads, no script runs, there is
- * no form, and the page's one style block is allowed by its hash.
- * `styleHash` is that block's SHA-256, base64; src/lib/share/sw.test.ts
- * checks it.
+ * device and the server never sends: nothing loads, there is no form, and the
+ * page's one style block and its one script are allowed by their hashes.
+ * Each is that block's SHA-256, base64; src/lib/share/sw.test.ts checks them.
  */
-export function offlinePagePolicy(styleHash: string): string {
-  return `default-src 'none'; style-src 'sha256-${styleHash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+export function offlinePagePolicy(styleHash: string, scriptHash: string): string {
+  return `default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'sha256-${styleHash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 }
 
 /**

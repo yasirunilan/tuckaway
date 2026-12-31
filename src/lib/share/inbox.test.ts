@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FakeCacheStorage } from "./fake-caches";
+import { breakFile, FakeCacheStorage } from "./fake-caches";
 import { clearInbox, deleteEntry, fileKey, isHeld, isShareId, markOpened, MAX_AGE_MS, MAX_AHEAD_MS, metaKey, pruneInbox, readEntry, SHARE_CACHE } from "./inbox";
 
 const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
@@ -63,6 +63,30 @@ describe("reading a share", () => {
     expect(cache.paths()).toEqual([metaKey(ID)]);
   });
 
+  it("reads a picture at once, so that a save doesn't need the stored file any more, and keeps its type (USE-404)", async () => {
+    const { storage, cache } = await withEntries([ID, { fileCount: 1, fileType: "image/png", fileSize: 3 }, new Blob(["abc"], { type: "image/png" })]);
+    const stored = (await cache.match(fileKey(ID)))!;
+    const blob = await stored.blob();
+    let reads = 0;
+    const read = blob.arrayBuffer.bind(blob);
+    Object.assign(blob, { arrayBuffer: () => ((reads += 1), read()) });
+    const match = cache.match.bind(cache);
+    cache.match = async (key) => (key === fileKey(ID) ? Object.assign(new Response(), { blob: async () => blob }) : match(key));
+    const file = (await readEntry(storage.asCacheStorage(), ID))!.file!;
+    expect(reads).toBe(1);
+    expect(file).not.toBe(blob);
+    expect(file.type).toBe("image/png");
+    expect(await file.text()).toBe("abc");
+    expect(reads).toBe(1);
+  });
+
+  it("returns nothing for a picture that can't be read, and leaves what is stored to its ten minutes (USE-404)", async () => {
+    const { storage, cache } = await withEntries([ID, { fileCount: 1, fileType: "image/png", fileSize: 3 }, new Blob(["abc"])]);
+    breakFile(cache, fileKey(ID));
+    expect(await readEntry(storage.asCacheStorage(), ID)).toBeNull();
+    expect(cache.paths()).toEqual([metaKey(ID), fileKey(ID)].sort());
+  });
+
   it("returns a refused picture, whose file was never stored, so the page can say why", async () => {
     const refused = { problem: "too_large", fileCount: 1, fileType: "image/png", fileSize: 60_000_000 };
     const { storage } = await withEntries([ID, refused]);
@@ -77,16 +101,25 @@ describe("reading a share", () => {
 describe("handling a share", () => {
   it("marks it as shown, keeping everything else", async () => {
     const { storage } = await withEntries([ID, {}]);
-    const entry = (await readEntry(storage.asCacheStorage(), ID))!;
-    await markOpened(storage.asCacheStorage(), entry.meta, NOW + 5);
+    await markOpened(storage.asCacheStorage(), ID, NOW + 5, false);
     expect((await readEntry(storage.asCacheStorage(), ID))?.meta).toEqual({ ...meta(ID), openedAt: NOW + 5 });
+  });
+
+  it("writes whether it was to be saved without asking, once: a later look never changes that (USE-404)", async () => {
+    const { storage, cache } = await withEntries([ID, {}], [OTHER, {}]);
+    const autoSave = async (id: string) => (await (await cache.match(metaKey(id)))!.json()).autoSave;
+    await markOpened(storage.asCacheStorage(), ID, NOW + 5, false);
+    await markOpened(storage.asCacheStorage(), ID, NOW + 6, true);
+    expect(await autoSave(ID)).toBe(false);
+    await markOpened(storage.asCacheStorage(), OTHER, NOW + 5, true);
+    await markOpened(storage.asCacheStorage(), OTHER, NOW + 6, false);
+    expect(await autoSave(OTHER)).toBe(true);
   });
 
   it("doesn't bring back a share that went at a sign-out just before it is marked", async () => {
     const { storage, cache } = await withEntries([ID, {}]);
-    const entry = (await readEntry(storage.asCacheStorage(), ID))!;
     await clearInbox(storage.asCacheStorage(), NOW);
-    await markOpened(storage.asCacheStorage(), entry.meta, NOW + 5);
+    await markOpened(storage.asCacheStorage(), ID, NOW + 5, true);
     expect(cache.paths()).toEqual([]);
   });
 
@@ -114,8 +147,7 @@ describe("handling a share", () => {
   });
 });
 
-// USE-388: a later version keeps shares to be saved later (decision 201,
-// planned), and a page of this version may be open beside it.
+// USE-388, USE-404: also one that a version after this one keeps in its own way.
 describe("a share kept to be saved later", () => {
   const KEPT = "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40";
 
@@ -151,8 +183,7 @@ describe("a share kept to be saved later", () => {
   it("stays kept when the share page has shown it, with what this version doesn't know", async () => {
     const kept = meta(KEPT, { receivedAt: NOW - 100 * MAX_AGE_MS, waitingSince: NOW - 100 * MAX_AGE_MS, unknown: { made: "up" } });
     const { storage, cache, keys, newest } = await withKept(kept);
-    const entry = (await readEntry(storage.asCacheStorage(), KEPT))!;
-    await markOpened(storage.asCacheStorage(), entry.meta, NOW);
+    await markOpened(storage.asCacheStorage(), KEPT, NOW, true);
     expect(await (await cache.match(metaKey(KEPT)))!.json()).toEqual({ ...kept, openedAt: NOW });
     await pruneInbox(storage.asCacheStorage(), () => NOW);
     expect(cache.paths()).toEqual([...keys, ...newest].sort());

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ENDED_MARKER_VALUES, isMarker, isOver, markerDeletions, markerNames, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_HEADER, SESSION_ENDED_VALUES } from "./marker-cookies";
+import { ENDED_MARKER_VALUES, endedReasonOf, markerDeletions, markerNames, markerReason, SESSION_ENDED_COOKIE_OPTIONS, SESSION_ENDED_HEADER, SESSION_ENDED_VALUES } from "./marker-cookies";
 
 // The two markers of a session that is over (USE-389). What the sign-in page
 // says for each is tested in ended-marker.test.ts, and what the share worker
@@ -23,26 +23,21 @@ describe("the markers", () => {
     for (const { options } of markerDeletions()) expect(options.httpOnly).toBe(false);
   });
 
-  it("are these two names with these values, and nothing else", () => {
+  it("are these two names with these values, each for one reason, and nothing else", () => {
     expect(SESSION_ENDED_VALUES).toEqual({ ended: "1", stopped: "stopped", signed_out: "out" });
-    for (const value of ["1", "stopped", "out"]) expect(isMarker(ENDED, value), value).toBe(true);
-    for (const value of ["1", "unconfirmed"]) expect(isMarker(DELETED, value), value).toBe(true);
+    expect(["1", "stopped", "out"].map((value) => markerReason(ENDED, value))).toEqual(["ended", "stopped", "signed_out"]);
+    expect(["1", "unconfirmed"].map((value) => markerReason(DELETED, value))).toEqual(["deleted", "deleted"]);
     for (const [name, value] of [[ENDED, "unconfirmed"], [DELETED, "out"], [DELETED, "stopped"], [ENDED, ""], [ENDED, undefined], [undefined, "1"], ["tuckaway-auth-token", "1"], [`__Host-${ENDED}`, "1"], [ENDED.toUpperCase(), "1"]] as const) {
-      expect(isMarker(name, value), `${name}=${value}`).toBe(false);
-    }
-  });
-
-  // The one that isn't can come late, just after "Sign in again" (USE-389).
-  it("say for certain that the session is over, all but the one for a session ended from elsewhere", () => {
-    for (const [name, value] of [[ENDED, "out"], [ENDED, "stopped"], [DELETED, "1"], [DELETED, "unconfirmed"]] as const) expect(isOver(name, value), `${name}=${value}`).toBe(true);
-    for (const [name, value] of [[ENDED, "1"], [ENDED, ""], [ENDED, undefined], [ENDED, "unconfirmed"], [DELETED, "out"], [DELETED, "stopped"], [undefined, "out"], ["tuckaway-auth-token", "out"]] as const) {
-      expect(isOver(name, value), `${name}=${value}`).toBe(false);
+      expect(markerReason(name, value), `${name}=${value}`).toBeNull();
     }
   });
 
   it("the proxy's header has a name of the app's own, and its values are the proxy's two", () => {
     expect(SESSION_ENDED_HEADER).toBe("x-tuckaway-session-ended");
     expect(Object.values(ENDED_MARKER_VALUES)).toEqual(["1", "stopped"]);
+    // A value that a newer server sends still says that the session is over.
+    for (const [value, reason] of [["1", "ended"], ["stopped", "stopped"], ["made-up", "ended"]]) expect(endedReasonOf(new Headers({ [SESSION_ENDED_HEADER]: value })), value).toBe(reason);
+    expect(endedReasonOf(new Headers())).toBeNull();
   });
 
   it("are both deleted with the attributes they are set with, in each mode", () => {
@@ -70,30 +65,32 @@ describe("removing them from a page", () => {
   }
 
   it("deletes each that is there, whatever its value, and no other cookie", async () => {
-    const { markerIsHere, removeMarkers } = await import("./marker-cookies");
+    const { removeMarkers } = await import("./marker-cookies");
     const written = page(`theme=dark; ${ENDED}=out; tuckaway-list-look=1; ${DELETED}=unconfirmed`);
-    expect(markerIsHere()).toBe(true);
     removeMarkers();
     expect(written).toEqual([`${ENDED}=; Path=/; Max-Age=0; SameSite=Lax`, `${DELETED}=; Path=/; Max-Age=0; SameSite=Lax`]);
   });
 
-  it("tells whether one of them is certain", async () => {
-    const { overIsHere } = await import("./marker-cookies");
-    for (const cookies of [`${ENDED}=out`, `theme=dark; ${ENDED}=stopped`, `${DELETED}=1`, `${DELETED}=unconfirmed; ${ENDED}=1`, `${ENDED}=1; ${DELETED}=1`]) {
+  it("tells why the session is over, and with both there the certain one's reason", async () => {
+    const { reasonHere } = await import("./marker-cookies");
+    for (const [cookies, why] of [
+      [`${ENDED}=out`, "signed_out"],
+      [`theme=dark; ${ENDED}=stopped`, "stopped"],
+      [`theme=out; ${ENDED}=1`, "ended"],
+      [`${DELETED}=1`, "deleted"],
+      [`${DELETED}=unconfirmed; ${ENDED}=1`, "deleted"],
+      [`${ENDED}=1; ${DELETED}=1`, "deleted"],
+    ]) {
       page(cookies);
-      expect(overIsHere(), cookies).toBe(true);
-    }
-    for (const cookies of ["", `${ENDED}=1`, `theme=out; ${ENDED}=1`, `${ENDED}=out=1`, `x${ENDED}=out`]) {
-      page(cookies);
-      expect(overIsHere(), cookies).toBe(false);
+      expect(reasonHere(), cookies).toBe(why);
     }
   });
 
   it("writes nothing when neither is there, or for a value that is no marker", async () => {
-    const { markerIsHere, removeMarkers } = await import("./marker-cookies");
+    const { reasonHere, removeMarkers } = await import("./marker-cookies");
     for (const cookies of ["", "theme=dark", `x${ENDED}=1`, `${ENDED}=outx`, `${ENDED}=out=1`]) {
       const written = page(cookies);
-      expect(markerIsHere(), cookies).toBe(false);
+      expect(reasonHere(), cookies).toBeNull();
       removeMarkers();
       expect(written, cookies).toEqual([]);
     }

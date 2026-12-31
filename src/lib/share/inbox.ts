@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { dropHeld, fileKey, isShareId, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, pruneShares, SHARE_CACHE, SHARE_PROBLEMS } from "./store";
+import { describeShare, drop, dropHeld, fileKey, isShareId, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, pruneShares, readShare, SHARE_CACHE, SHARE_PROBLEMS, shareNow, type ShareNow } from "./store";
 
 // What the share worker (src/lib/share/worker/) keeps on the device for the
 // share page: one description and at most one file per share, in Cache
@@ -39,6 +39,10 @@ export function browserCaches(): CacheStorage | null {
  * never stored, malformed). Null too for a picture whose file isn't there:
  * the words that came with it, often the file's name, are not a note
  * (USE-400). Its description stays, as the file may still be on its way.
+ *
+ * A picture is read into memory here, at most the 50 MB that the worker
+ * stores. One that can't be read is null too: found out at Save, the page
+ * would say "Saving to Tuckaway" for good (USE-404).
  */
 export async function readEntry(storage: CacheStorage, id: string): Promise<ShareEntry | null> {
   if (!isShareId(id)) return null;
@@ -50,26 +54,34 @@ export async function readEntry(storage: CacheStorage, id: string): Promise<Shar
     if (!parsed.success || parsed.data.id !== id) return null;
     const file = await cache.match(fileKey(id));
     if (!file && parsed.data.problem === null && parsed.data.fileType !== null) return null;
-    return { meta: parsed.data, file: file ? await file.blob() : null };
+    const blob = file ? await file.blob() : null;
+    return { meta: parsed.data, file: blob ? new Blob([await blob.arrayBuffer()], { type: blob.type }) : null };
   } catch {
     return null;
   }
 }
 
+/** What this phone knows of a share, for the share page of `account`: whether it waits to be saved by itself, or what became of it (USE-404). */
+export async function readShareNow(storage: CacheStorage, id: string, account: string): Promise<ShareNow> {
+  try {
+    return await shareNow(await storage.open(SHARE_CACHE), id, account, Date.now());
+  } catch {
+    return { state: "nothing" };
+  }
+}
+
 /**
  * Notes that the page has shown this share, so a reload or a second visit asks
- * before saving. What the schema above doesn't know stays in the description:
- * without its `waitingSince`, a share that a newer version keeps would go at
- * the next cleaning.
+ * before saving, and whether it was to be saved without asking: only such a
+ * share may be kept to be saved later (USE-404). That is written once, by the
+ * first page that shows the share. Not written back if the share is gone since
+ * the page read it, at a sign-out.
  */
-export async function markOpened(storage: CacheStorage, meta: ShareMeta, now: number): Promise<void> {
+export async function markOpened(storage: CacheStorage, id: string, now: number, autoSave: boolean): Promise<void> {
   try {
     const cache = await storage.open(SHARE_CACHE);
-    const stored = await cache.match(metaKey(meta.id));
-    // Gone since the page read it, at a sign-out: it isn't written back.
-    if (!stored) return;
-    const description: object = await stored.json();
-    await cache.put(metaKey(meta.id), Response.json({ ...description, ...meta, openedAt: now }));
+    const first = (await readShare(cache, id))?.openedAt === null;
+    await describeShare(cache, id, { openedAt: now, ...(first ? { autoSave } : {}) });
   } catch {
     // Without the mark a reload may save again; it sends the same id, so it cannot make a second item.
   }
@@ -78,9 +90,7 @@ export async function markOpened(storage: CacheStorage, meta: ShareMeta, now: nu
 export async function deleteEntry(storage: CacheStorage, id: string): Promise<void> {
   if (!isShareId(id)) return;
   try {
-    const cache = await storage.open(SHARE_CACHE);
-    await cache.delete(metaKey(id));
-    await cache.delete(fileKey(id));
+    await drop(await storage.open(SHARE_CACHE), [id]);
   } catch {
     // Pruned within MAX_AGE_MS at the next share or the next visit.
   }

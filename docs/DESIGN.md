@@ -717,10 +717,10 @@ The screens are in Stitch ([A11](#a11-in-stitch)). Where a screen and this secti
 
 **Share page** ([Android share and install (USE-22)](#android-share-and-install-use-22)).
 * Its layout and words stay. It takes the labels (built in USE-314), the saved row's tile and the 64px preview (built in USE-323), the press on its row and buttons (built in USE-309) and the new corners (built in USE-320).
-* **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state, up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
+* **The status line** (USE-325) is 40px tall in every state that has one, so the heading doesn't move when "Saving…" becomes "Saved" or "Not saved". What is under the heading starts at the same place too, unless a paragraph comes or goes between them, such as the reason a save failed, a waiting line, or a picture's "Made smaller and location removed before upload." Its icon sits in a 40px box, 12px before the words, and the heading stays 8px below the line. The status words are short, so the line stays one line in every state but "Kept on this phone", up to 200% text. At 320px and 200% text "Not saved yet" is 9px wider than the space beside the box, so on a phone the line may use the page's right margin.
 * In the saved state, the box is an `accent-tint` circle, fully rounded, holding a 24px check in `accent`: 6.32 to 1 in light and 6.77 in dark, where 3 is needed. It takes the place of today's check-circle icon. It is `aria-hidden`, and the status region announces "Saved." as today.
 * The circle fades in over 100ms (moment 14), with the whole line, as each new status line does. With reduced motion it shows at once.
-* Every other state keeps today's icon, colour and words, centred in the 40px box. "Saved" stays in `foreground`, though A's render 04 draws it in `accent`.
+* Every other state keeps today's icon, colour and words, centred in the 40px box. "Kept on this phone" (USE-404) has the clock and its words in `pending`. At 320px and 200% text it takes two lines. "Saved" stays in `foreground`, though A's render 04 draws it in `accent`.
 
 **Import page** (built in USE-322).
 * The "Don't analyze" switch row sits in its block (A3). The block's edges are where the row's were: 24px below what is above it, with the notes 16px below it. Its words, and its rule that it starts at the owner's setting, don't change.
@@ -3292,7 +3292,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 |---|---|---|---|---|---|
 | Saving | spinner, "Saving…", `foreground` | Saving to Tuckaway | Image only: "Made smaller and location removed before upload." | What was shared | None |
 | Saved | a 24px check in `accent` in an `accent-tint` circle (USE-325), "Saved", `foreground`. Stitch: Share - Saved, link; A - Share, saved - light and dark | Saved to Tuckaway | None | The item row, with its status: pending ("Reading this page…") or ready with "Not analyzed" | Outlined "Go to your items" |
-| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
+| Not saved, offline | error, "Not saved", `danger`. Stitch: Share - Not saved, offline | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. Since USE-404 a link or a note that saves without asking is kept instead: see [The share screens, with no connection](#5-the-share-screens-with-no-connection-use-404) | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, no answer | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't be reached. Check your connection and try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, server error (5xx) | error, "Not saved", `danger` | This wasn't saved | Something went wrong on our side. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
 | Not saved, refused for now (409, or a 429 without a code that [Limits](#limits-use-100-use-101-use-102-use-116-use-189) covers) | error, "Not saved", `danger` | This wasn't saved | Tuckaway couldn't save it just now. Try again. | What was shared | Primary "Try again", outlined "Go to your items" |
@@ -3315,7 +3315,7 @@ There is no Save button, no search box and no list. The page never moves on its 
 - **When the page saves without asking, and when it asks.** In the installed app on an Android phone, straight after a share from the share sheet, it saves at once: Saving, then Saved. Anywhere else it shows "Check before saving": in a browser tab, in an installed window on a computer, after a sign-in, after "Try again" on the worker's offline page, after a reload, and when another website opened the page. The rule is the architect's (USE-212, decision 187, threats 98 and 194). It replaces the rule of 6 December 2026 (USE-22). Asking before every share would make capture three taps.
 - **Check before saving.** "What was shared" shows a link as its host in `label` weight 500, `foreground`, with the full address below it in `meta` `muted`, wrapping anywhere, at most 6 lines; a note as its text; a picture as a preview on `sunken`, full width, at most 240px tall, never cropped. Below the block, 16px, the "before" privacy line (see below). "Save" goes to Saving. "Discard" deletes the held share and shows Discarded. Leaving the page without choosing saves nothing. Every word on this screen is true whether or not the person shared anything: another website can open it with its own content, and the page can't tell that from a real share (threat 271, USE-213). Nothing on it, in the label above what was shared, or in the share line on the sign-in pages says the person shared something.
 - **Signed out on arrival.** The page is never drawn: the app sends the person to sign-in, which shows one more line (below). After signing in they come back to this page, which then asks first, by the rule above. Nothing is saved to any account before that. What was shared is never put into an address; only the share's id travels through sign-in.
-- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. It is the "Not saved, offline" state, drawn without the app: same layout, the 32px app icon 10px before the wordmark, as in the app's top bar but not a link, and no other icon. The status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone. It is 40px tall, as the share page's is, so at normal text size the heading sits at the same height on both (USE-341). No web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. Since USE-341 its shapes and its press are the app's, written into its own style block: the heading is 1.5rem with line height 1.25, and "Try again" has 10px corners, turns `accent-hover` and shrinks to 98% while pressed (moment 3 in [A6](#a6-motion)). With reduced motion only the colour changes. Chrome's own tap highlight is off. No "Go to your items", because home cannot load offline either. It has no script, so its markup and its style block do what "Focus and announcements" asks: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
+- **The worker's offline page.** When the phone is offline the page above cannot load at all, so the service worker answers with a page of its own. Since USE-404 it says what the phone knows of the share: see [The share screens, with no connection](#5-the-share-screens-with-no-connection-use-404). For a share that isn't kept it is the "Not saved, offline" state, drawn without the app: same layout, the 32px app icon 10px before the wordmark, as in the app's top bar but not a link, and no other icon. The status line is the words "Not saved" alone, in `danger`, which is still words and not colour alone. It is 40px tall, as the share page's is, so at normal text size the heading sits at the same height on both (USE-341). No web fonts (Georgia for the heading, the system sans for the rest), the colour tokens in its one style block for both themes. Its one action is "Try again", a link styled as the primary button, which loads the same share again. Since USE-341 its shapes and its press are the app's, written into its own style block: the heading is 1.5rem with line height 1.25, and "Try again" has 10px corners, turns `accent-hover` and shrinks to 98% while pressed (moment 3 in [A6](#a6-motion)). With reduced motion only the colour changes. Chrome's own tap highlight is off. No "Go to your items", because home cannot load offline either. Its markup and its style block do what "Focus and announcements" asks, so that needs no script: the `h1` takes focus as the page opens, and the alert comes 2 seconds later, because TalkBack drops a long line that comes while it is still landing on the page (USE-360).
 - **Too large.** A file the phone cannot decode because of its size, or one still over 4 MB after shrinking (10 MB before USE-101; the number follows `MAX_FILE_BYTES`, the owner's decision 116 of 9 December 2026). Shared screenshots are far below either limit.
 - **Wrong type** includes GIF, HEIC, video, PDF and any other file. The manifest should offer Tuckaway only for links, text and the three image types, so this state is rare; it remains for apps that label files wrongly.
 
@@ -3449,7 +3449,7 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
 - **"Several images"** shows "2 images" (the count) with no preview: the worker keeps no file of a refused share.
-- **The worker's offline page** has no "What was shared" block. Its app icon, shapes and press were built in USE-341.
+- **The worker's offline page** has no "What was shared" block. Its app icon, shapes and press were built in USE-341, and what it says of a kept share in USE-404.
 - **The rest of the icon set (USE-43).** From the same artwork, by `scripts/make-icons.mjs`, until USE-73: the monochrome icon (512 px, the page alone in `#FAF7F2` on transparent, `purpose: "monochrome"`), the 180 px Apple touch icon (the full square, `src/app/apple-icon.png`) and the favicon (the full square at 16, 32 and 48 px, `src/app/favicon.ico`), which replaces the old one in the browser tab.
 - **"Discarded"** has no status line; its heading sits 56px below the top bar.
 
@@ -8590,7 +8590,7 @@ Unchanged, but for its row and USE-208:
 
 * **Saving:** as built ("Saving…", "Saving to Tuckaway", what was shared).
 * **Saved:** as built, with section 3's row: "fieldnotes.example · Saved just now · Reading this page…".
-* **Not saved:** the states as built, which already show "Not saved", the reason and "Try again" where it could work. Once USE-208 is built, a share kept on the phone shows its kept states instead of the offline and busy ones.
+* **Not saved:** the states as built, which already show "Not saved", the reason and "Try again" where it could work. Since USE-404 a link or a note that is kept on the phone shows its kept states instead of the offline one.
 * **Its hold (line 3).** A share is held for 10 minutes (threat 100) until USE-208 changes that, and a share USE-208 keeps is USE-208's. When the 10 minutes end without it being saved:
   * while the page is shown, "Try again" goes and the expired state shows, as built;
   * otherwise (PR (c), not built yet) home shows USE-208's line for a share that ended, W22 with W23, where {wait} is "10 minutes": "A link shared 2 hours ago wasn't saved" / "It was kept on this phone for 10 minutes without being saved. If you still want it, share it again." No new words. Once the page has shown the expired state, home shows no line for it, as in USE-208;
@@ -9290,9 +9290,9 @@ If the owner chooses USE-162's W2, nothing here changes: W2 changes only the bus
 
 ## Shares saved later (USE-402)
 
-*Designer, 22 and 29 December 2026* (the comments on USE-208). The owner approved the words on 30 December 2026. Built in USE-402: home and Settings. The sign-in pages are in [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403), and the share screens come with a later change. Until a later version keeps a share, nobody sees any of this.
+*Designer, 22 and 29 December 2026* (the comments on USE-208). The owner approved the words on 30 December 2026. Built in USE-402: home and Settings. The share screens, with no connection, were built in USE-404: [section 5](#5-the-share-screens-with-no-connection-use-404). The sign-in pages are in [Shares kept on the phone, at sign-in (USE-403)](#shares-kept-on-the-phone-at-sign-in-use-403).
 
-A share made while the phone can't reach Tuckaway is to be kept on the phone and saved by itself later. Home and Settings say what the phone keeps. If a share couldn't be saved, home says why for 7 days from then, so it isn't dropped without a word.
+A link or a note shared while the phone is offline is kept on the phone and saved by itself later: up to 10 shares, each for up to 24 hours. Pictures, and shares that Tuckaway can't take for another reason, come with later changes. Home and Settings say what the phone keeps. If a share couldn't be saved, home says why for 7 days from then, so it isn't dropped without a word.
 
 No current Stitch render: the figures on USE-208 (29 December 2026) show it.
 
@@ -9347,13 +9347,13 @@ The same at every width. Android's share sheet makes these shares, so in practic
 
 ### 4. Words (USE-402)
 
-The owner approved every one on 30 December 2026, word for word. They are built in `src/lib/share/kept-words.ts`. {n} is a count. {time} is written as home writes it, such as "2 hours ago" or "yesterday"; a date has "on" before it, such as "on 21 Dec". The numbers are those of the design on USE-208.
+The owner approved every one on 30 December 2026, word for word, and on 31 December the last sentence of W6 and W21. They are built in `src/lib/share/kept-words.ts`. {n} is a count. {time} is written as home writes it, such as "2 hours ago" or "yesterday"; a date has "on" before it, such as "on 21 Dec". The numbers are those of the design on USE-208.
 
 | # | Where | Text |
 |---|---|---|
 | W20 | Home, how many wait, line 1 | 1 share kept on this phone isn't saved yet / {n} shares kept on this phone aren't saved yet |
-| W6 | Line 2, for one share | It will be saved by itself later, even if you close Tuckaway. |
-| W21 | Line 2, for more | They will be saved by themselves later, even if you close Tuckaway. |
+| W6 | Line 2, for one share | It will be saved by itself later, even if you close Tuckaway. If that fails, opening Tuckaway tries again. |
+| W21 | Line 2, for more | They will be saved by themselves later, even if you close Tuckaway. If that fails, opening Tuckaway tries again. |
 | W13 | Home, said once when they are saved | 1 share kept on this phone is now saved. / {n} shares kept on this phone are now saved. |
 | W22 | Home, a share that wasn't saved, line 1 | A link shared {time} wasn't saved / A note shared {time} wasn't saved / An image shared {time} wasn't saved |
 | W23 | Line 2: 24 hours passed | It was kept on this phone for 24 hours without being saved. If you still want it, share it again. |
@@ -9366,6 +9366,40 @@ The owner approved every one on 30 December 2026, word for word. They are built 
 | W30 | Line 2: anything else, another account's sign-in included | It couldn't be saved. If you still want it, share it again. |
 | W31 | The button under each | Dismiss |
 | W16 | Settings, under the account | 1 share kept on this phone isn't saved yet. Signing out removes it. / {n} shares kept on this phone aren't saved yet. Signing out removes them. |
+
+### 5. The share screens, with no connection (USE-404)
+
+*Designer, 22 and 29 December 2026.* The owner approved the words on 30 December 2026, and the last sentence of W3 on 31 December. Built in USE-404, for a link or a note that Tuckaway saves without asking. A share that asks "Save or Discard" is never kept, and a picture isn't yet: both behave as before.
+
+The share page can't load with no connection, so the service worker draws a page of its own. If the connection goes once the share page is open, that page says the same.
+
+| State | Status line | Heading | Paragraph | Button |
+|---|---|---|---|---|
+| Kept | clock, W1, `pending` | W2 | W3 | None |
+| Not kept, 10 wait already | "Not saved", `danger` | This wasn't saved | W7 | Primary "Try again". The share page has outlined "Go to your items" under it, as before |
+| Any other share that isn't kept | "Not saved", `danger` | This wasn't saved | Your phone is offline. Connect to the internet, then tap Try again. | Primary "Try again". The share page has outlined "Go to your items" under it, as before |
+| Opened again: still kept, and Tuckaway can't be reached or is busy | clock, W1, `pending` | W5, or "Tuckaway is busy" | W6b | None |
+| Opened again: saved since | a 24px check in `accent` in an `accent-tint` circle, "Saved" | Saved to Tuckaway | None. The share page has the item's row | None on the worker's page |
+| Opened again: it ended without being saved | "Not saved", `danger` | This wasn't saved, or the limit's own heading while the page is open | The reason, W23 to W30 | None on the worker's page, outlined "Go to your items" on the share page |
+| Opened again: nothing is known of it | "Not saved", `danger` | Nothing to save | The expired state's | As above |
+
+* **The same place on both pages.** At normal text size the status line starts 105px down and the heading 153px, on the worker's page and on the share page, so nothing jumps when one takes over from the other. The share page shows "What was shared" too. The worker's page shows nothing that was shared.
+* **The status line** is at least 40px tall, with the 20px clock in the middle of its 40px box. At 320px and 200% text "Kept on this phone" takes two lines.
+* **A kept share has no button,** not even "Discard": it is saved by itself, and can be deleted then.
+* **If the share page can't read the saved item back,** it shows "Saved", the heading and "Go to your items". The item's row and the line about the AI provider are left out, because the page can't tell which of the two lines is true.
+* **While the worker's page finds out,** only the top bar shows, usually for a moment and for 2 seconds at most. If the script can't run or the worker doesn't answer, "Not saved" shows by itself after them.
+* **When the connection is back,** the worker's page loads its address again, and the share page takes over: "Saving…" while the worker sends the share, then "Saved". It does the same when the page comes back into view with a connection, and when the worker says that the share was saved or ended. It never does so as it loads.
+* **Screen readers.** Focus goes to the heading as a state shows. "Kept" is said once, politely: W1, W2 and W3. On the worker's page that comes 2 seconds after the state shows, for the reason in USE-360; on the share page, as it shows. "Not saved" is an alert, as before, on the worker's page 2 seconds after it shows.
+* A share that ended is said on the share page or on home, not on both: once the share page has said it, home has no line for it.
+
+| # | Where | Text |
+|---|---|---|
+| W1 | Kept, status | Kept on this phone |
+| W2 | Kept, offline, heading | Your phone is offline |
+| W3 | Kept, offline | It will be saved by itself when you're back online, even if you close Tuckaway. If that fails, opening Tuckaway tries again. |
+| W5 | Kept, Tuckaway can't be reached, heading | Tuckaway couldn't save it just now |
+| W6b | Kept, Tuckaway can't be reached or is busy | It will be saved by itself later, even if you close Tuckaway. If that fails, opening Tuckaway tries again. |
+| W7 | Not kept, 10 wait already | Your phone is offline, and 10 shares are already kept on it. Connect to the internet, then tap Try again. |
 
 ## Accessibility checks
 
@@ -9528,7 +9562,7 @@ Differences between the renders and this specification. Build to the specificati
 
 ## Shares kept on the phone, at sign-in (USE-403)
 
-*Designer, 29 December 2026.* The owner approved the words on 30 December 2026. Built in USE-403. Until a later version keeps a share to be saved later, nobody sees any of this: with nothing kept, the three pages look and sound as they did.
+*Designer, 29 December 2026.* The owner approved the words on 30 December 2026. Built in USE-403. With nothing kept, the three pages look and sound as they did.
 
 ### How many a sign-out removed
 
@@ -9549,7 +9583,7 @@ Signing out, on this phone or from elsewhere, removes the shares kept on it for 
 
 ### On the way to a kept share
 
-A kept share is saved by itself after signing in, so "Nothing is saved until you choose Save." isn't true for it.
+A share stays kept after a session that only ran out. It is saved by itself after signing in, so "Nothing is saved until you choose Save." isn't true for it.
 
 | Page | What shows for a kept share |
 |---|---|

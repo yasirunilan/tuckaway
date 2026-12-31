@@ -20,9 +20,9 @@ import { REGION_GAP_MS } from "./live-region";
 import { SaveProvider } from "./save-provider";
 
 // Home's lines about the shares this phone keeps to be saved later (USE-402;
-// docs/DESIGN.md, "Shares saved later"). What is kept is made up,
-// as a later version is planned to keep it, and so is the share worker, which
-// here only answers and tells what a test says.
+// docs/DESIGN.md, "Shares saved later"). What is kept is made up, as the
+// share worker keeps it, and so is that worker, which here only answers and
+// tells what a test says.
 
 // Opening the sheet warms the save's function with a request of its own
 // (USE-172), which these tests leave out.
@@ -137,7 +137,7 @@ describe("home, with shares kept on this phone", () => {
     const dataBudget = { usedBytes: 302_000_000, budgetBytes: 300_000_000, resetsAt: "2026-12-31T00:00:00.000Z", reached: true };
     await draw({ reviewAccount: true, dataBudget });
     expect(count()!.textContent).toBe("3 shares kept on this phone aren't saved yet");
-    expect(count()!.nextElementSibling!.textContent).toBe("They will be saved by themselves later, even if you close Tuckaway.");
+    expect(count()!.nextElementSibling!.textContent).toBe("They will be saved by themselves later, even if you close Tuckaway. If that fails, opening Tuckaway tries again.");
     expect(lines().map((line) => [line.textContent, line.nextElementSibling!.textContent])).toEqual([
       ["An image shared 2 hours ago wasn't saved", ENDED_WHY.item_limit],
       ["A note shared yesterday wasn't saved", ENDED_WHY.refused],
@@ -161,7 +161,7 @@ describe("home, with shares kept on this phone", () => {
     await keepShare(cache, 1, FIRST, NOW);
     await draw();
     expect(count()!.textContent).toBe("1 share kept on this phone isn't saved yet");
-    expect(count()!.nextElementSibling!.textContent).toBe("It will be saved by itself later, even if you close Tuckaway.");
+    expect(count()!.nextElementSibling!.textContent).toBe("It will be saved by itself later, even if you close Tuckaway. If that fails, opening Tuckaway tries again.");
     expect(dismissals()).toEqual([]);
   });
 
@@ -290,6 +290,7 @@ describe('"Dismiss"', () => {
     expect(dismissals()).toEqual([]);
     expect(document.activeElement).toBe(homeHeading());
     expect(vi.mocked(Element.prototype.scrollIntoView)).toHaveBeenCalledTimes(2);
+    await settle();
     // As in a new document: nothing remembered but what the phone has.
     view.unmount();
     resetOpened();

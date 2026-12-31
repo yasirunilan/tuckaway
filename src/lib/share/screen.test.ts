@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "./screen";
+import { causeOfOutcome, causeOfRefusal, failView, type FailCause, limitIn } from "./screen";
 
 // The words are docs/DESIGN.md's "States" table, word for word.
 
@@ -48,5 +48,23 @@ describe("naming the cause", () => {
   it("of each refusal", () => {
     expect(causeOfRefusal("unreadable")).toBe("empty");
     for (const reason of ["several_files", "too_large", "unsupported_type", "too_long", "empty"] as const) expect(causeOfRefusal(reason)).toBe(reason);
+  });
+});
+
+// What the share worker tells of a kept share that a limit ended (USE-404).
+describe("the limit in the worker's news", () => {
+  const NOW = Date.parse("2026-12-30T10:00:00Z");
+
+  it("is read as the server's own reply is", () => {
+    expect(limitIn({ error: "item_limit", limit: 500 }, NOW)).toEqual({ outcome: "item_limit", limit: 500 });
+    expect(limitIn({ error: "daily_limit", limit: 50, resetsAt: "2026-12-31T00:00:00.000Z" }, NOW)).toEqual({ outcome: "daily_limit", limit: 50, resetsAt: "2026-12-31T00:00:00.000Z" });
+    expect(limitIn({ error: "slow_down", retryAfter: 50_400 }, NOW)).toEqual({
+      outcome: "slow_down",
+      slowDown: { retryAfter: 50_400, resetsAt: "2026-12-31T00:00:00.000Z", forTheDay: true, at: NOW },
+    });
+  });
+
+  it.each([undefined, null, "item_limit", {}, { error: "made-up", limit: 5 }, []])("is none in %j", (refusal) => {
+    expect(limitIn(refusal, NOW)).toBeNull();
   });
 });

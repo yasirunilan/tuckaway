@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DISMISS, ENDED_WHY, endedLine, nowSavedText, settingsLine, waitingLines } from "./kept-words";
+import { DISMISS, ENDED_WHY, endedLine, FULL_TEXT, KEPT_STATUS, keptSaid, keptView, nowSavedText, settingsLine, waitingLines } from "./kept-words";
 
 // The words the owner approved on 30 December 2026 (docs/DESIGN.md, "Shares
 // saved later"), written out here again, so that a change on either
@@ -8,8 +8,8 @@ import { DISMISS, ENDED_WHY, endedLine, nowSavedText, settingsLine, waitingLines
 
 describe("how many shares wait on this phone", () => {
   it("on home, for one and for more", () => {
-    expect(waitingLines(1)).toEqual({ line1: "1 share kept on this phone isn't saved yet", line2: "It will be saved by itself later, even if you close Tuckaway." });
-    expect(waitingLines(2)).toEqual({ line1: "2 shares kept on this phone aren't saved yet", line2: "They will be saved by themselves later, even if you close Tuckaway." });
+    expect(waitingLines(1)).toEqual({ line1: "1 share kept on this phone isn't saved yet", line2: "It will be saved by itself later, even if you close Tuckaway. If that fails, opening Tuckaway tries again." });
+    expect(waitingLines(2)).toEqual({ line1: "2 shares kept on this phone aren't saved yet", line2: "They will be saved by themselves later, even if you close Tuckaway. If that fails, opening Tuckaway tries again." });
     expect(waitingLines(10).line1).toBe("10 shares kept on this phone aren't saved yet");
   });
 
@@ -23,6 +23,26 @@ describe("how many shares wait on this phone", () => {
     expect(nowSavedText(1)).toBe("1 share kept on this phone is now saved.");
     expect(nowSavedText(2)).toBe("2 shares kept on this phone are now saved.");
     expect(nowSavedText(10)).toBe("10 shares kept on this phone are now saved.");
+  });
+});
+
+describe("a share that is kept (USE-404)", () => {
+  const LATER = "It will be saved by itself later, even if you close Tuckaway. If that fails, opening Tuckaway tries again.";
+
+  it("says so, and why it waits", () => {
+    expect(KEPT_STATUS).toBe("Kept on this phone");
+    expect(keptView("offline")).toEqual({ heading: "Your phone is offline", paragraph: "It will be saved by itself when you're back online, even if you close Tuckaway. If that fails, opening Tuckaway tries again." });
+    expect(keptView("failed")).toEqual({ heading: "Tuckaway couldn't save it just now", paragraph: LATER });
+    expect(keptView("busy")).toEqual({ heading: "Tuckaway is busy", paragraph: LATER });
+  });
+
+  it("is told to a screen reader in one go, all three parts of it", () => {
+    expect(keptSaid("offline")).toBe("Kept on this phone. Your phone is offline. It will be saved by itself when you're back online, even if you close Tuckaway. If that fails, opening Tuckaway tries again.");
+    expect(keptSaid("busy")).toBe(`Kept on this phone. Tuckaway is busy. ${LATER}`);
+  });
+
+  it("is refused once ten are, with what to do", () => {
+    expect(FULL_TEXT).toBe("Your phone is offline, and 10 shares are already kept on it. Connect to the internet, then tap Try again.");
   });
 });
 

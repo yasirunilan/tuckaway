@@ -32,9 +32,11 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // 1. The hand-off. The browser tab sends the other site's form; the worker
 //    keeps the share and answers 303, and the tab's load of the share's page
 //    stops where the worker passes it on (the worker is offline), so the tab
-//    ends at the worker's offline page and the share stays unopened. The app's
-//    window then loads /share?id=…, as the app does after a hand-off: it must
-//    ask, send no capture and save nothing. For a note, a link and a picture.
+//    ends at the worker's own page. Its script is held off, as a real hand-off
+//    leaves no page there to run one: it would tell the worker that a page has
+//    shown the share (USE-404). So the share stays unopened. The app's window
+//    then loads /share?id=…, as the app does after a hand-off: it must ask,
+//    send no capture and save nothing. For a note, a link and a picture.
 // 2. The control. A share posted inside the app's window, from the app's own
 //    page as Chrome's share sheet does, saves at once. This shows that Chrome
 //    counts the worker's 303 in the page's own load: if an update stops
@@ -51,6 +53,8 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 
 const ASK = "Save this to Tuckaway?";
 const HEADING = `document.querySelector("h1")?.textContent ?? ""`;
+/** The headings that show: the worker's own page has one for each thing it may say. */
+const VISIBLE_HEADINGS = `[...document.querySelectorAll("h1")].filter((one) => one.checkVisibility({ visibilityProperty: true })).map((one) => one.textContent)`;
 // What the share page does by itself is over: a heading is drawn, and it is not the one shown while saving.
 const SETTLED = `(${HEADING}) !== "" && (${HEADING}) !== "Saving to Tuckaway"`;
 const PICTURE = PNG.toString("base64");
@@ -158,10 +162,12 @@ async function handOff(send: string): Promise<string> {
   await browser.bringToFront();
   await browser.load(`${site}/`, `document.getElementById("a") !== null`);
   await appWindow.setWorkerOffline(true);
+  await browser.send("Emulation.setScriptExecutionDisabled", { value: true });
   try {
     await browser.run(send);
-    await browser.waitFor(`location.origin === ${JSON.stringify(origin)} && location.pathname === "/share" && (${HEADING}) === "This wasn't saved"`, "The browser tab did not end at the worker's offline page");
+    await browser.waitFor(`location.origin === ${JSON.stringify(origin)} && location.pathname === "/share" && ${VISIBLE_HEADINGS}.join() === "This wasn't saved"`, "The browser tab did not end at the worker's offline page");
   } finally {
+    await browser.send("Emulation.setScriptExecutionDisabled", { value: false });
     await appWindow.setWorkerOffline(false);
   }
   return shareIdIn(browser);

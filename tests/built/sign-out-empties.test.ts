@@ -32,9 +32,11 @@ import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 // code and never reaches the proxy, so what the phone keeps is put there and
 // read from it with no page of the app acting on it.
 //
-// The app keeps no share and nothing from home for later yet, so the tests put
-// made-up ones in the worker's cache, as src/lib/share/store.ts describes them.
-// The import records are the app's own.
+// The tests put made-up shares in the worker's cache, as src/lib/share/store.ts
+// describes them. The one that waits is a picture, which this version keeps
+// waiting: a link or a note would be saved as soon as a page of the app loads
+// (tests/built/share-offline.test.ts). The app keeps nothing from home for
+// later yet, so that is made up too. The import records are the app's own.
 //
 // "Closed straight after": the app's tab may not load the sign-in page, which
 // Chrome holds back, and is closed as soon as the phone has the reply that
@@ -49,6 +51,8 @@ const sql = postgres(local.dbUrl, { max: 1, onnotice: () => {} });
 const SESSION = sessionCookieOptions(true).name!;
 const [ENDED, DELETED] = markerNames(true);
 const RESTING = "/icons/icon-192.png";
+/** What a sign-out leaves for the sign-in page to say. */
+const NOTES = "/share/state/signed-out/";
 const PAGE_TEXT = "(document.body?.innerText ?? '')";
 // In everything made up that is kept, so a page that showed any of it would hold it.
 const WORDS = "MADE-UP-KEPT-389";
@@ -181,15 +185,15 @@ const keepsOnly = (phone: Phone, kept: Partial<Kept>) => expect.poll(() => keptO
  * Checks that the phone still keeps exactly `kept`, once whatever has just
  * happened has had its time: a while for the browser to tell the worker, and
  * then the worker's answer to a request that comes after it in its queue, and
- * that `account`'s own things are not touched by.
+ * that changes nothing: to dismiss the line of a share there never was.
  */
-async function stillKeeps(phone: Phone, account: TestUser, kept: Kept) {
+async function stillKeeps(phone: Phone, kept: Kept) {
   await sleep(1_500);
   const answered = await phone.rest.run(`navigator.serviceWorker.getRegistration("/share").then((found) => new Promise((resolve) => {
     const { port1, port2 } = new MessageChannel();
     port1.onmessage = (event) => resolve(event.data);
     setTimeout(resolve, 10_000, "no answer");
-    found.active.postMessage({ type: "account", account: ${JSON.stringify(account.id)} }, [port2]);
+    found.active.postMessage({ type: "dismiss", id: ${JSON.stringify(randomUUID())} }, [port2]);
   }))`);
   expect(answered).toBe(true);
   expect(await keptOn(phone)).toEqual(kept);
@@ -231,7 +235,7 @@ async function keepFor(phone: Phone, account: TestUser): Promise<{ kept: Kept; s
     phone,
     [
       { key: "/share/state/account", body: JSON.stringify({ account: account.id }) },
-      { key: metaKey(share), body: JSON.stringify({ ...described, id: share, account: account.id, kind: "note", waitingSince: now }) },
+      { key: metaKey(share), body: JSON.stringify({ ...described, id: share, fileType: "image/png", fileSize: 1, fileCount: 1, account: account.id, kind: "image", waitingSince: now }) },
       { key: fileKey(share), body: `${WORDS} file` },
       { key: metaKey(asking), body: JSON.stringify({ ...described, id: asking }) },
       { key: `/share/home/${randomUUID()}/item`, body: JSON.stringify({ text: `${WORDS} from home` }), headers: { "x-tuckaway-until": String(now + 3_600_000), "x-tuckaway-account": account.id } },
@@ -284,7 +288,12 @@ async function press(tab: ChromeTab, label: string, within?: string) {
 /** As when this tab comes back to the front: the page asks whether it is still signed in. */
 const comeBack = (tab: ChromeTab) => tab.run(`document.dispatchEvent(new Event("visibilitychange"))`);
 
-type Ending = { path: string; act: (phone: Phone, account: Account) => Promise<void>; marker: readonly [string, string]; line: string | null };
+/** What the sign-in page says of the two of `keepFor`'s that will never be saved: the share that waited, and the one that couldn't be. */
+const REMOVED = "2 shares kept on this phone weren't saved, and were removed when you were signed out.";
+const AGAIN = "If you still want them, share them again after you sign in.";
+
+/** `line`: how the sign-in page's notice begins. `note`: why the note that the worker leaves says the session is over, and `removed`, what the page makes of it. */
+type Ending = { path: string; act: (phone: Phone, account: Account) => Promise<void>; marker: readonly [string, string]; line: string | null; note: string | null; removed: string };
 
 async function askForDeletion({ app: tab }: Phone, account: Account) {
   await minuteLater(account);
@@ -299,6 +308,8 @@ const ENDINGS: Record<string, Ending> = {
     act: ({ app: tab }) => press(tab, "Sign out"),
     marker: [ENDED, "out"],
     line: null,
+    note: "signed_out",
+    removed: `${REMOVED} ${AGAIN}`,
   },
   "Sign out everywhere": {
     path: "/settings",
@@ -308,6 +319,8 @@ const ENDINGS: Record<string, Ending> = {
     },
     marker: [ENDED, "out"],
     line: "Signed out on every device.",
+    note: "signed_out",
+    removed: `${REMOVED} ${AGAIN}`,
   },
   "the page finding its session ended from elsewhere": {
     path: "/",
@@ -317,6 +330,8 @@ const ENDINGS: Record<string, Ending> = {
     },
     marker: [ENDED, "1"],
     line: "You were signed out on this device.",
+    note: "ended",
+    removed: `${REMOVED} ${AGAIN}`,
   },
   "the page finding its account stopped": {
     path: "/",
@@ -326,6 +341,8 @@ const ENDINGS: Record<string, Ending> = {
     },
     marker: [ENDED, "stopped"],
     line: "This account can't sign in.",
+    note: "stopped",
+    removed: REMOVED,
   },
   "deleting the account": {
     path: "/delete-account",
@@ -335,6 +352,8 @@ const ENDINGS: Record<string, Ending> = {
     },
     marker: [DELETED, "1"],
     line: "Your account is deleted.",
+    note: null,
+    removed: "",
   },
   "deleting the account, with the reply lost": {
     path: "/delete-account",
@@ -347,6 +366,8 @@ const ENDINGS: Record<string, Ending> = {
     },
     marker: [DELETED, "unconfirmed"],
     line: "You're signed out.",
+    note: null,
+    removed: "",
   },
 };
 
@@ -363,8 +384,21 @@ async function closedStraightAfter(phone: Phone, marker: readonly [string, strin
   expect(await phone.rest.run(hasMarker(marker))).toBe(true);
 }
 
+/** What the notes for the sign-in page say together: their counts added up and the strongest reason, as that page reads them (`takeNote`). They stay. */
+const noteOn = (phone: Phone) =>
+  phone.rest.run(`(async () => {
+    const cache = await caches.open(${JSON.stringify(SHARE_CACHE)});
+    const requests = (await cache.keys()).filter(({ url }) => new URL(url).pathname.startsWith(${JSON.stringify(NOTES)}));
+    const notes = (await Promise.all(requests.map(async (request) => (await cache.match(request))?.json()))).filter(Boolean);
+    if (notes.length === 0) return null;
+    return { count: notes.reduce((sum, { count }) => sum + count, 0), why: ["stopped", "ended", "signed_out"].find((why) => notes.some((note) => note.why === why)) };
+  })()`);
+
+/** The sign-in page's two regions: the notice, and what was removed. */
+const TOLD = `[...document.querySelectorAll('main [role="status"]')].slice(0, 2).map((region) => region.innerText.trim())`;
+
 describe("everything kept for an account is gone after", () => {
-  it.each(Object.entries(ENDINGS))("%s, and another account's record stays", async (_name, { path, act, line }) => {
+  it.each(Object.entries(ENDINGS))("%s, and another account's record stays", async (_name, { path, act, line, removed }) => {
     const [account, another] = [await newAccount("empties"), await newAccount("empties-another")];
     const phone = await newPhone(account, path);
     await keepFor(phone, account);
@@ -378,9 +412,12 @@ describe("everything kept for an account is gone after", () => {
     const status = `document.querySelector("form")?.parentElement.querySelector('[role="status"]')?.innerText ?? null`;
     if (line === null) expect(await phone.app.run(status)).toBe("");
     else await phone.app.waitFor(`(${status})?.startsWith(${JSON.stringify(line)}) === true`, `The sign-in page did not say "${line}"`);
+    // How many weren't saved is said with it, once.
+    await expect.poll(() => phone.app.run(`(${TOLD})[1]`), { timeout: 20_000, interval: 100 }).toBe(removed);
+    expect(await noteOn(phone)).toBeNull();
   }, LONG);
 
-  it.each(Object.entries(ENDINGS))("%s, with the worker not running and Tuckaway closed straight after", async (_name, { path, act, marker }) => {
+  it.each(Object.entries(ENDINGS))("%s, with the worker not running and Tuckaway closed straight after", async (_name, { path, act, marker, note }) => {
     const [account, another] = [await newAccount("empties"), await newAccount("empties-another")];
     const phone = await newPhone(account, path);
     await keepFor(phone, account);
@@ -389,6 +426,8 @@ describe("everything kept for an account is gone after", () => {
     await closedStraightAfter(phone, marker, () => act(phone, account));
     // The sign-in page never loaded, and it is what clears a share that waits for "Save or Discard".
     await keepsOnly(phone, { records: [another.id], asking: 1 });
+    // For the sign-in page, whenever it is opened.
+    expect(await noteOn(phone)).toEqual(note && { count: 2, why: note });
   }, LONG);
 
   it("Sign out, closed straight after, in a browser whose worker can't watch the cookies", async () => {
@@ -414,7 +453,8 @@ describe("everything kept for an account is gone after", () => {
     await phone.rest.run(`void (document.cookie = ${JSON.stringify(`${ENDED}=1; Path=/; Max-Age=600; SameSite=Lax; Secure`)})`);
     expect(await phone.rest.run(hasMarker([ENDED, "1"]))).toBe(true);
     await phone.app.open(`${base}/`);
-    await keepsOnly(phone, { asking: 1 });
+    // The page is drawn for the account, so what is shared from now on is for it.
+    await keepsOnly(phone, { asking: 1, signedIn: account.id });
     await phone.rest.waitFor(NO_MARKER, "The page did not delete the marker");
     expect(await phone.app.run("location.pathname")).toBe("/");
   }, LONG);
@@ -428,6 +468,36 @@ async function unsubscribe({ rest }: Phone) {
 
 // Here no page of the app runs at all, so only the browser waking the worker for the cookie can empty the phone.
 describe("with no page of the app to ask for it", () => {
+  // USE-404: the marker cookie lasts ten minutes, and the note until it is read.
+  it("the sign-in page says it once, however late it is opened, and what an import wrote meanwhile goes then", async () => {
+    const [account, another] = [await newAccount("empties"), await newAccount("empties-another")];
+    const phone = await newPhone(account);
+    await keepFor(phone, account);
+    await put(phone, [recordEntry(another)]);
+    await loadHomeAfterItEnded(phone, account);
+    await keepsOnly(phone, { records: [another.id], asking: 1 });
+    // Its time is over.
+    await phone.rest.send("Network.deleteCookies", { name: ENDED, url: `${base}/` });
+    expect(await phone.rest.run(NO_MARKER)).toBe(true);
+    // A tab that was importing wrote this after the worker had cleared them.
+    const now = Date.now();
+    await put(phone, [], [recordOf(account.id, newBatch(randomUUID(), false, now, [entryFor({ name: `${WORDS}.png`, size: 10, lastModified: now }, randomUUID())]), now)]);
+
+    phone.app = await phone.rest.besideIt();
+    await phone.app.bringToFront();
+    await phone.app.open(`${base}/sign-in`);
+    await phone.app.waitFor(says(REMOVED), "The sign-in page did not say how many were removed");
+    const [notice, removed] = (await phone.app.run(TOLD)) as string[];
+    expect([notice.startsWith("You were signed out on this device."), removed]).toEqual([true, `${REMOVED} ${AGAIN}`]);
+    // The share that waited for "Save or Discard" goes here, as it always has.
+    await keepsOnly(phone, { records: [another.id] });
+    expect(await noteOn(phone)).toBeNull();
+
+    await phone.app.open(`${base}/sign-in`);
+    await sleep(1_000);
+    expect(await phone.app.run(TOLD)).toEqual(["", ""]);
+  }, LONG);
+
   it("a page load that finds the session ended from elsewhere wakes the worker, which empties the phone", async () => {
     const account = await newAccount("empties");
     const phone = await newPhone(account);
@@ -442,7 +512,7 @@ describe("with no page of the app to ask for it", () => {
     const { kept } = await keepFor(phone, account);
     await unsubscribe(phone);
     await loadHomeAfterItEnded(phone, account);
-    await stillKeeps(phone, account, kept);
+    await stillKeeps(phone, kept);
   }, LONG);
 
   it("Sign out on the busy page, which has no script, does too", async () => {
@@ -483,7 +553,7 @@ describe("while the phone remembers no account", () => {
     await loadHomeAfterItEnded(phone, account);
     // The import records go whenever a session is over.
     await keepsOnly(phone, { ...kept, signedIn: null, imports: [] });
-    await stillKeeps(phone, account, { ...kept, signedIn: null, imports: [] });
+    await stillKeeps(phone, { ...kept, signedIn: null, imports: [] });
   }, LONG);
 });
 
@@ -520,8 +590,8 @@ describe("another account on the same phone", () => {
     await signInOn(phone, bob);
     if (worker === "not running") await phone.rest.stopWorkers();
     await phone.app.open(`${base}/`);
-    // The first account's import records go too, as they did before.
-    await keepsOnly(phone, { records: [alice.id], asking: 1 });
+    // The first account's import records go too, as they did before. The share that waited leaves a record, to tell its own account (USE-404).
+    await keepsOnly(phone, { records: [alice.id, alice.id], asking: 1, signedIn: bob.id });
 
     for (const path of ["/", "/settings", `/share?id=${share}`]) {
       await phone.app.open(`${base}${path}`);
@@ -534,7 +604,7 @@ describe("another account on the same phone", () => {
     await phone.app.open(`${base}/settings`);
     await press(phone.app, "Sign out");
     await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "The sign-in page did not load");
-    await keepsOnly(phone, { records: [alice.id] });
+    await keepsOnly(phone, { records: [alice.id, alice.id] });
   }, LONG);
 
   it.each(["/import", "/export", "/guide"])("does so too when that first page is %s", async (path) => {
@@ -545,7 +615,7 @@ describe("another account on the same phone", () => {
     await signInOn(phone, bob);
     await phone.app.open(`${base}${path}`);
     // Import records go on the pages where they went before, which these need not be.
-    const kept: Omit<Kept, "imports"> = { shares: [], files: 0, records: [alice.id], home: [], signedIn: null, asking: 1 };
+    const kept: Omit<Kept, "imports"> = { shares: [], files: 0, records: [alice.id, alice.id], home: [], signedIn: bob.id, asking: 1 };
     await expect.poll(() => keptOn(phone), { timeout: 20_000, interval: 250 }).toMatchObject(kept);
     expect(await phone.app.run("location.pathname")).toBe(path);
   }, LONG);
@@ -557,19 +627,19 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     const phone = await newPhone(account);
     const { kept } = await keepFor(phone, account);
     await phone.app.open(`${base}/`);
-    await stillKeeps(phone, account, kept);
+    await stillKeeps(phone, kept);
 
     await dropSession(phone);
     await comeBack(phone.app);
     await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "The page did not go to sign-in");
     // A share that waits for "Save or Discard" goes on the sign-in page, as it always has.
     const without = { ...kept, asking: 0 };
-    await stillKeeps(phone, account, without);
+    await stillKeeps(phone, without);
     await phone.app.open(`${base}/sign-in`);
-    await stillKeeps(phone, account, without);
+    await stillKeeps(phone, without);
 
     await signInThroughPages(phone.app, account);
-    await stillKeeps(phone, account, without);
+    await stillKeeps(phone, without);
   }, LONG);
 
   it("no connection, and a busy answer", async () => {
@@ -579,10 +649,10 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     // The page left open asks, and gets no answer it can use.
     await offline(phone.app, true);
     await comeBack(phone.app);
-    await stillKeeps(phone, account, kept);
+    await stillKeeps(phone, kept);
     await offline(phone.app, false);
     await busyOn(phone, account);
-    await stillKeeps(phone, account, kept);
+    await stillKeeps(phone, kept);
   }, LONG);
 
   it.each<[string, (tab: ChromeTab, on: boolean) => Promise<unknown>, string]>([
@@ -594,7 +664,7 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     const phone = await newPhone(account, "/settings");
     const { kept } = await keepFor(phone, account);
     /** Import records go at the press, as they did before, if the page gets to it before it leaves. */
-    const still = async () => stillKeeps(phone, account, { ...kept, imports: (await keptOn(phone)).imports });
+    const still = async () => stillKeeps(phone, { ...kept, imports: (await keptOn(phone)).imports });
     await fails(phone.app, true);
     await press(phone.app, "Sign out");
     await phone.app.waitFor(failed, "The press did not fail");
@@ -619,9 +689,10 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     await press(phone.app, "Sign in again");
     await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "Sign in again did not lead to sign-in");
     const waits: Kept = { ...kept, signedIn: null, asking: 0, imports: [] };
-    await stillKeeps(phone, account, waits);
+    await stillKeeps(phone, waits);
     await signInThroughPages(phone.app, account);
-    await stillKeeps(phone, account, waits);
+    await keepsOnly(phone, { ...waits, signedIn: account.id });
+    await stillKeeps(phone, { ...waits, signedIn: account.id });
   }, LONG);
 
   it("Sign in again on the delete page, where the session was found gone", async () => {
@@ -632,7 +703,7 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     await press(phone.app, "Email me a code");
     await press(phone.app, "Sign in again");
     await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "Sign in again did not lead to sign-in");
-    await stillKeeps(phone, account, { ...kept, signedIn: null, asking: 0 });
+    await stillKeeps(phone, { ...kept, signedIn: null, asking: 0 });
   }, LONG);
 
   it("Use a different account, on the app-code step", async () => {
@@ -651,7 +722,7 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     expect(await phone.app.run("location.pathname")).toBe("/sign-in/app-code");
     await press(phone.app, "Use a different account");
     await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "Use a different account did not lead to sign-in");
-    await stillKeeps(phone, account, { ...kept, signedIn: null, asking: 0 });
+    await stillKeeps(phone, { ...kept, signedIn: null, asking: 0 });
   }, LONG);
 
   it("anything another website sends: a message to the app's window, a form to the sign-out address, a link to the sign-in page's words", async () => {
@@ -666,8 +737,8 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     await phone.app.run(`void (window.app = window.open(${JSON.stringify(`${base}/settings`)}, "app"))`);
     const opened = await phone.app.opened();
     await opened.waitFor(`location.pathname === "/settings" && ${says("Sign out everywhere")}`, "The app did not open from the other site");
-    await phone.app.run(`for (const message of ${JSON.stringify([{ type: "empty", account: account.id }, { type: "empty", account: null }, { type: "forget" }, "session-changed"])}) window.app.postMessage(message, "*");`);
-    await stillKeeps(phone, account, kept);
+    await phone.app.run(`for (const message of ${JSON.stringify([{ type: "empty", account: account.id, why: "signed_out" }, { type: "empty", account: null, why: "signed_out" }, { type: "forget" }, "session-changed"])}) window.app.postMessage(message, "*");`);
+    await stillKeeps(phone, kept);
     await opened.send("Page.close");
 
     await visit();
@@ -677,14 +748,14 @@ describe("nothing kept is cleared when it is no sign-out:", () => {
     await sleep(1_000);
     expect(await phone.rest.run(NO_MARKER)).toBe(true);
     const asks = Number(await phone.rest.run(KEPT).then((now) => (now as Kept).asking));
-    await stillKeeps(phone, account, { ...kept, asking: asks });
+    await stillKeeps(phone, { ...kept, asking: asks });
 
     await dropSession(phone);
     for (const words of ["signed_out=everywhere", "google=again", "again=1"]) {
       await visit();
       await phone.app.run(`location.assign(${JSON.stringify(`${base}/sign-in?${words}`)})`);
       await phone.app.waitFor(`location.pathname === "/sign-in" && document.querySelector("h1")?.textContent === "Sign in"`, "The link did not open the sign-in page");
-      await stillKeeps(phone, account, { ...kept, asking: 0 });
+      await stillKeeps(phone, { ...kept, asking: 0 });
     }
   }, LONG);
 });

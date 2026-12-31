@@ -40,7 +40,7 @@ const ELSEWHERE = {
   "app/(app)/row-delete.tsx": 1,
   "app/(app)/search.tsx": 1,
   // The result of a share, in its 40px box (USE-325), and that box.
-  "app/(app)/share/share-screen.tsx": 10,
+  "app/(app)/share/share-screen.tsx": 12,
   // The ticks of a checkbox and a switch, and the arrow after a link's last word.
   "components/checkbox.tsx": 1,
   "components/policy-link.tsx": 1,

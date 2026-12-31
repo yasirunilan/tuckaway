@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 
-import { SHARE_WORKER_SCOPE, SHARE_WORKER_URL } from "@/lib/share/ask-worker";
+import { sendWaiting, SHARE_WORKER_SCOPE, SHARE_WORKER_URL } from "@/lib/share/ask-worker";
 import { browserCaches, pruneInbox } from "@/lib/share/inbox";
 import { watchInstallEvents } from "@/lib/share/install";
 
@@ -11,7 +11,10 @@ import { watchInstallEvents } from "@/lib/share/install";
  * into public/sw.js) on any page of the app, so the first share after a first
  * visit is caught. Its scope is /share: it never starts for any other page or
  * endpoint. Also lets go of shares left on the device for too long (threat
- * 100).
+ * 100), and has the worker save those that wait to be saved, whichever page
+ * the app is opened on (USE-404). It does both again each time the page is
+ * seen again: opening the installed app may only bring it to the front as it
+ * was left, with no page load.
  *
  * In a browser that has the worker, it asks once per page load whether there
  * is a newer one (USE-388). Registering again doesn't ask, and Chrome looks by
@@ -31,10 +34,19 @@ export function ShareWorker() {
           // Without a worker a share lands on the server's fallback, which says it was not saved. Without a newer one, the next page load asks again.
         });
     }
-    const storage = browserCaches();
-    if (storage) void pruneInbox(storage);
+    const lookAfterShares = () => {
+      const storage = browserCaches();
+      if (storage) void pruneInbox(storage);
+      void sendWaiting();
+    };
+    lookAfterShares();
+    const seenAgain = () => {
+      if (document.visibilityState === "visible") lookAfterShares();
+    };
+    document.addEventListener("visibilitychange", seenAgain);
     // Chrome's install offer can come before settings is open; it is kept for it.
     watchInstallEvents(window);
+    return () => document.removeEventListener("visibilitychange", seenAgain);
   }, []);
   return null;
 }
