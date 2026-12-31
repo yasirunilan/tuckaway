@@ -17,8 +17,8 @@ import { z } from "zod";
 
 import { UNREADABLE } from "./triggers";
 
-/** The last release the team read, on 23 December 2026. The README names it too (sign-in-version.test.ts). */
-export const READ_SIGN_IN_VERSION = "v2.200.0";
+/** The last release the team read, on 31 December 2026. The README names it too (sign-in-version.test.ts). */
+export const READ_SIGN_IN_VERSION = "v2.201.0";
 
 /** The live version is the one the team last read. */
 export const SIGN_IN_VERSION_OK = "ok";

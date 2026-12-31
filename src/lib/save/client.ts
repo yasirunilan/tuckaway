@@ -236,15 +236,17 @@ export async function saveText(fetcher: Fetcher, input: TextSave, owner: string 
 
 /**
  * Send an item's small copy to the app (USE-115), with the page's account,
- * and wait for the answer for at most 15 seconds. Every answer is ignored: an
- * image without a small copy shows its placeholder in the list, and its item
- * page sends one later. Never throws.
+ * and wait for the answer for at most 15 seconds, reading it included. Every
+ * answer is ignored: an image without a small copy shows its placeholder in
+ * the list, and its item page sends one later. Never throws.
  */
 export async function sendSmallCopy(fetcher: Fetcher, id: string, copy: SmallCopy, owner: string | null): Promise<void> {
   try {
     const headers: Record<string, string> = { "content-type": copy.contentType };
     if (owner) headers[PAGE_ACCOUNT_HEADER] = owner;
-    await fetcher(smallImagePath(id), { method: "POST", headers, body: copy.blob, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const response = await fetcher(smallImagePath(id), { method: "POST", headers, body: copy.blob, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    // Read, though nothing in it is used: until then the browser counts the request as open (USE-426).
+    await response.arrayBuffer();
   } catch {
     // Nothing to show: the list keeps its placeholder.
   }
@@ -285,6 +287,9 @@ export async function saveImage(fetcher: Fetcher, input: ImageSave, owner: strin
       // only the last step was lost. Anything else is the end of this attempt.
       const code = uploaded.status === 409 ? await errorCode(uploaded) : undefined;
       if (code !== "upload_exists") return { outcome: refusalOf(uploaded.status, code) };
+    } else {
+      // Nothing in this answer is used. It is read so that the browser counts the request as over (USE-426); the save doesn't wait for it.
+      void uploaded.arrayBuffer().catch(() => {});
     }
 
     const base = { kind: "image", id: input.id, contentType: input.contentType };

@@ -87,37 +87,38 @@ describe("the request (test 1)", () => {
 describe("the comparison (test 2)", () => {
   it.each([
     [READ_SIGN_IN_VERSION, SIGN_IN_VERSION_OK],
-    ["v2.201.0", `moved:${READ_SIGN_IN_VERSION}->v2.201.0`],
+    ["v2.202.0", `moved:${READ_SIGN_IN_VERSION}->v2.202.0`],
+    ["v2.200.0", `moved:${READ_SIGN_IN_VERSION}->v2.200.0`],
     ["v2.199.0", `moved:${READ_SIGN_IN_VERSION}->v2.199.0`],
     ["v3.0.0", `moved:${READ_SIGN_IN_VERSION}->v3.0.0`],
   ])("reads %s as %s", async (live, field) => {
     expect(await read(recorder(() => health(live)).fetchImpl)).toBe(field);
   });
 
-  it("is the version the README names, read on 23 December 2026", () => {
-    expect(READ_SIGN_IN_VERSION).toBe("v2.200.0");
+  it("is the version the README names, read on 31 December 2026", () => {
+    expect(READ_SIGN_IN_VERSION).toBe("v2.201.0");
   });
 });
 
 describe("a reply with no plain version is not_a_version, and nothing of it gets through (test 3)", () => {
   const encoder = new TextEncoder();
   it.each<[string, () => Response]>([
-    ["no v", () => health("2.200.0")],
+    ["no v", () => health("2.201.0")],
     ["two numbers", () => health("v2.200")],
-    ["a pre-release", () => health("v2.200.0-rc.1")],
-    ["a leading zero", () => health("v02.200.0")],
-    ["a trailing newline", () => health("v2.200.0\n")],
+    ["a pre-release", () => health("v2.201.0-rc.1")],
+    ["a leading zero", () => health("v02.201.0")],
+    ["a trailing newline", () => health("v2.201.0\n")],
     ["a number of five digits", () => health("v2.20000.0")],
-    ["the marker in the version", () => health(`v2.200.0 ${MARKER}`)],
-    ["markup", () => health(`<b>v2.200.0</b><script>${MARKER}</script>`)],
+    ["the marker in the version", () => health(`v2.201.0 ${MARKER}`)],
+    ["markup", () => health(`<b>v2.201.0</b><script>${MARKER}</script>`)],
     ["a number", () => health(2200)],
     ["null", () => health(null)],
     ["no version key", () => json({ name: `GoTrue ${MARKER}` })],
-    ["an array", () => json(["v2.200.0", MARKER])],
-    ["a string", () => json(`v2.200.0 ${MARKER}`)],
-    ["a body that isn't JSON", () => new Response(`version: v2.200.0 ${MARKER}`, { status: 200 })],
+    ["an array", () => json(["v2.201.0", MARKER])],
+    ["a string", () => json(`v2.201.0 ${MARKER}`)],
+    ["a body that isn't JSON", () => new Response(`version: v2.201.0 ${MARKER}`, { status: 200 })],
     ["an empty body", () => new Response(null, { status: 200 })],
-    ["bytes that aren't UTF-8", () => new Response(new Uint8Array([...encoder.encode('{"version":"v2.200.0","x":"'), 0xff, 0xfe, ...encoder.encode('"}')]), { status: 200 })],
+    ["bytes that aren't UTF-8", () => new Response(new Uint8Array([...encoder.encode('{"version":"v2.201.0","x":"'), 0xff, 0xfe, ...encoder.encode('"}')]), { status: 200 })],
   ])("with %s", async (_what, reply) => {
     const field = await read(recorder(reply).fetchImpl);
 
@@ -129,9 +130,9 @@ describe("a reply with no plain version is not_a_version, and nothing of it gets
   });
 
   it("takes the version alone from a reply that holds more", async () => {
-    const field = await read(recorder(() => json({ version: "v2.201.0", name: MARKER, description: MARKER, extra: { version: "v9.9.9" } })).fetchImpl);
+    const field = await read(recorder(() => json({ version: "v2.202.0", name: MARKER, description: MARKER, extra: { version: "v9.9.9" } })).fetchImpl);
 
-    expect(field).toBe(`moved:${READ_SIGN_IN_VERSION}->v2.201.0`);
+    expect(field).toBe(`moved:${READ_SIGN_IN_VERSION}->v2.202.0`);
     const { line, body } = await whereItGoes(field);
     for (const text of [line, body]) expect(text).not.toContain(MARKER);
   });
@@ -253,7 +254,7 @@ describe("a read that fails is unreadable (test 4)", () => {
 });
 
 describe("the field's fixed form (test 5)", () => {
-  it.each(["ok", "unreadable", "not_a_version", "moved:v2.200.0->v2.201.0", "moved:v2.200.0->v2.199.0", "moved:v9999.9999.9999->v9999.9999.9999", "moved:v0.0.0->v1.0.0"])(
+  it.each(["ok", "unreadable", "not_a_version", "moved:v2.201.0->v2.202.0", "moved:v2.201.0->v2.199.0", "moved:v9999.9999.9999->v9999.9999.9999", "moved:v0.0.0->v1.0.0"])(
     "takes %s",
     (field) => {
       expect(isSignInVersionField(field)).toBe(true);
@@ -262,21 +263,21 @@ describe("the field's fixed form (test 5)", () => {
 
   it.each<[string, unknown]>([
     ["capitals", "OK"],
-    ["a version alone", "v2.200.0"],
-    ["one version", "moved:v2.200.0"],
-    ["a version without its v", "moved:v2.200.0->2.201.0"],
-    ["a pre-release", "moved:v2.200.0->v2.201.0-rc.1"],
-    ["a trailing newline", "moved:v2.200.0->v2.201.0\n"],
+    ["a version alone", "v2.201.0"],
+    ["one version", "moved:v2.201.0"],
+    ["a version without its v", "moved:v2.201.0->2.202.0"],
+    ["a pre-release", "moved:v2.201.0->v2.202.0-rc.1"],
+    ["a trailing newline", "moved:v2.201.0->v2.202.0\n"],
     ["a second line", "ok\noutcome=store_error"],
-    ["more after it", "moved:v2.200.0->v2.201.0;changed:a"],
-    ["markup", "moved:v2.200.0-><b>v2.201.0</b>"],
+    ["more after it", "moved:v2.201.0->v2.202.0;changed:a"],
+    ["markup", "moved:v2.201.0-><b>v2.202.0</b>"],
     ["a trigger field", "missing:one_authenticator"],
-    ["an account's id", "moved:v2.200.0->00000000-0000-4000-8000-00000000000a"],
+    ["an account's id", "moved:v2.201.0->00000000-0000-4000-8000-00000000000a"],
     ["nothing", ""],
     ["over 40 characters", `moved:v9999.9999.9999->v9999.9999.9999${"0".repeat(3)}`],
     ["a number", 2200],
     ["null", null],
-    ["an object", { version: "v2.200.0" }],
+    ["an object", { version: "v2.201.0" }],
   ])("refuses %s", (_what, value) => {
     expect(isSignInVersionField(value)).toBe(false);
   });
@@ -284,7 +285,7 @@ describe("the field's fixed form (test 5)", () => {
 
 describe("the README (test 6)", () => {
   it("names the version the team last read and the day it was read, as the code does", () => {
-    expect(README).toContain(`The last release the team read is \`${READ_SIGN_IN_VERSION}\`, read on 23 December 2026.`);
+    expect(README).toContain(`The last release the team read is \`${READ_SIGN_IN_VERSION}\`, read on 31 December 2026.`);
   });
 
   it("says to report a move privately, through the Security tab, and not in a public issue (ruling (b))", () => {
