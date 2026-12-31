@@ -186,19 +186,19 @@ describe("a backup run", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         requests.push({ url: String(input), headers: [...new Headers(init?.headers)] });
-        return new Response(JSON.stringify({ version: "v2.201.0", name: "GoTrue" }), { status: 200 });
+        return new Response(JSON.stringify({ version: "v2.202.0", name: "GoTrue" }), { status: 200 });
       }),
     );
 
     await startBackupRun(b2Settings({ NEXT_PUBLIC_SUPABASE_URL: PROJECT, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE, SUPABASE_SECRET_KEY: SECRET }));
     const deps = runBackup.mock.calls[0][0];
 
-    expect(await deps.signInVersion(5_000)).toBe("moved:v2.200.0->v2.201.0");
+    expect(await deps.signInVersion(5_000)).toBe("moved:v2.201.0->v2.202.0");
     expect(requests).toEqual([{ url: `${PROJECT}/auth/v1/health`, headers: [["apikey", PUBLISHABLE]] }]);
     expect(JSON.stringify(requests)).not.toContain(SECRET);
     // The field goes with the ping, after the trigger check's.
-    await deps.ping("fail", "ok", "ok", "moved:v2.200.0->v2.201.0");
-    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "ok", { triggers: "ok", signInVersion: "moved:v2.200.0->v2.201.0" });
+    await deps.ping("fail", "ok", "ok", "moved:v2.201.0->v2.202.0");
+    expect(sendBackupPing).toHaveBeenLastCalledWith(new URL(PING), "fail", "ok", { triggers: "ok", signInVersion: "moved:v2.201.0->v2.202.0" });
   });
 
   it("is unreadable, asking nothing, without the project's address or its publishable key, even with the secret key set (USE-290)", async () => {
