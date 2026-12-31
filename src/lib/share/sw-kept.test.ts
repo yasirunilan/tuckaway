@@ -256,6 +256,17 @@ const order = () => worker.fetch.mock.calls.map(([, init]) => (isLook(init) ? "l
 /** Until the first save is on its way. */
 const underWay = () => vi.waitFor(() => expect(sent()).toHaveLength(1));
 const online = () => run(worker, "sync", { tag: TAG });
+/** A page asks, and the worker has heard it: that comes right after the browser has the first name (worker/send.ts). `answer` is what the page is told, once the run is over. */
+async function aPageAsks(): Promise<{ answer: Promise<unknown[]> }> {
+  const registered = new Promise<void>((resolve) => worker.register.mockImplementationOnce(async (tag: string) => {
+    worker.synced.push(tag);
+    resolve();
+  }));
+  const answer = post(worker, { type: "send" });
+  await registered;
+  await new Promise((resolve) => setImmediate(resolve));
+  return { answer };
+}
 /** What the pages were told of a share, in order. */
 function toldOf(id: string) {
   const about = worker.told.filter((news) => news.id === id);
@@ -543,16 +554,7 @@ describe("a run that the browser started, while the connection carries nothing y
   const PAUSE = 1_000;
   /** The answer to each page that asked, there once the run is over. */
   let asked: Promise<unknown[]>[];
-  /** A page asks, and the worker has heard it: that comes right after the browser has the first name (worker/send.ts). */
-  async function pageAsks() {
-    const registered = new Promise<void>((resolve) => worker.register.mockImplementationOnce(async (tag: string) => {
-      worker.synced.push(tag);
-      resolve();
-    }));
-    asked.push(post(worker, { type: "send" }));
-    await registered;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
+  const pageAsks = async () => void asked.push((await aPageAsks()).answer);
   /** A request that Android holds back: it never ends by itself. */
   const hangs = () => new Promise<never>(() => {});
   /** No look is answered, and this much time passes from one to the next. */
@@ -883,28 +885,24 @@ describe("a save that is on its way", () => {
     const running = online();
     await underWay();
     await keepShare(cache, 3, FIRST, NOW + 1);
-    const asked = post(worker, { type: "send" });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    const { answer } = await aPageAsks();
     finish();
-    await Promise.all([running, asked]);
+    await Promise.all([running, answer]);
     expect(sent().map(({ id }) => id)).toEqual([1, 2, 3].map(shareId));
     expect(order()).toEqual(["look", "save", "save", "save"]);
   });
 
   // Tuckaway was opened while Android still held the network back: from then on requests get through.
   describe("when a page asks meanwhile", () => {
-    const ask = () => post(worker, { type: "send" });
-    const aMoment = () => new Promise((resolve) => setTimeout(resolve, 5));
-    /** The first save gets `answer` once `meanwhile` has happened, and each later one is saved. Gives back whether the browser is asked to try again. */
-    async function savedWhile(answer: Answer, meanwhile: () => unknown, start: () => Promise<unknown> = online) {
+    /** The first save gets `answer` once the worker has heard who asks meanwhile, and each later one is saved. Gives back whether the browser is asked to try again. */
+    async function savedWhile(answer: Answer, asks: () => Promise<{ answer: Promise<unknown> }> = aPageAsks, start: () => Promise<unknown> = online) {
       const finish = heldSave(answer);
       const running = start().then(() => false, () => true);
       await underWay();
-      const happened = meanwhile();
-      await aMoment();
+      const asked = await asks();
       finish();
       const retry = await running;
-      await happened;
+      await asked.answer;
       return retry;
     }
     const stillWait = async () => {
@@ -913,9 +911,9 @@ describe("a save that is on its way", () => {
 
     it.each([
       ["the browser started", online, ["look"]],
-      ["a page started", ask, []],
+      ["a page started", () => post(worker, { type: "send" }), []],
     ])("and it gets no answer: it is sent once more at once, with no look, in a run that %s", async (_who, start, first) => {
-      expect(await savedWhile(lost, ask, start)).toBe(false);
+      expect(await savedWhile(lost, aPageAsks, start)).toBe(false);
       expect(order()).toEqual([...first, "save", "save", "save"]);
       expect(sent().map(({ id }) => id)).toEqual([1, 1, 2].map(shareId));
       expect(cache.paths()).toEqual([1, 2].map((n) => recordKey(shareId(n))).concat(REMEMBERED));
@@ -928,14 +926,14 @@ describe("a save that is on its way", () => {
       ["by something in front of Tuckaway, which refuses it", others(403)],
       ["by something in front of Tuckaway, with a page and a 200", others(200)],
     ])("and it is answered %s: no other try follows at once, and the browser is asked to try again", async (_what, answer) => {
-      expect(await savedWhile(answer, ask)).toBe(true);
+      expect(await savedWhile(answer)).toBe(true);
       expect(order()).toEqual(["look", "save"]);
       expect(worker.synced).toEqual(TAGS);
       await stillWait();
     });
 
     it("but only the browser itself does, and it gets no answer: no other try follows at once, and the next one looks first", async () => {
-      expect(await savedWhile(lost, () => online().catch(() => {}))).toBe(true);
+      expect(await savedWhile(lost, async () => ({ answer: online().catch(() => {}) }))).toBe(true);
       expect(order()).toEqual(["look", "save"]);
       await stillWait();
       await online();
@@ -946,11 +944,10 @@ describe("a save that is on its way", () => {
       const finish = heldSave(lost);
       const running = online();
       await underWay();
-      const asked = ask();
-      await aMoment();
+      const { answer } = await aPageAsks();
       expect(await post(worker, { type: "empty", account: FIRST, why: "signed_out" })).toEqual([true]);
       finish();
-      await Promise.all([running, asked]);
+      await Promise.all([running, answer]);
       expect(order()).toEqual(["look", "save"]);
       expect(pathsOf(cache)).toEqual([NOTE]);
     });
@@ -958,8 +955,7 @@ describe("a save that is on its way", () => {
     it("and again while it is sent once more, with no answer to either: a run does that once", async () => {
       const asked: Promise<unknown>[] = [];
       answers(async () => {
-        asked.push(ask());
-        await aMoment();
+        asked.push((await aPageAsks()).answer);
         return lost();
       });
       await expect(online()).rejects.toThrow("still wait");
@@ -971,8 +967,7 @@ describe("a save that is on its way", () => {
     it("and it is answered, but not the next, which was sent after that: no other try follows at once", async () => {
       const asked: Promise<unknown>[] = [];
       answers(async () => {
-        asked.push(ask());
-        await aMoment();
+        asked.push((await aPageAsks()).answer);
         return reply(201)();
       }, lost);
       await expect(online()).rejects.toThrow("still wait");
@@ -985,8 +980,7 @@ describe("a save that is on its way", () => {
       const asked: Promise<unknown>[] = [];
       const during = (answer: Answer, more: () => Promise<unknown> = async () => {}) => async () => {
         await more();
-        asked.push(ask());
-        await aMoment();
+        asked.push((await aPageAsks()).answer);
         return answer();
       };
       await cache.delete(metaKey(shareId(2)));
