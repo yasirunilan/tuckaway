@@ -1,8 +1,8 @@
-import { MAX_NOTE_LENGTH, MAX_URL_LENGTH } from "@/lib/capture/schema";
+import { MAX_NOTE_LENGTH, MAX_URL_LENGTH } from "@/lib/capture/text-size";
 import { cleanSharedTitle } from "@/lib/items/shared-title";
 import { safeHttpUrl } from "@/lib/items/url";
 
-import type { ShareProblem } from "./inbox";
+import type { ShareProblem } from "./store";
 
 // What a share becomes: one link, one note, one image, or a refusal with its
 // reason. The rules are docs/DESIGN.md, "What gets saved".

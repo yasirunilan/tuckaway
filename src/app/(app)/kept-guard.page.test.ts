@@ -7,16 +7,16 @@ import { KeptGuard } from "./kept-guard";
 // What a page drawn for an account tells this phone (USE-389). What then goes
 // is tested in kept-guard-store.page.test.ts, and in src/lib/share/.
 
-const { steps, state } = vi.hoisted(() => ({ steps: [] as string[], state: { marker: false, over: false, held: [] as (() => void)[] | null } }));
+const { steps, state } = vi.hoisted(() => ({ steps: [] as string[], state: { why: null as string | null, held: [] as (() => void)[] | null } }));
 /** Takes its time when the test holds it. */
 const step = vi.hoisted(() => async (name: string) => {
   steps.push(name);
   if (state.held) await new Promise<void>((resolve) => state.held!.push(resolve));
 });
-vi.mock("@/lib/auth/marker-cookies", () => ({ markerIsHere: () => state.marker, overIsHere: () => state.over, removeMarkers: () => void steps.push("markers") }));
+vi.mock("@/lib/auth/marker-cookies", () => ({ reasonHere: () => state.why, removeMarkers: () => void steps.push("markers") }));
 vi.mock("@/lib/import/writer", () => ({ markSignedOut: (now: number) => void steps.push(`signed out, ${typeof now}`) }));
 vi.mock("@/lib/import/device-store", () => ({ clearAllImportRecords: () => step("import records") }));
-vi.mock("@/lib/share/sign-out", () => ({ emptyKept: (account: string | null, over: boolean) => step(`empty for ${account}${over ? ", for certain" : ""}`), keepOnlyFor: (account: string) => step(account) }));
+vi.mock("@/lib/share/sign-out", () => ({ emptyKept: (account: string | null, why: string) => step(`empty for ${account}, ${why}`), keepOnlyFor: (account: string) => step(account) }));
 
 const FIRST = "11111111-1111-4111-8111-111111111111";
 const SECOND = "22222222-2222-4222-8222-222222222222";
@@ -24,8 +24,7 @@ const guard = (account: Promise<string | null>) => createElement(KeptGuard, { ac
 
 beforeEach(() => {
   steps.length = 0;
-  state.marker = false;
-  state.over = false;
+  state.why = null;
   state.held = null;
 });
 
@@ -55,7 +54,7 @@ describe("a page that loads for an account", () => {
   });
 
   it("does nothing when no one is signed in, and leaves a marker to the sign-in page", async () => {
-    state.marker = true;
+    state.why = "ended";
     render(guard(Promise.resolve(null)));
     await act(async () => {});
     expect(steps).toEqual([]);
@@ -93,25 +92,24 @@ describe("a page that loads for an account", () => {
 
 // A session that has just ended elsewhere can still have a page drawn for it.
 describe("a page that loads for an account while a sign-out marker is there", () => {
-  const ASKED = ["signed out, number", "import records", "empty for null", FIRST];
+  const ASKED = ["signed out, number", "import records", "empty for null, ended", FIRST];
 
   it("does what the marker asks, for the account the phone remembers, then lets go of every other's, and deletes the marker last", async () => {
-    state.marker = true;
+    state.why = "ended";
     render(guard(Promise.resolve(FIRST)));
     await act(async () => {});
     expect(steps).toEqual([...ASKED, "markers"]);
   });
 
-  it("passes on whether the marker is certain", async () => {
-    state.marker = true;
-    state.over = true;
+  it.each(["signed_out", "stopped", "deleted"])("passes on why the marker says the session is over: %s", async (why) => {
+    state.why = why;
     render(guard(Promise.resolve(FIRST)));
     await act(async () => {});
-    expect(steps).toEqual(["signed out, number", "import records", "empty for null, for certain", FIRST, "markers"]);
+    expect(steps).toEqual(["signed out, number", "import records", `empty for null, ${why}`, FIRST, "markers"]);
   });
 
   it("keeps the marker until all of it is done, so a page closed meanwhile leaves it for the sign-in page", async () => {
-    state.marker = true;
+    state.why = "ended";
     state.held = [];
     render(guard(Promise.resolve(FIRST)));
     await act(async () => {});

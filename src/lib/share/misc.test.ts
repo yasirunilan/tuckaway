@@ -6,8 +6,10 @@ import { describe, expect, it } from "vitest";
 
 import { config } from "@/proxy";
 
+import type { ItemDetail } from "@/lib/items/detail";
+
 import { missedShare, MISSED_SHARE_PATH } from "./fallback";
-import { savedRow } from "./saved";
+import { savedItemRow, savedRow } from "./saved";
 import { leadsToShare, shareIn } from "./sign-in";
 
 const ROOT = process.cwd();
@@ -151,5 +153,46 @@ describe("the saved row", () => {
     // Saved after asking: the link keeps no title, so home shows its address.
     expect(row("A page", false)).toMatchObject({ status: "ready", notAnalyzed: true, title: "example.com/a", heading: "example.com" });
     expect(row(null, true)).toMatchObject({ status: "ready", notAnalyzed: true, title: "example.com/a", heading: "example.com" });
+  });
+});
+
+describe("the row of an item the share worker saved (USE-404)", () => {
+  const at = "2026-12-30T10:00:00.000000Z";
+  const item: ItemDetail = {
+    id: ID,
+    kind: "link",
+    status: "pending",
+    readFailure: null,
+    createdAt: at,
+    skipAi: false,
+    title: null,
+    sharedTitle: null,
+    titleChanged: false,
+    tagsChanged: false,
+    url: "https://example.com/a",
+    finalUrl: null,
+    note: null,
+    summary: null,
+    tags: [],
+    text: null,
+    tokenLabel: null,
+    image: null,
+    unreadable: false,
+  };
+
+  it("is the one the page draws for a share it saved itself", () => {
+    expect(savedItemRow(item)).toEqual(savedRow({ kind: "link", url: "https://example.com/a", sharedTitle: null }, ID, at, false, null, true));
+    expect(savedItemRow({ ...item, kind: "note", url: null, note: "n", skipAi: true, status: "ready" })).toEqual(savedRow({ kind: "note", note: "n" }, ID, at, true, null, true));
+  });
+
+  it("has the title the sharing app sent when Tuckaway couldn't read the page, and the item's own before it", () => {
+    const unread = { ...item, status: "failed" as const, sharedTitle: "A made-up shared title" };
+    expect(savedItemRow(unread)).toMatchObject({ status: "failed", title: "A made-up shared title" });
+    expect(savedItemRow({ ...unread, title: "A made-up page" })).toMatchObject({ title: "A made-up page" });
+  });
+
+  it("has the item's title once it has one, and nothing of an item that can't be read", () => {
+    expect(savedItemRow({ ...item, status: "ready", title: "A made-up page" })).toMatchObject({ status: "ready", title: "A made-up page" });
+    expect(savedItemRow({ ...item, url: null, unreadable: true })).toMatchObject({ id: ID, unreadable: true, thumbUrl: null });
   });
 });

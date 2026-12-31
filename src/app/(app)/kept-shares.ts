@@ -20,7 +20,7 @@ export const SENDING_MAX_MS = 120_000;
  * Hears when the browser brings this page back as it was left, with its whole
  * document: nothing that the worker told meanwhile has reached it.
  */
-function watchBroughtBack(back: () => void): () => void {
+export function watchBroughtBack(back: () => void): () => void {
   const onPageShow = (event: PageTransitionEvent) => {
     if (event.persisted) back();
   };

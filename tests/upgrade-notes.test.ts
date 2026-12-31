@@ -1587,6 +1587,27 @@ describe("the upgrade note for USE-301", () => {
   });
 });
 
+// Since USE-404 phones hold shares that wait to be saved. A version from
+// before USE-389 leaves them there after a sign-out, and one from before
+// USE-388 deletes them, so no note may send anyone back that far.
+describe("the upgrade note for USE-404, and going back after it", () => {
+  const heading = "## USE-404: a link or text shared with no connection is saved by itself";
+  const text = section(heading).join("\n");
+
+  it("publishes the privacy policy's lines and sets TERMS_VERSION before the merge, and has no migration", () => {
+    expect(text).toMatch(/^\*\*Before the merge: the privacy policy\.\*\*/m);
+    expect(text).toContain("then set `TERMS_VERSION` to the later of the two pages' dates and redeploy, before the pull request merges.");
+    expect(text).toContain("No migration.");
+  });
+
+  it("never goes back to a version from before USE-389, and says so for every note, above the first one", () => {
+    expect(text).toContain("redeploy the previous production deployment in Vercel, but none from before USE-389, as above.");
+    const above = section("# Upgrade notes").join("\n").split("\n## ")[0];
+    expect(above).toContain("**Going back to an older version.** Never redeploy a version from before USE-389 (pull request #347, merged on 30 December 2026) once a version with USE-404 has been live.");
+    expect(above).toContain("This holds for every note below that says to redeploy the previous deployment.");
+  });
+});
+
 // USE-398's migration limits how fast one account can write. Either half works
 // without the other, so it is merged first and pushed from main, the same day,
 // in one push with USE-395's when that one isn't done yet. The note names what
@@ -1609,7 +1630,8 @@ describe("the upgrade note for USE-398", () => {
 
   it("sits just below USE-261's note, and just above USE-395's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(3, 5)).toEqual([heading, RECORD_BOUNDS_HEADING]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([NOT_ANALYZED_TITLE_HEADING, heading, RECORD_BOUNDS_HEADING]);
   });
 
   it("names its own migration, and the seven before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1669,9 +1691,11 @@ describe("the upgrade note for USE-92", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note, just above USE-416's", () => {
+  it("is the newest note with a migration, just above USE-416's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(0, 2)).toEqual([heading, OWN_FOLDER_HEADING]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at, at + 2)).toEqual([heading, OWN_FOLDER_HEADING]);
+    for (const newer of notes.slice(0, at)) expect(section(newer).join("\n"), newer).not.toMatch(/\b\d{14}_[a-z0-9_]+\.sql\b/);
   });
 
   it("names its own migration, and the ten before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1728,9 +1752,10 @@ describe("the upgrade note for USE-416", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("sits just below USE-92's note, the newest, and just above USE-261's", () => {
+  it("sits just below USE-92's note, and just above USE-261's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(1, 3)).toEqual([heading, NOT_ANALYZED_TITLE_HEADING]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual(["## USE-92: an item found by meaning, and only just, says so", heading, NOT_ANALYZED_TITLE_HEADING]);
   });
 
   it("names its own migration, and the nine before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1782,7 +1807,8 @@ describe("the upgrade note for USE-261", () => {
 
   it("sits just below USE-416's note, and just above USE-398's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(2, 4)).toEqual([heading, WRITE_PACE_HEADING]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([OWN_FOLDER_HEADING, heading, WRITE_PACE_HEADING]);
   });
 
   it("names its own migration, and the eight before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1848,7 +1874,8 @@ describe("the upgrade note for USE-395", () => {
 
   it("sits just below USE-398's note, and just above USE-209's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(4, 6)).toEqual([heading, SHARED_TITLE_HEADING]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([WRITE_PACE_HEADING, heading, SHARED_TITLE_HEADING]);
   });
 
   it("names its own migration, and the six before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1905,7 +1932,8 @@ describe("the upgrade note for USE-209", () => {
 
   it("sits just below USE-395's note and just above USE-336's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(5, 7)).toEqual([heading, "## USE-336: home shows a saved item as ready by itself"]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([RECORD_BOUNDS_HEADING, heading, "## USE-336: home shows a saved item as ready by itself"]);
   });
 
   it("names its own migration, and USE-336's, USE-262's, USE-222's, USE-301's and USE-242's, the five before, which this checkout holds just before it", () => {
@@ -1959,7 +1987,8 @@ describe("the upgrade note for USE-336", () => {
 
   it("sits just below USE-209's note and just above USE-262's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(5, 8)).toEqual([SHARED_TITLE_HEADING, heading, "## USE-262: stopping an account completes on its first run"]);
+    const at = notes.indexOf(heading);
+    expect(notes.slice(at - 1, at + 2)).toEqual([SHARED_TITLE_HEADING, heading, "## USE-262: stopping an account completes on its first run"]);
   });
 
   it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {

@@ -33,6 +33,18 @@ export class FakeCache {
   }
 }
 
+/** From now on the file at this path is found as before, but its bytes can't be read. */
+export function breakFile(cache: FakeCache, path: string): void {
+  const match = cache.match.bind(cache);
+  const fails = () => Promise.reject(new DOMException("The file could not be read.", "NotReadableError"));
+  cache.match = async (key) => {
+    const response = await match(key);
+    if (!response || keyOf(key) !== keyOf(path)) return response;
+    const file = Object.assign(await response.blob(), { arrayBuffer: fails, text: fails });
+    return Object.assign(response, { blob: async () => file });
+  };
+}
+
 export class FakeCacheStorage {
   readonly caches = new Map<string, FakeCache>();
 

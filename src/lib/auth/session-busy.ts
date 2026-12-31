@@ -18,9 +18,9 @@ export const SESSION_BUSY_MESSAGE = "Tuckaway is busy. Try again after the numbe
 
 /**
  * On every busy answer, whatever its body. `X-Tuckaway-Busy` is fixed, so
- * that USE-208's service worker (planned) can tell busy from any other 5xx by
- * the header alone, without reading the body, and show its own page for a
- * share it keeps (the plan, 1d and 1e).
+ * that the share worker can tell busy from any other 5xx by the header alone,
+ * without reading the body, once it also keeps a share that a busy Tuckaway
+ * can't take (USE-208, planned).
  */
 export const SESSION_BUSY_HEADERS = { "retry-after": String(SESSION_BUSY_WAIT_SECONDS), "cache-control": "private, no-store", "x-tuckaway-busy": "1" } as const;
 

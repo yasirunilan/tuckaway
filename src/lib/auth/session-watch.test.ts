@@ -21,7 +21,7 @@ describe("checkSession", () => {
   // USE-389: only the proxy's header tells a session that was ended from one that ran out.
   it("tells a session ended from elsewhere, or an account stopped, from one that ran out", async () => {
     expect(await answered(401, { "x-tuckaway-session-ended": "1" })).toBe("ended");
-    expect(await answered(401, { "x-tuckaway-session-ended": "stopped" })).toBe("ended");
+    expect(await answered(401, { "x-tuckaway-session-ended": "stopped" })).toBe("stopped");
     expect(await answered(401)).toBe("changed");
     expect(await answered(409)).toBe("changed");
     expect(await answered(204)).toBe("same");
@@ -41,6 +41,9 @@ describe("sessionVerifier", () => {
     const onEnded = vi.fn();
     await sessionVerifier(async () => "ended", onEnded).verify();
     expect(onEnded).toHaveBeenCalledExactlyOnceWith("ended");
+    const onStopped = vi.fn();
+    await sessionVerifier(async () => "stopped", onStopped).verify();
+    expect(onStopped).toHaveBeenCalledExactlyOnceWith("stopped");
   });
 
   it("does nothing on a session that is the same, or an answer that is not usable", async () => {

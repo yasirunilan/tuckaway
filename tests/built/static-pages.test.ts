@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { BUSY_HEADING } from "@/lib/auth/busy-words";
+import { KEPT_STATUS, keptView } from "@/lib/share/kept-words";
+import { metaKey, SHARE_CACHE } from "@/lib/share/store";
 
 import { signIn, type SessionUser } from "../db/app-session";
 import { createUserWithData, deleteUser } from "../db/helpers";
@@ -15,14 +17,17 @@ import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 // The two pages drawn without the app (USE-341; docs/DESIGN.md, "The worker's
 // offline page" and "Tuckaway is busy", section 1), in Chrome with the built
 // app: the service worker's offline page and the busy page, whose hand-written
-// styles the app's shared ones don't reach. On a phone with touch, at 360px
+// styles the app's shared ones don't reach. The offline page is drawn for a
+// share that asks and for one that is kept to be saved later (USE-404), each
+// made up and put in the worker's cache. On a phone with touch, at 360px
 // and 100% text and at 320px and 200%, in light and dark:
 // - buttons have 10px corners and are at least 48px tall, and the focus ring of
 //   each shows whole;
-// - the heading is 24px, the offline page's "Not saved" line is 40px tall as
-//   the share page's is, and the app icon stands 10px before the wordmark,
-//   32px at any text size;
-// - nothing scrolls sideways or is cut off, and the page loads nothing;
+// - the heading is 24px, the offline page's status line is 40px tall as the
+//   share page's is, or as tall as its words when they take two lines, and the
+//   app icon stands 10px before the wordmark, 32px at any text size;
+// - nothing scrolls sideways or is cut off, and the page loads nothing. Only
+//   the offline page has a script, the one its policy allows;
 // - a button held down turns its pressed colour and shrinks to 98%, or only
 //   changes colour with reduced motion, and comes back when let go. A mouse
 //   holds it, because a touch sent as DevTools' touch events presses nothing
@@ -31,7 +36,10 @@ import { startBuiltApp, type BuiltApp, type SignInGate } from "./start-app";
 // 200% text is the root at 200%. Needs `pnpm build`, the local stack, and
 // Google Chrome or Chromium (README, "Checks").
 
-const SHARE = "/share?id=00000000-0000-4000-8000-000000000000";
+const SHARE_ID = "00000000-0000-4000-8000-000000000000";
+const SHARE = `/share?id=${SHARE_ID}`;
+/** One of the app's icons: a page of the app's origin that runs none of its code. */
+const RESTING = "/icons/icon-192.png";
 const HEIGHT = 640;
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
@@ -46,13 +54,19 @@ const PRESSED = {
   dark: { "Try again": "rgb(166, 214, 197)", "Sign out": "rgb(46, 41, 36)" },
 };
 
-/** `status`: the words of its status line. */
-type Page = { name: string; path: string; heading: string; buttons: (keyof (typeof PRESSED)["light"])[]; status: string | null; offline: boolean };
+/** One line of a status line's words, 14px at 1.4, at a text size. */
+const wordsLine = (scale: number) => 19.6 * scale;
+
+/** `status`: the words of its status line, and how tall that is at a text size. `share`: what the phone holds of the share, for the worker's page. */
+type Page = { name: string; path: string; heading: string; buttons: (keyof (typeof PRESSED)["light"])[]; status: { words: string; height: (scale: number) => number } | null; share: object | null };
 const PAGES: Page[] = [
-  { name: "the offline page", path: SHARE, heading: "This wasn't saved", buttons: ["Try again"], status: "Not saved", offline: true },
-  { name: "the busy page", path: "/settings", heading: BUSY_HEADING, buttons: ["Try again", "Sign out"], status: null, offline: false },
+  // 40px at any text size, as on the share page.
+  { name: "the offline page", path: SHARE, heading: "This wasn't saved", buttons: ["Try again"], status: { words: "Not saved", height: () => 40 }, share: {} },
+  // Beside its clock, its words take two lines at 320px and 200% text.
+  { name: "the offline page of a share that is kept", path: SHARE, heading: keptView("offline").heading, buttons: [], status: { words: KEPT_STATUS, height: (scale) => Math.max(40, 2 * wordsLine(scale)) }, share: { autoSave: true, waitingSince: Date.now(), kind: "note" } },
+  { name: "the busy page", path: "/settings", heading: BUSY_HEADING, buttons: ["Try again", "Sign out"], status: null, share: null },
   // Its line keeps its own height: its words' line, or its 20px clock when that is taller.
-  { name: "the busy page at a share's address", path: SHARE, heading: BUSY_HEADING, buttons: ["Try again", "Sign out"], status: "Not saved yet", offline: false },
+  { name: "the busy page at a share's address", path: SHARE, heading: BUSY_HEADING, buttons: ["Try again", "Sign out"], status: { words: "Not saved yet", height: (scale) => Math.max(20, wordsLine(scale)) }, share: null },
 ];
 
 let app: BuiltApp & { gate: SignInGate };
@@ -93,10 +107,15 @@ async function open(page: Page): Promise<ChromeTab> {
   const tab = await chrome.newTab();
   await tab.send("Emulation.setDeviceMetricsOverride", { width: 360, height: HEIGHT, deviceScaleFactor: 1, mobile: true });
   await tab.emulate({ touch: true, reducedMotion: false });
-  if (page.offline) {
+  if (page.share) {
     // Any page of the app registers the worker, sign-in too.
     await tab.load(`${app.base}/sign-in`, `document.querySelector("h1") !== null`);
     await tab.waitFor(`navigator.serviceWorker.getRegistration("/share").then((found) => Boolean(found?.active))`, "The share worker was not registered and active");
+    // The sign-in page empties a held share, so this one is put there from a page that does nothing. A page has shown it before, so the worker's page asks nothing about it.
+    await tab.load(`${app.base}${RESTING}`, `document.readyState === "complete"`);
+    const now = Date.now();
+    const held = { id: SHARE_ID, receivedAt: now, title: "", text: "A made-up note", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0, openedAt: now, ...page.share };
+    await tab.run(`caches.open(${JSON.stringify(SHARE_CACHE)}).then((cache) => cache.put(${JSON.stringify(metaKey(SHARE_ID))}, Response.json(${JSON.stringify(held)}))).then(() => true)`);
     await tab.setWorkerOffline(true);
   } else {
     app.gate.refuse();
@@ -134,7 +153,7 @@ const SHAPE = `(() => {
     status: status && { words: status.textContent, height: round(box(status).height), above: round(box(status).top - box(document.querySelector("header")).bottom), below: round(box(h1).top - box(status).bottom) },
     icon: icon && { width: round(box(icon).width), height: round(box(icon).height), gap: round(word.getBoundingClientRect().left - box(icon).right), offCentre: round(Math.abs(middle(word.getBoundingClientRect()) - middle(box(icon)))), name: icon.getAttribute("aria-label"), hidden: icon.getAttribute("aria-hidden") },
     sideways: document.documentElement.scrollWidth - innerWidth,
-    cut: [...document.querySelectorAll("main p:not(.alert), h1, a, button, .bar")].filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight + 1 || box(one).left < 0 || box(one).right > innerWidth).map((one) => one.textContent),
+    cut: [...document.querySelectorAll("main p:not(.alert, .said), h1, a, button, .bar")].filter((one) => one.scrollWidth > one.clientWidth || one.scrollHeight > one.clientHeight + 1 || box(one).left < 0 || box(one).right > innerWidth).map((one) => one.textContent),
     loaded: performance.getEntriesByType("resource").map((entry) => entry.name),
     scripts: document.scripts.length,
     highlight: [...document.querySelectorAll("a, button")].map((one) => getComputedStyle(one).webkitTapHighlightColor),
@@ -154,13 +173,11 @@ describe.each(PAGES)("$name", (page) => {
       const shape = (await tab.run(SHAPE)) as Shape;
       const scale = percent / 100;
       expect({ at, heading: shape.heading }).toEqual({ at, heading: { size: 24 * scale, line: 30 * scale, weight: "500" } });
-      // The offline page's line is 40px at any text size, as on the share page; the busy page's grows with its words.
-      const line = page.offline ? 40 : Math.max(20, 19.6 * scale);
-      const status = page.status && { words: page.status, height: line, above: 48, below: 8 };
+      const status = page.status && { words: page.status.words, height: page.status.height(scale), above: 48, below: 8 };
       expect({ at, status: shape.status }).toEqual({ at, status });
       expect({ at, icon: shape.icon }).toEqual({ at, icon: { width: 32, height: 32, gap: 10, offCentre: expect.any(Number), name: null, hidden: "true" } });
       expect(shape.icon.offCentre, `${at}: the icon's middle and the word's`).toBeLessThanOrEqual(1);
-      expect({ at, sideways: shape.sideways, cut: shape.cut, loaded: shape.loaded, scripts: shape.scripts }).toEqual({ at, sideways: 0, cut: [], loaded: [], scripts: 0 });
+      expect({ at, sideways: shape.sideways, cut: shape.cut, loaded: shape.loaded, scripts: shape.scripts }).toEqual({ at, sideways: 0, cut: [], loaded: [], scripts: page.share ? 1 : 0 });
       expect({ at, highlight: shape.highlight }).toEqual({ at, highlight: page.buttons.map(() => "rgba(0, 0, 0, 0)") });
 
       // Focus on a button that has it already would not bring it into view.
@@ -173,7 +190,7 @@ describe.each(PAGES)("$name", (page) => {
     }
   }, 60_000);
 
-  it("a held button takes its pressed look and comes back when let go, and a finger's tap makes it :active", async () => {
+  it.runIf(page.buttons.length > 0)("a held button takes its pressed look and comes back when let go, and a finger's tap makes it :active", async () => {
     const tab = await open(page);
     // For a failure's message: what of a press reached the page.
     await tab.run(`(() => {

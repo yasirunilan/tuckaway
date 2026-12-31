@@ -1,10 +1,11 @@
 import type { FakeCache } from "./fake-caches";
 import type { ShareRecord } from "./kept";
 
-// Made-up shares and items from home that wait to be saved, as a later
-// version is planned to write them (decision 201, USE-374), for the tests of
-// emptying them (USE-389) and of showing them (USE-402, USE-403). Written out,
-// not made with the app's code: this is what will be on a phone.
+// Made-up shares that wait to be saved, as the share worker writes them
+// (decision 201), and items from home, as a later version is planned to
+// (USE-374). For the tests of emptying them (USE-389), of showing them
+// (USE-402, USE-403) and of saving them (USE-404). Written out, not made with
+// the app's code: this is what is on a phone.
 
 export const FIRST = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
 export const SECOND = "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e";
@@ -71,11 +72,22 @@ export async function holdFor(cache: FakeCache, id: string, now: number): Promis
   return key;
 }
 
-/** What a sign-out leaves for the sign-in page to say (USE-403). */
+/** What a sign-out leaves for the sign-in page to say (USE-403) is under this address: a note for each time the phone was emptied (USE-404). */
 export const NOTE = "/share/state/signed-out";
+const isNote = (path: string) => path.startsWith(`${NOTE}/`);
+
+/** Puts a note there, or what is stored in place of one. */
 export async function leaveNote(cache: FakeCache, note: unknown): Promise<void> {
-  await cache.put(NOTE, Response.json(note));
+  await cache.put(`${NOTE}/${crypto.randomUUID()}`, typeof note === "string" ? new Response(note) : Response.json(note));
 }
+
+/** The notes that are there, each as it is stored. */
+export async function notesOf(cache: FakeCache): Promise<unknown[]> {
+  return Promise.all(cache.paths().filter(isNote).map(async (path) => (await cache.match(path))!.json()));
+}
+
+/** What is stored, as `paths` gives it, with each note as `NOTE`: its own address is a different one every time. */
+export const pathsOf = (cache: FakeCache) => cache.paths().map((path) => (isNote(path) ? NOTE : path));
 
 /** The id of the share that `keepFor` keeps for an account. */
 export const shareOf = (account: string) => IDS[account];

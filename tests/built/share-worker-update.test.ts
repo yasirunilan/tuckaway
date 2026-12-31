@@ -33,6 +33,8 @@ const ON_THE_WAY = `/sign-in?next=${encodeURIComponent("/share?id=0b9f3c1e-2a4d-
 
 const HELD = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
 const KEPT = "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40";
+/** A share that is over. One that has its record waits no more, so this is another than the one that is kept. */
+const OVER = "3e8a2b1d-5c7f-4f80-9d9e-0c1d2e3f4a5b";
 const AT_HOME = "/share/home/5a6c4d3f-7e91-4ba2-8fb0-2e3f4a5b6c7d/item";
 
 let front: Server;
@@ -97,7 +99,7 @@ describe("a new share worker (USE-388)", () => {
       [metaKey(HELD), { id: HELD, receivedAt: now, title: "", text: "A made-up note", url: "", problem: null, fileType: null, fileSize: null, fileCount: 0 }],
       [metaKey(KEPT), { id: KEPT, receivedAt: old, waitingSince: old }],
       [fileKey(KEPT), "a made-up picture"],
-      [`/share/record/${KEPT}`, { made: "up" }],
+      [`/share/record/${OVER}`, { made: "up" }],
       ["/share/state/account", { made: "up" }],
       [AT_HOME, { made: "up" }],
     ] as const;

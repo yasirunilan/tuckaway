@@ -11,8 +11,7 @@ import { SettingsScreen } from "./settings-screen";
 
 // Settings' line about the shares this phone keeps to be saved later
 // (USE-402; docs/DESIGN.md, "Shares saved later"): signing out
-// removes them. What is kept is made up, as a later version is planned to
-// keep it.
+// removes them. What is kept is made up, as the share worker keeps it.
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {}, back() {}, push() {}, replace() {}, prefetch() {} }) }));
 vi.mock("@/lib/settings/manage", () => ({ getSkipAiByDefault: vi.fn(), setSkipAiByDefault: vi.fn() }));

@@ -265,7 +265,7 @@ function DeleteAccount({
       withAppCode: authenticator,
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
-      emptyKept: () => emptyKept(owner, true),
+      emptyKept: () => emptyKept(owner, "deleted"),
       markMaybeDeleted,
       leave: (path) => window.location.replace(path),
       now: Date.now,

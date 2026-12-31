@@ -48,7 +48,7 @@ it("with a marker there, the account's own things go before the marker does", as
   mark();
   await drawnFor(FIRST);
   await vi.waitFor(() => expect(document.cookie).toBe(""));
-  expect(cache.paths()).toEqual([second.record]);
+  expect(cache.paths()).toEqual([REMEMBERED, second.record].sort());
   expect(device.imports.size).toBe(0);
 });
 
@@ -57,7 +57,7 @@ it("with a marker there after \"Sign in again\", which forgets the account, noth
   mark();
   await drawnFor(FIRST);
   await vi.waitFor(() => expect(document.cookie).toBe(""));
-  expect(cache.paths()).toEqual([...allOf(first), second.record].sort());
+  expect(cache.paths()).toEqual([REMEMBERED, ...allOf(first), second.record].sort());
 });
 
 it("with the sign-out marker there instead, as when another tab was signed out meanwhile, everything goes but the records", async () => {
@@ -65,7 +65,15 @@ it("with the sign-out marker there instead, as when another tab was signed out m
   mark("out");
   await drawnFor(FIRST);
   await vi.waitFor(() => expect(document.cookie).toBe(""));
-  expect(cache.paths()).toEqual([first.record, second.record].sort());
+  expect(cache.paths()).toEqual([REMEMBERED, first.record, second.record].sort());
+});
+
+it("on a phone with no store of ours yet, and a worker that is still being installed, the account is remembered", async () => {
+  await caches.delete(SHARE_CACHE);
+  vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { serviceWorker: { getRegistration: async () => ({ active: null }) } }));
+  await drawnFor(FIRST);
+  await vi.waitFor(async () => expect(await caches.has(SHARE_CACHE)).toBe(true));
+  await vi.waitFor(async () => expect(((await caches.open(SHARE_CACHE)) as unknown as FakeCache).paths()).toEqual([REMEMBERED]));
 });
 
 it("with no marker there, only the other account's things go", async () => {

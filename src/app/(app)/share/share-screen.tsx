@@ -7,6 +7,7 @@ import { Button, BUTTON_LINK, FOCUS } from "@/components/button";
 import { CheckIcon, ClockIcon, ErrorIcon, EyeOffIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
 import { SIGN_IN_PATH } from "@/lib/auth/routes";
+import { fetchItem } from "@/lib/items/detail-client";
 import type { ListItem } from "@/lib/items/summary";
 import { allowanceTime, shareLine } from "@/lib/limits/data-budget-words";
 import { isLimitRefusal, type LimitRefusal } from "@/lib/limits/limits";
@@ -15,24 +16,40 @@ import { shareLimitView } from "@/lib/limits/words";
 import { safeHttpUrl } from "@/lib/items/url";
 import { shrinkImage } from "@/lib/save/shrink";
 import { arrivedByRedirect, navigationEntries } from "@/lib/share/arrival";
+import { askToKeep, sendWaiting, watchShareNews } from "@/lib/share/ask-worker";
 import { mayAutoSave } from "@/lib/share/auto-save";
-import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry } from "@/lib/share/inbox";
+import { browserCaches, deleteEntry, isHeld, isShareId, markOpened, pruneInbox, readEntry, readShareNow, type ShareEntry } from "@/lib/share/inbox";
 import { platformOf } from "@/lib/share/install";
 import { interpretShare, sharedText, type Interpretation } from "@/lib/share/interpret";
+import { dismissShare, type EndCause } from "@/lib/share/kept";
+import { ENDED_WHY, FULL_TEXT, KEPT_STATUS, keptSaid, keptView, type KeptWhy } from "@/lib/share/kept-words";
 import { prepareImage, type PreparedImage } from "@/lib/save/prepare";
 import { saveShare, type Saveable } from "@/lib/share/save";
-import { savedRow } from "@/lib/share/saved";
-import { causeOfOutcome, causeOfRefusal, failView, type FailCause } from "@/lib/share/screen";
+import { savedItemRow, savedRow } from "@/lib/share/saved";
+import { causeOfOutcome, causeOfRefusal, failView, limitIn, type FailCause } from "@/lib/share/screen";
 
 import { ImagesPaused } from "../allowance-notice";
 import { useBlobAddress } from "../blob-address";
 import { ItemRow } from "../item-row";
+import { watchBroughtBack } from "../kept-shares";
 
 // The share page: saves what another app shared, then says plainly whether
 // it was saved. "Saved" is shown only after the server confirmed the save;
 // every other ending is one of the "Not saved" states in
 // src/lib/share/screen.ts. What was shared is drawn as text only, never in
 // an attribute, the title or a live region (threat 17).
+//
+// A share that it saves without asking, while the phone is offline, is handed
+// to the share worker (USE-404), which keeps it on the phone and saves it by
+// itself later. From then on only the worker sends it, and this page shows
+// what the worker tells of it, or what the phone says became of it.
+
+/**
+ * How long the page waits for news of a kept share while it says "Saving…",
+ * before it reads the phone instead: longer than the worker takes for one
+ * share, with its one wait of a minute. The browser may have stopped it.
+ */
+export const NEWS_WAIT_MS = 120_000;
 
 /**
  * What the page holds of the share, in memory, for as long as it is shown.
@@ -56,10 +73,18 @@ type Phase =
    * set across those tries, so the wait is said once.
    */
   | { name: "saving"; waiting?: boolean; busy?: boolean }
-  /** `imageWaitsUntil`: an image to be read while the image allowance is reached (USE-166), and when it will be. */
-  | { name: "saved"; item: ListItem; skipAi: boolean | null; at: number; imageWaitsUntil: string | null }
+  /**
+   * `imageWaitsUntil`: an image to be read while the image allowance is reached (USE-166), and when it will be.
+   * `item`: null when the share worker saved it and its row couldn't be read back.
+   */
+  | { name: "saved"; item: ListItem | null; skipAi: boolean | null; at: number; imageWaitsUntil: string | null }
   | { name: "discarded" }
-  | { name: "failed"; cause: FailCause; held: boolean }
+  /** `full`: offline, and this phone keeps as many shares as it may (USE-404). */
+  | { name: "failed"; cause: FailCause; held: boolean; full?: boolean }
+  /** On this phone, and saved by itself later (USE-404). */
+  | { name: "kept"; why: KeptWhy }
+  /** It was kept, and ended without being saved. What was shared is gone from the phone. */
+  | { name: "ended"; cause: Exclude<EndCause, "deleted"> }
   /** One of the account's limits (USE-102). Never tried again by itself, and the share is let go. `at`: when it was refused. */
   | { name: "limited"; refusal: LimitRefusal; at: number }
   /** Too many requests from the account today (USE-116). Never tried again by itself, and the share is let go. */
@@ -86,6 +111,101 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
   // link's shared title (USE-209), and every later try of it, Try again or
   // the minute's wait, sends the same.
   const savedWithoutAsking = useRef(false);
+  // The share is kept, and the worker's news says what becomes of it.
+  const following = useRef(false);
+  const noNews = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  function expectNews() {
+    following.current = true;
+    clearTimeout(noNews.current);
+    noNews.current = setTimeout(() => void look(), NEWS_WAIT_MS);
+  }
+
+  function finished() {
+    following.current = false;
+    clearTimeout(noNews.current);
+  }
+
+  function showKept(busy = false) {
+    following.current = true;
+    clearTimeout(noNews.current);
+    setPhase({ name: "kept", why: busy ? "busy" : navigator.onLine ? "failed" : "offline" });
+  }
+
+  /** The worker saved it: the row is the item's own, read back by its id. */
+  async function showSaved(id: string) {
+    finished();
+    const at = Date.now();
+    const item = await fetchItem((input, init) => fetch(input, init), id, owner);
+    // Deleted since, from here or elsewhere.
+    if (item === "not_found") return setPhase({ name: "failed", cause: "expired", held: false });
+    const found = typeof item === "object" && "id" in item ? item : null;
+    setPhase({ name: "saved", item: found && savedItemRow(found), skipAi: found && found.skipAi, at, imageWaitsUntil: null });
+  }
+
+  /** It ended without being saved. The page says why, so home needs no line about it. `refusal`: the limit's numbers, which only the worker's news has. */
+  function showEnded(id: string, cause: EndCause, refusal?: unknown) {
+    finished();
+    void dismissShare(id);
+    const at = Date.now();
+    const limit = limitIn(refusal, at);
+    if (cause === "deleted") return setPhase({ name: "failed", cause: "expired", held: false });
+    if (limit) return setPhase(limit.outcome === "slow_down" ? { name: "slowed", slowDown: limit.slowDown } : { name: "limited", refusal: limit, at });
+    setPhase({ name: "ended", cause });
+  }
+
+  /** Shows what the phone says of a share that is or was kept, and gives back false for one that never was. */
+  async function look(refusal?: unknown): Promise<boolean> {
+    const storage = browserCaches();
+    if (!storage || !isShareId(shareId)) return false;
+    const now = await readShareNow(storage, shareId, owner);
+    if (now.state === "new" || now.state === "asks") return false;
+    if (now.state === "kept") showKept();
+    else if (now.state === "saved") await showSaved(shareId);
+    else if (now.state === "ended") showEnded(shareId, now.cause, refusal);
+    else {
+      finished();
+      setPhase({ name: "failed", cause: "expired", held: false });
+    }
+    return true;
+  }
+
+  useEffect(() => {
+    const stop = watchShareNews((news) => {
+      // Of any share: the worker is at work, one share at a time.
+      if (following.current) expectNews();
+      if (news.id !== shareId) return;
+      if (news.state === "waiting") return showKept(news.busy);
+      // Why it ended is in its record.
+      if (news.state === "ended") return void look(news.refusal);
+      if (news.state === "saved") return void showSaved(news.id);
+      expectNews();
+      setPhase({ name: "saving" });
+    });
+    // Shown again after the router hid it: this page heard nothing meanwhile.
+    if (following.current) void look();
+    // The same when the browser itself brings it back, with its whole document.
+    const stopWatching = watchBroughtBack(() => following.current && void look());
+    return () => {
+      stop();
+      stopWatching();
+      clearTimeout(noNews.current);
+    };
+    // The screen is keyed by account and share, so this is for the one share.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /**
+   * The phone is offline: a share that was to be saved without asking is
+   * handed to the worker. True once the page shows what became of it; `full`:
+   * the phone keeps as many as it may.
+   */
+  async function handOver(id: string): Promise<boolean | "full"> {
+    if (!savedWithoutAsking.current || navigator.onLine) return false;
+    const answer = await askToKeep(id);
+    if (answer === "full") return "full";
+    return answer !== null && answer !== "not_kept" && (await look());
+  }
 
   async function save(entry: Shared, busy = false) {
     const storage = browserCaches();
@@ -95,7 +215,8 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
 
     // Told apart before anything is sent: the browser itself says it is offline.
     if (!navigator.onLine) {
-      setPhase({ name: "failed", cause: "offline", held: await isHeld(storage, shareId) });
+      const handed = await handOver(shareId);
+      if (handed !== true) setPhase({ name: "failed", cause: "offline", held: await isHeld(storage, shareId), full: handed === "full" });
       return;
     }
 
@@ -154,6 +275,12 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       return;
     }
     const cause = causeOfOutcome(result.outcome);
+    if (cause === "no_answer") {
+      // The connection went while it was saving. If that save did arrive, the worker's, with the same id, makes no second item.
+      const handed = await handOver(shareId);
+      if (handed === true) return;
+      if (handed === "full") return setPhase({ name: "failed", cause: "offline", held: await isHeld(storage, shareId), full: true });
+    }
     // A refusal that another try cannot change ends the share. Signed out and
     // another account keep it, to be checked after signing in or reloading.
     if (cause === "rejected") await deleteEntry(storage, shareId);
@@ -169,13 +296,23 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       if (!storage || !isShareId(shareId)) return setPhase({ name: "failed", cause: "expired", held: false });
       const now = Date.now();
       await pruneInbox(storage);
+      const { state } = await readShareNow(storage, shareId, owner);
+      // Handled before this page was opened: saved, ended, or nothing is known of it.
+      if (state !== "kept" && (await look())) return;
       const entry = await readEntry(storage, shareId);
+      if (state === "kept") {
+        // Only the worker sends it. It is asked now, and tells how that goes.
+        if (entry) setShared(sharedOf(entry));
+        setPhase({ name: "saving" });
+        expectNews();
+        if (!(await sendWaiting())) await look();
+        return;
+      }
       if (!entry) return setPhase({ name: "failed", cause: "expired", held: false });
 
-      const { meta, file } = entry;
-      const fields = { title: meta.title, text: meta.text, url: meta.url, problem: meta.problem, hasFile: file !== null };
-      const what = interpretShare(fields);
-      const held: Shared = { what, text: sharedText(fields, what), fileCount: meta.fileCount, file };
+      const { meta } = entry;
+      const held = sharedOf(entry);
+      const { what } = held;
       setShared(held);
 
       if (what.kind === "refused") {
@@ -193,7 +330,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
         now,
       });
       // Any later look at this share (a reload, coming back to it) asks first.
-      await markOpened(storage, meta, now);
+      await markOpened(storage, shareId, now, auto);
       if (auto) {
         savedWithoutAsking.current = true;
         await save(held);
@@ -220,22 +357,41 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
   return (
     <>
       <Body phase={phase} shared={shared} preview={preview} skipAiByDefault={skipAiByDefault} heading={heading} onSave={() => shared && void save(shared)} onDiscard={() => void discard()} signInAgain={signInAgain} />
-      {/* Polite: "Saving…", then "Saved." or "Nothing was saved." once each. Never anything shared. */}
+      {/* Polite: "Saving…", then "Saved.", what "Kept on this phone" says, or "Nothing was saved." once each. Never anything shared. */}
       <p role="status" className="sr-only">
-        {phase.name === "saving" ? (phase.busy ? BUSY_SHARE_WAITING_STATUS : phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "discarded" ? "Nothing was saved." : ""}
+        {phase.name === "saving" ? (phase.busy ? BUSY_SHARE_WAITING_STATUS : phase.waiting ? SHARE_WAITING_STATUS : "Saving…") : phase.name === "saved" ? "Saved." : phase.name === "kept" ? keptSaid(phase.why) : phase.name === "discarded" ? "Nothing was saved." : ""}
       </p>
       {/* Every "Not saved" is announced once: its heading and paragraph, both fixed words. */}
       <div role="alert" className="sr-only">
         {phase.name === "failed"
-          ? `${failView(phase.cause, phase.held).heading}. ${failView(phase.cause, phase.held).paragraph}`
-          : phase.name === "limited"
-            ? `${shareLimitView(phase.refusal, phase.at).heading}. ${shareLimitView(phase.refusal, phase.at).paragraph}`
-            : phase.name === "slowed"
-              ? `${shareSlowDownView(phase.slowDown).heading}. ${shareSlowDownView(phase.slowDown).paragraph}`
-              : ""}
+          ? `${failedView(phase).heading}. ${failedView(phase).paragraph}`
+          : phase.name === "ended"
+            ? `${NOT_SAVED}. ${ENDED_WHY[phase.cause]}`
+            : phase.name === "limited"
+              ? `${shareLimitView(phase.refusal, phase.at).heading}. ${shareLimitView(phase.refusal, phase.at).paragraph}`
+              : phase.name === "slowed"
+                ? `${shareSlowDownView(phase.slowDown).heading}. ${shareSlowDownView(phase.slowDown).paragraph}`
+                : ""}
       </div>
     </>
   );
+}
+
+/** What the page holds of a share the phone has. */
+function sharedOf({ meta, file }: ShareEntry): Shared {
+  const fields = { title: meta.title, text: meta.text, url: meta.url, problem: meta.problem, hasFile: file !== null };
+  const what = interpretShare(fields);
+  return { what, text: sharedText(fields, what), fileCount: meta.fileCount, file };
+}
+
+/** The heading of a share that wasn't saved, as for any other reason. */
+const NOT_SAVED = failView("offline", false).heading;
+
+/** A "Not saved" state's words and what it offers. */
+function failedView({ cause, held, full }: Extract<Phase, { name: "failed" }>) {
+  const view = failView(cause, held);
+  // "Try again" is what its words ask for, so they need a share that is still there.
+  return full && held ? { ...view, paragraph: FULL_TEXT } : view;
 }
 
 type BodyProps = {
@@ -285,13 +441,16 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
         <>
           <Status key={phase.name} icon={<CheckIcon size={24} />} circled>Saved</Status>
           {title("Saved to Tuckaway")}
-          <ul className="mt-6 -mx-4 md:-mx-3">
-            {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
-            <ImagesPaused value={phase.imageWaitsUntil !== null}>
-              <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
-            </ImagesPaused>
-          </ul>
-          <PrivacyAfter skipAi={phase.skipAi} />
+          {phase.item ? (
+            <ul className="mt-6 -mx-4 md:-mx-3">
+              {/* While the image allowance is reached the image waits: home's row, with the still clock (USE-166). */}
+              <ImagesPaused value={phase.imageWaitsUntil !== null}>
+                <ItemRow item={phase.item.kind === "image" ? { ...phase.item, thumbUrl: preview } : phase.item} now={phase.at} timeZone={undefined} />
+              </ImagesPaused>
+            </ul>
+          ) : null}
+          {/* Without the item, the page can't tell which of the two lines is true. */}
+          {phase.item ? <PrivacyAfter skipAi={phase.skipAi} /> : null}
           {phase.imageWaitsUntil ? <AllowanceLine resetsAt={phase.imageWaitsUntil} now={phase.at} /> : null}
           <div className="mt-8">{goHome}</div>
         </>
@@ -310,6 +469,32 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
           <Button variant="outlined" className="mt-3" onClick={onDiscard}>
             Discard
           </Button>
+        </>
+      );
+    case "kept": {
+      // Nothing to press: it is saved by itself.
+      const view = keptView(phase.why);
+      return (
+        <>
+          <Status key={phase.name} icon={<ClockIcon size={20} />} tone="pending">
+            {KEPT_STATUS}
+          </Status>
+          {title(view.heading)}
+          <Paragraph>{view.paragraph}</Paragraph>
+          {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
+        </>
+      );
+    }
+    case "ended":
+      return (
+        <>
+          <Status key={phase.name} icon={<ErrorIcon size={20} />} tone="danger">
+            Not saved
+          </Status>
+          {title(NOT_SAVED)}
+          <Paragraph>{ENDED_WHY[phase.cause]}</Paragraph>
+          {shared ? <SharedBlock shared={shared} preview={preview} /> : null}
+          <div className="mt-6">{goHome}</div>
         </>
       );
     case "discarded":
@@ -349,7 +534,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
       );
     }
     case "failed": {
-      const view = failView(phase.cause, phase.held);
+      const view = failedView(phase);
       return (
         <>
           {view.icon === "padlock" ? (
@@ -357,7 +542,7 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
               Not saved
             </Status>
           ) : (
-            <Status key={phase.name} icon={<ErrorIcon size={20} />} danger>
+            <Status key={phase.name} icon={<ErrorIcon size={20} />} tone="danger">
               Not saved
             </Status>
           )}
@@ -387,6 +572,8 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
   }
 }
 
+const TONE = { foreground: "text-foreground", danger: "text-danger", pending: "text-pending" };
+
 /**
  * The status line (docs/DESIGN.md, A5, "Share page"). Its icon sits in a 40px
  * box, which up to 200% text is taller than the words, so the line has one
@@ -398,9 +585,9 @@ function Body({ phase, shared, preview, skipAiByDefault, heading, onSave, onDisc
  * Keyed by the phase where it is drawn, so each new line is put in afresh and
  * fades in, its circle with it (look A, moment 14).
  */
-function Status({ icon, danger = false, circled = false, children }: { icon: ReactNode; danger?: boolean; circled?: boolean; children: string }) {
+function Status({ icon, tone = "foreground", circled = false, children }: { icon: ReactNode; tone?: keyof typeof TONE; circled?: boolean; children: string }) {
   return (
-    <p data-fade-in className={`mt-12 -mr-6 flex items-center gap-[12px] text-label font-medium md:mr-0 ${danger ? "text-danger" : "text-foreground"}`}>
+    <p data-fade-in className={`mt-12 -mr-6 flex items-center gap-[12px] text-label font-medium md:mr-0 ${TONE[tone]}`}>
       <span aria-hidden="true" className={`flex size-[40px] shrink-0 items-center justify-center ${circled ? "rounded-full bg-accent-tint text-accent" : ""}`}>
         {icon}
       </span>

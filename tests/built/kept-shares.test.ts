@@ -22,9 +22,12 @@ import { startBuiltApp, type BuiltApp } from "./start-app";
 // - a share that is saved while home is open: the notice and the item change
 //   places in one frame, and it is said once;
 // - never another account's.
-// The app keeps no share for later yet, so the shares are made up and put in
-// the browser's cache as src/lib/share/store.ts describes them, and the
-// worker's news of one is given to the page as the worker is to give it.
+// The shares are made up, and put in the browser's cache as
+// src/lib/share/store.ts describes them. Those that wait are pictures, which
+// this version keeps waiting: a link or a note would be saved as soon as a
+// page of the app loads. The worker's news of one that is saved is given to
+// the page as the worker gives it. The worker's own work, with real shares, is
+// in tests/built/share-offline.test.ts.
 // Needs `pnpm build`, the local stack, and Google Chrome or Chromium (README,
 // "Checks").
 
@@ -77,7 +80,7 @@ afterAll(async () => {
 /** A share of `owner`'s that waits. */
 function waits(owner: SessionUser, id: string = randomUUID()): [string, unknown] {
   const now = Date.now();
-  return [metaKey(id), { id, receivedAt: now, title: WORDS, text: WORDS, url: "", problem: null, fileType: null, fileSize: null, fileCount: 0, waitingSince: now, account: owner.id, kind: "note" }];
+  return [metaKey(id), { id, receivedAt: now, title: WORDS, text: WORDS, url: "", problem: null, fileType: "image/png", fileSize: 1, fileCount: 1, waitingSince: now, account: owner.id, kind: "image" }];
 }
 
 /** What became of a share of `owner`'s: it wasn't saved, unless `change` says otherwise. */
@@ -351,8 +354,8 @@ describe("the shares a phone keeps", () => {
     expect(await tab.run(`document.body.innerText.includes("kept on this phone")`)).toBe(false);
     await tab.send("Network.clearBrowserCookies");
     await tab.setCookies(app.base, user.jar);
-    // The two that waited went as the other account signed in.
-    await openHome(tab, 2);
-    expect(((await tab.run(MEASURED)) as Page).notices.map(({ button }) => button !== null)).toEqual([true, true]);
+    // The two that waited went as the other account signed in, and each has a line of its own now (USE-404).
+    await openHome(tab, 4);
+    expect(((await tab.run(MEASURED)) as Page).notices.map(({ button }) => button !== null)).toEqual([true, true, true, true]);
   });
 });

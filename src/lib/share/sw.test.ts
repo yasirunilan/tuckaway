@@ -1,111 +1,17 @@
 import { createHash } from "node:crypto";
-import vm from "node:vm";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WARM_EVERY_MS, WARM_PATHS } from "@/lib/save/warm";
 
 import { bundleShareWorker } from "../../../scripts/build-share-worker.mjs";
-import { FakeIndexedDb } from "@/lib/import/fake-indexed-db";
-
-import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
-import { allOf, FIRST, keepFor, keepRecord, remember, REMEMBERED, SECOND, shareId } from "./fake-kept";
+import { type FakeCache, ORIGIN } from "./fake-caches";
+import { allOf, FIRST, holdFor, keepFor, keepRecord, NOTE, notesOf, pathsOf, remember, REMEMBERED, SECOND, shareId } from "./fake-kept";
+import { activate, dispatch, form, loadWorker, MODULES, navigation, post, run, share, SOURCE, type Worker } from "./fake-worker";
 import { fileKey, INBOX_PREFIX, MAX_AGE_MS, MAX_AHEAD_MS, MAX_ENTRIES, MAX_FIELD_LENGTH, metaKey, readEntry, SHARE_CACHE } from "./inbox";
 
-// The share worker as `pnpm build` writes it to public/sw.js, built here from
-// src/lib/share/worker/ by the same function, and run in a worker-like global
-// of its own: Node's Request, Response and URL, an in-memory Cache Storage,
-// and nothing of a page (no window, no document). Events are dispatched by
-// hand.
-
-const { code: SOURCE, modules: MODULES } = await bundleShareWorker("production");
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-
-type Listener = (event: unknown) => void;
-type Worker = {
-  storage: FakeCacheStorage;
-  listeners: Map<string, Listener>;
-  fetch: ReturnType<typeof vi.fn>;
-  skipWaiting: ReturnType<typeof vi.fn>;
-  claim: ReturnType<typeof vi.fn>;
-  device: FakeIndexedDb;
-  /** The cookies this worker can read, by name. A browser never shows it one that script can't read. */
-  cookies: Map<string, string>;
-  readCookie: ReturnType<typeof vi.fn>;
-  subscribe: ReturnType<typeof vi.fn>;
-  /** What fetch events asked to be kept running for, by `waitUntil`. */
-  kept: Promise<unknown>[];
-};
-
-/** `watches`: false for a browser with no cookie watch, as Safari is. `source`: the script, `pnpm build`'s unless a test says otherwise. */
-function loadWorker({ storage = new FakeCacheStorage(), device = new FakeIndexedDb(), watches = true, source = SOURCE } = {}): Worker {
-  const listeners = new Map<string, Listener>();
-  // The network: the warm-ups' 204 unless a test says otherwise.
-  const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-  const skipWaiting = vi.fn();
-  const claim = vi.fn(async () => {});
-  const cookies = new Map<string, string>();
-  const readCookie = vi.fn(async (name: string) => (cookies.has(name) ? { name, value: cookies.get(name) } : null));
-  const subscribe = vi.fn(async () => {});
-  const self = {
-    location: new URL(`${ORIGIN}/sw.js`),
-    caches: storage,
-    crypto: globalThis.crypto,
-    clients: { claim },
-    registration: watches ? { cookies: { subscribe } } : {},
-    ...(watches ? { cookieStore: { get: readCookie } } : {}),
-    skipWaiting,
-    addEventListener: (type: string, listener: Listener) => listeners.set(type, listener),
-  };
-  vm.runInNewContext(source, { self, caches: storage, indexedDB: device, fetch, Response, URL, Date, console }, { filename: "sw.js" });
-  return { storage, listeners, fetch, skipWaiting, claim, device, cookies, readCookie, subscribe, kept: [] };
-}
-
-/** A navigation as the browser hands it to the worker. Request cannot be built with mode "navigate". */
-function navigation(url: string, method: "GET" | "POST", body?: FormData, mode = "navigate") {
-  const real = new Request(url, { method, body });
-  return { url: real.url, method, mode, formData: () => real.formData(), real };
-}
-
-/** Dispatches a fetch event; returns the reply the worker gave, or null when it let the request through. */
-async function dispatch(worker: Worker, request: unknown): Promise<Response | null> {
-  let reply: Promise<Response> | null = null;
-  worker.listeners.get("fetch")!({ request, respondWith: (value: Promise<Response>) => (reply = value), waitUntil: (value: Promise<unknown>) => worker.kept.push(value) });
-  return reply ? await reply : null;
-}
-
-function form(fields: Record<string, string | Blob | (string | Blob)[]>): FormData {
-  const data = new FormData();
-  for (const [name, value] of Object.entries(fields)) for (const one of Array.isArray(value) ? value : [value]) data.append(name, one);
-  return data;
-}
-
-/** Dispatches an event the worker is kept running for, and resolves once all it asked for is done. */
-async function run(worker: Worker, type: string, event: Record<string, unknown> = {}): Promise<void> {
-  const kept: Promise<unknown>[] = [];
-  worker.listeners.get(type)!({ ...event, waitUntil: (value: Promise<unknown>) => kept.push(value) });
-  await Promise.all(kept);
-}
-
-const activate = (worker: Worker) => run(worker, "activate");
-
-async function share(worker: Worker, fields: Record<string, string | Blob | (string | Blob)[]>) {
-  const reply = await dispatch(worker, navigation(`${ORIGIN}/share-target`, "POST", form(fields)));
-  expect(reply).not.toBeNull();
-  expect(reply!.status).toBe(303);
-  const to = new URL(reply!.headers.get("location")!);
-  expect(to.origin).toBe(ORIGIN);
-  expect(to.pathname).toBe("/share");
-  const id = to.searchParams.get("id")!;
-  expect(id).toMatch(UUID);
-  expect([...to.searchParams.keys()]).toEqual(["id"]);
-  // Exactly the address the share page compares its own load with (USE-212, src/lib/share/arrival.ts).
-  expect(reply!.headers.get("location")).toBe(`${ORIGIN}/share?id=${id}`);
-  const cache = await worker.storage.open(SHARE_CACHE);
-  const meta = await (await cache.match(`${INBOX_PREFIX}${id}/meta`))?.json();
-  const file = await cache.match(`${INBOX_PREFIX}${id}/file`);
-  return { id, meta, file };
-}
+// The worker itself, and how it is run here, are in ./fake-worker.ts. What it
+// keeps to be saved later, and how it saves that, are in sw-kept.test.ts.
 
 let worker: Worker;
 const NOW = Date.parse("2026-12-06T10:00:00Z");
@@ -127,6 +33,11 @@ describe("a share", () => {
     expect(file).toBeUndefined();
     // Only the warm-up, which carries nothing from the share (below).
     expect(worker.fetch.mock.calls.map(([url]) => url)).toEqual([`${ORIGIN}/api/capture`]);
+  });
+
+  it("is for the account that is signed in on this phone, if the phone knows it (USE-404)", async () => {
+    await remember(await worker.storage.open(SHARE_CACHE), FIRST);
+    expect((await share(worker, { text: "a made-up note" })).meta).toMatchObject({ text: "a made-up note", account: FIRST });
   });
 
   it("keeps one picture as it came, for the page to make smaller", async () => {
@@ -327,29 +238,30 @@ describe("pruning", () => {
   });
 });
 
-// USE-388: a later version keeps shares to be saved later (decision 201,
-// planned). Made up here as that version is planned to write them.
+// USE-388, USE-404: kept as a version after this one may write it. How long it
+// waits is tested in sw-kept.test.ts.
 describe("a share kept to be saved later", () => {
   const KEPT = "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40";
+  const LONG_AGO = NOW - 100 * MAX_AGE_MS;
 
   async function keepForLater(cache: FakeCache, receivedAt: number) {
     await cache.put(metaKey(KEPT), Response.json({ id: KEPT, receivedAt, waitingSince: receivedAt, somethingNewer: { made: "up" } }));
     await cache.put(fileKey(KEPT), new Response("a made-up picture"));
-    await cache.put(`/share/record/${KEPT}`, Response.json({ made: "up" }));
+    await cache.put(`/share/record/${shareId(1)}`, Response.json({ made: "up" }));
     await cache.put("/share/state/account", Response.json({ made: "up" }));
-    return [fileKey(KEPT), metaKey(KEPT), `/share/record/${KEPT}`, "/share/state/account"];
+    return [fileKey(KEPT), metaKey(KEPT), `/share/record/${shareId(1)}`, "/share/state/account"];
   }
 
-  it("is left alone when the worker takes over, with its record and the remembered account, however old it is", async () => {
+  it("is left alone when the worker takes over, with a record and the remembered account, long after a share that asks would have gone", async () => {
     const cache = await worker.storage.open(SHARE_CACHE);
-    const keys = await keepForLater(cache, NOW - 100 * MAX_AGE_MS);
+    const keys = await keepForLater(cache, LONG_AGO);
     await activate(worker);
     expect(cache.paths()).toEqual(keys);
   });
 
   it("is left alone at every share, and doesn't count towards the three", async () => {
     const cache = await worker.storage.open(SHARE_CACHE);
-    const keys = await keepForLater(cache, NOW - 100 * MAX_AGE_MS);
+    const keys = await keepForLater(cache, LONG_AGO);
     const ids: string[] = [];
     for (let i = 0; i < 5; i += 1) {
       vi.setSystemTime(NOW + i * 1000);
@@ -423,8 +335,15 @@ describe("a share that waits for \"Save or Discard\" when a new worker arrives",
   });
 });
 
+// What this page says of a share that is kept, or was, is in sw-kept.test.ts.
 describe("the share page, passed on", () => {
   const ID = "0b9f3c1e-2a4d-4c5e-8f6a-7b8c9d0e1f2a";
+
+  /** A share that a page has shown before, so it asks before it is saved. */
+  beforeEach(async () => {
+    const cache = await worker.storage.open(SHARE_CACHE);
+    await cache.put(await holdFor(cache, ID, NOW), Response.json({ id: ID, receivedAt: NOW, title: "", text: "a made-up note", url: "", problem: null, fileType: null, openedAt: NOW, autoSave: false }));
+  });
 
   it("passes the navigation to the network and its reply back unchanged, a redirect included", async () => {
     const fromServer = new Response(null, { status: 307, headers: { location: "/sign-in?next=x" } });
@@ -434,7 +353,7 @@ describe("the share page, passed on", () => {
     expect(worker.fetch).toHaveBeenCalledWith(request);
   });
 
-  it("answers a network failure with its own offline page: no script, nothing loaded, one hashed style block", async () => {
+  it("answers a network failure with its own offline page: nothing loaded, one style block and one script, each by its hash", async () => {
     worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     const reply = (await dispatch(worker, navigation(`${ORIGIN}/share?id=${ID}`, "GET")))!;
     expect(reply.status).toBe(503);
@@ -443,14 +362,20 @@ describe("the share page, passed on", () => {
     const html = await reply.text();
     const styles = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1]);
     expect(styles).toHaveLength(1);
-    const hash = createHash("sha256").update(styles[0]).digest("base64");
-    // Written out, so a change to the style block is a deliberate change here too.
-    expect(hash).toBe("FdhhVejW32pONO1YvBPP3jfSyy+bMDPc+gRd9pselvU=");
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1]);
+    expect(scripts).toHaveLength(1);
+    const [style, script] = [styles[0], scripts[0]].map((block) => createHash("sha256").update(block).digest("base64"));
+    // Written out, so a change to either is a deliberate change here too.
+    expect(style).toBe("+pX5ShT2+OF6D08tKz43uzn3hFC/gCohjISoCaRM/jw=");
+    expect(script).toBe("+q8mVAIWAIf17XPQ6+9c5BlGN4uqGcOWnNHpgd2kpAg=");
     // Pinned in full: the one policy the server never sends (offlinePagePolicy in src/lib/security/headers.ts).
     expect(reply.headers.get("content-security-policy")).toBe(
-      `default-src 'none'; style-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+      `default-src 'none'; script-src 'sha256-${script}'; style-src 'sha256-${style}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
     );
-    expect(html).not.toMatch(/<script|<img|<link|<iframe|\son[a-z]+=|\sstyle=|url\(/i);
+    expect(html).not.toContain("a made-up note");
+    expect(html).not.toMatch(/<script[^>]|<img|<link|<iframe|\son[a-z]+=|\sstyle=|url\(/i);
+    // It asks no server for anything, keeps nothing and writes no markup.
+    expect(scripts[0]).not.toMatch(/fetch|XMLHttpRequest|sendBeacon|WebSocket|Storage|cookie|indexedDB|caches|innerHTML|outerHTML|insertAdjacent|document\.write|\beval\b|\bFunction\b|import/);
     expect(html).toContain("<title>Save · Tuckaway</title>");
     expect(html).toContain('<p class="status">Not saved</p>');
     expect(html).toContain(">This wasn&#39;t saved</h1>");
@@ -467,10 +392,10 @@ describe("the share page, passed on", () => {
     expect(styles[0]).toContain("}.button:active{background:var(--accent-hover)}@media (prefers-reduced-motion:no-preference){.button:active{scale:0.98}}");
   });
 
-  // The page has no script to move focus or to fill a live region with, so
-  // its markup and its style block do both (USE-360, docs/DESIGN.md "Android
-  // share and install", "Focus and announcements"). TalkBack said nothing but
-  // the page's title before.
+  // Without its script this page still moves focus and tells a screen reader
+  // why: its markup and its style block do both (USE-360, docs/DESIGN.md
+  // "Android share and install", "Focus and announcements"). TalkBack said
+  // nothing but the page's title before.
   it("starts a screen reader at the offline page's heading, and tells it the heading and the reason by one alert that only it meets", async () => {
     worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     const html = await (await dispatch(worker, navigation(`${ORIGIN}/share?id=${ID}`, "GET")))!.text();
@@ -478,9 +403,9 @@ describe("the share page, passed on", () => {
     expect(html.match(/\sautofocus/g)).toHaveLength(1);
     const words = "This wasn&#39;t saved. Your phone is offline. Connect to the internet, then tap Try again.";
     // Last in the page, so nothing new stands between the heading and "Try again".
-    expect(html).toMatch(new RegExp(`Try again</a><p class="alert" role="alert">${words}</p></main></body></html>$`));
-    // The app icon is hidden from a screen reader, and the alert is the page's one role.
-    expect(html.match(/role=|aria-[a-z]+="[^"]*"/g)).toEqual(['aria-hidden="true"', "role="]);
+    expect(html).toMatch(new RegExp(`Try again</a><p class="alert" role="alert">${words}</p></section><p class="said" role="status"></p></main><script>`));
+    // The app icon is hidden from a screen reader. The page's two roles are the alert and the empty line that a kept share fills.
+    expect(html.match(/role="[a-z]+"|aria-[a-z]+="[^"]*"/g)).toEqual(['aria-hidden="true"', 'role="alert"', 'role="status"']);
     // Hidden for the first 2 seconds, and shown from then on. While TalkBack may still be landing on the page, it would be lost:
     // up to 691ms late to take the page in, 550ms more to land, and 318ms to go on to the heading.
     const style = /<style>([\s\S]*?)<\/style>/.exec(html)![1];
@@ -491,14 +416,15 @@ describe("the share page, passed on", () => {
     expect(style.match(/visibility:/g)).toHaveLength(1);
     // Neither changes what is on screen.
     expect(style).toContain("h1:focus{outline:none}");
-    expect(style).toMatch(/\.alert\{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset\(50%\)/);
+    expect(style).toMatch(/\.alert,\.said\{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset\(50%\)/);
   });
 
   it.each([`"><script>alert(1)</script>`, "../x", ID.toUpperCase(), ""])("puts no id but one of the worker's own shape into the offline page (%s)", async (id) => {
     worker.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
     const html = await (await dispatch(worker, navigation(`${ORIGIN}/share?id=${encodeURIComponent(id)}`, "GET")))!.text();
     expect(html).toContain('<a class="button" href="/share">Try again</a>');
-    expect(html).not.toContain("<script");
+    expect(html.match(/<script/g)).toHaveLength(1);
+    expect(html).not.toContain("alert(1)");
   });
 });
 
@@ -518,11 +444,7 @@ describe("a sign-out", () => {
     return { cache, first, second, all: [REMEMBERED, ...allOf(first), ...allOf(second)].sort(), left: allOf(second).sort() };
   }
 
-  async function send(data: unknown, { source = PAGE, on = worker }: { source?: unknown; on?: Worker } = {}) {
-    const answers: unknown[] = [];
-    await run(on, "message", { data, source, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] });
-    return answers;
-  }
+  const send = (data: unknown, source: unknown = PAGE) => post(worker, data, source);
 
   async function setCookie(name: string, value: string, on = worker) {
     on.cookies.set(name, value);
@@ -531,21 +453,23 @@ describe("a sign-out", () => {
 
   it("that a page tells of empties the account and this device's import records, and is answered once that is done", async () => {
     const { cache, left } = await keepSome();
-    expect(await send({ type: "empty", account: FIRST, over: true })).toEqual([true]);
-    expect(cache.paths()).toEqual(left);
+    expect(await send({ type: "empty", account: FIRST, why: "signed_out" })).toEqual([true]);
+    expect(pathsOf(cache)).toEqual([...left, NOTE].sort());
+    expect(await notesOf(cache)).toEqual([{ count: 1, why: "signed_out" }]);
     expect(worker.device.imports.size).toBe(0);
   });
 
   it.each([
-    [ENDED, "out"],
-    [ENDED, "1"],
-    [ENDED, "stopped"],
-    [DELETED, "1"],
-    [DELETED, "unconfirmed"],
-  ])("empties both with no page at all, when a reply sets %s=%s", async (name, value) => {
+    [ENDED, "out", { count: 1, why: "signed_out" }],
+    [ENDED, "1", { count: 1, why: "ended" }],
+    [ENDED, "stopped", { count: 1, why: "stopped" }],
+    [DELETED, "1", undefined],
+    [DELETED, "unconfirmed", undefined],
+  ])("empties both with no page at all, when a reply sets %s=%s, and leaves the sign-in page this note: %o", async (name, value, note) => {
     const { cache, left } = await keepSome();
     await setCookie(name, value);
-    expect(cache.paths()).toEqual(left);
+    expect(pathsOf(cache)).toEqual((note ? [...left, NOTE] : left).sort());
+    expect(await notesOf(cache)).toEqual(note ? [note] : []);
     expect(worker.device.imports.size).toBe(0);
   });
 
@@ -553,7 +477,7 @@ describe("a sign-out", () => {
     const { cache, left } = await keepSome();
     const started = loadWorker({ storage: worker.storage, device: worker.device });
     await setCookie(ENDED, "out", started);
-    expect(cache.paths()).toEqual(left);
+    expect(pathsOf(cache)).toEqual([...left, NOTE].sort());
     expect(started.device.imports.size).toBe(0);
   });
 
@@ -581,12 +505,12 @@ describe("a sign-out", () => {
     expect(worker.device.imports.size).toBe(0);
   });
 
-  it("that a page tells of goes by the page's word on whether it is certain", async () => {
+  it("that a page tells of goes by the page's word on why it is over", async () => {
     const { cache, first, second, all } = await keepSome();
     await cache.delete(REMEMBERED);
-    expect(await send({ type: "empty", account: null, over: false })).toEqual([true]);
+    expect(await send({ type: "empty", account: null, why: "ended" })).toEqual([true]);
     expect(cache.paths()).toEqual(all.filter((key) => key !== REMEMBERED));
-    expect(await send({ type: "empty", account: null, over: true })).toEqual([true]);
+    expect(await send({ type: "empty", account: null, why: "signed_out" })).toEqual([true]);
     expect(cache.paths()).toEqual([first.record, second.record].sort());
   });
 
@@ -594,7 +518,7 @@ describe("a sign-out", () => {
     await keepSome();
     vi.spyOn(worker.storage, "open").mockRejectedValue(new Error("made up"));
     const answers: unknown[] = [];
-    await expect(run(worker, "message", { data: { type: "empty", account: null, over: true }, source: PAGE, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] })).rejects.toThrow("made up");
+    await expect(run(worker, "message", { data: { type: "empty", account: null, why: "signed_out" }, source: PAGE, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] })).rejects.toThrow("made up");
     expect(answers).toEqual([]);
     expect(worker.device.imports.size).toBe(0);
   });
@@ -620,6 +544,14 @@ describe("a sign-out", () => {
     expect(worker.device.imports.size).toBe(1);
   });
 
+  it("isn't a cookie with another value by its turn: the same person may be back since, and the new value has a turn of its own", async () => {
+    const { cache, all } = await keepSome();
+    worker.cookies.set(ENDED, "1");
+    await run(worker, "cookiechange", { changed: [{ name: ENDED, value: "out" }], deleted: [] });
+    expect(cache.paths()).toEqual(all);
+    expect(worker.device.imports.size).toBe(1);
+  });
+
   it.each([
     ["a page of another site", { type: "window", url: "https://evil.example/settings" }],
     ["a site whose address starts as this one's", { type: "window", url: `${ORIGIN}.evil.example/` }],
@@ -628,7 +560,7 @@ describe("a sign-out", () => {
     ["no page", null],
   ])("isn't a message from %s", async (_what, source) => {
     const { cache, all } = await keepSome();
-    for (const data of [{ type: "empty", account: FIRST, over: true }, { type: "empty", account: null, over: true }, { type: "account", account: SECOND }, { type: "forget" }]) expect(await send(data, { source })).toEqual([]);
+    for (const data of [{ type: "empty", account: FIRST, why: "signed_out" }, { type: "empty", account: null, why: "stopped" }, { type: "signed_in", account: SECOND }, { type: "forget" }, { type: "send" }]) expect(await send(data, source)).toEqual([]);
     expect(cache.paths()).toEqual(all);
     expect(worker.device.imports.size).toBe(1);
   });
@@ -650,14 +582,14 @@ describe("a sign-out", () => {
 
   it("of another account that signs in is caught up on: only the first's records stay, and no import record goes", async () => {
     const { cache, first, second } = await keepSome();
-    expect(await send({ type: "account", account: SECOND })).toEqual([true]);
-    expect(cache.paths()).toEqual([first.record, ...allOf(second)].sort());
+    expect(await send({ type: "signed_in", account: SECOND })).toEqual([true]);
+    expect(cache.paths()).toEqual([REMEMBERED, first.record, ...allOf(second)].sort());
     expect(worker.device.imports.size).toBe(1);
   });
 
   it("does one thing at a time, in the order asked", async () => {
     const { cache } = await keepSome();
-    const [, answered] = await Promise.all([send({ type: "forget" }), send({ type: "empty", account: null, over: false })]);
+    const [, answered] = await Promise.all([send({ type: "forget" }), send({ type: "empty", account: null, why: "ended" })]);
     // The first was done before the second looked: nobody was remembered by then.
     expect(answered).toEqual([true]);
     expect(cache.paths()).toHaveLength(8);
@@ -665,7 +597,7 @@ describe("a sign-out", () => {
 
   // "Sign in again", and a sign-out that is heard of while the phone still forgets who was signed in.
   it.each<[string, () => Promise<unknown>]>([
-    ["a page's message", () => send({ type: "empty", account: null, over: false })],
+    ["a page's message", () => send({ type: "empty", account: null, why: "ended" })],
     ["a cookie", () => setCookie(ENDED, "1")],
   ])("starts nothing for %s before it is done with what was asked first", async (_what, ask) => {
     const { cache, all } = await keepSome();
@@ -688,9 +620,9 @@ describe("a sign-out", () => {
   });
 
   it("makes no store where there is none", async () => {
-    await send({ type: "empty", account: FIRST, over: true });
-    await send({ type: "account", account: FIRST });
+    await send({ type: "empty", account: FIRST, why: "ended" });
     await send({ type: "forget" });
+    await send({ type: "send" });
     await setCookie(ENDED, "out");
     expect(await worker.storage.keys()).toEqual([]);
   });
@@ -705,7 +637,7 @@ describe("a sign-out", () => {
 
   it("sends nothing anywhere", async () => {
     await keepSome();
-    await send({ type: "empty", account: FIRST, over: true });
+    await send({ type: "empty", account: FIRST, why: "ended" });
     await setCookie(ENDED, "out");
     expect(worker.fetch).not.toHaveBeenCalled();
   });
@@ -716,11 +648,7 @@ describe("a line that is dismissed on home", () => {
   const PAGE = { type: "window", url: `${ORIGIN}/` };
   const record = async (cache: FakeCache, n: number) => (await cache.match(`/share/record/${shareId(n)}`))?.json();
 
-  async function send(data: unknown, source: unknown = PAGE) {
-    const answers: unknown[] = [];
-    await run(worker, "message", { data, source, ports: [{ postMessage: (answer: unknown) => answers.push(answer) }] });
-    return answers;
-  }
+  const send = (data: unknown, source: unknown = PAGE) => post(worker, data, source);
 
   it("is marked in that share's record alone, and the page is answered once that is done", async () => {
     const cache = await worker.storage.open(SHARE_CACHE);
@@ -736,8 +664,8 @@ describe("a line that is dismissed on home", () => {
     const cache = await worker.storage.open(SHARE_CACHE);
     await keepRecord(cache, 1, FIRST, NOW);
     await remember(cache, FIRST);
-    await Promise.all([send({ type: "empty", account: FIRST, over: true }), send({ type: "dismiss", id: shareId(1) })]);
-    expect(cache.paths()).toEqual([]);
+    await Promise.all([send({ type: "empty", account: FIRST, why: "signed_out" }), send({ type: "dismiss", id: shareId(1) })]);
+    expect(pathsOf(cache)).toEqual([NOTE]);
   });
 
   it("makes no store where there is none, and isn't taken from another site", async () => {
@@ -753,19 +681,46 @@ describe("a line that is dismissed on home", () => {
 describe("the script that is built", () => {
   it("is made of these modules and nothing else: no package, no server code and none of a page's", () => {
     expect([...MODULES].sort()).toEqual([
+"src/lib/auth/busy-words.ts",
       "src/lib/auth/marker-cookies.ts",
+      "src/lib/auth/page-account.ts",
+      "src/lib/auth/routes.ts",
+      "src/lib/auth/session-busy.ts",
+      "src/lib/capture/file-size.ts",
+      "src/lib/capture/import-request.ts",
+      "src/lib/capture/text-size.ts",
       "src/lib/import/device-store.ts",
+      "src/lib/items/corrections.ts",
+      "src/lib/items/shared-title.ts",
+      "src/lib/items/url.ts",
+      "src/lib/limits/limits.ts",
+      "src/lib/limits/slow-down.ts",
+      "src/lib/plain-text.ts",
+      "src/lib/save/client.ts",
       "src/lib/save/warm.ts",
       "src/lib/security/cookie-mode.ts",
       "src/lib/security/headers.ts",
+      "src/lib/security/picture-cache.ts",
+      "src/lib/share/arrival.ts",
+      "src/lib/share/auto-save.ts",
+      "src/lib/share/install.ts",
+      "src/lib/share/interpret.ts",
+      "src/lib/share/kept-words.ts",
       "src/lib/share/messages.ts",
+      "src/lib/share/save.ts",
+      "src/lib/share/screen.ts",
       "src/lib/share/store.ts",
+      "src/lib/share/worker/context.ts",
       "src/lib/share/worker/emptying.ts",
       "src/lib/share/worker/entry.ts",
       "src/lib/share/worker/index.ts",
+      "src/lib/share/worker/keep.ts",
       "src/lib/share/worker/offline-page.ts",
       "src/lib/share/worker/queue.ts",
+      "src/lib/share/worker/reach.ts",
       "src/lib/share/worker/receive.ts",
+      "src/lib/share/worker/requests.ts",
+      "src/lib/share/worker/send.ts",
       "src/lib/share/worker/warm.ts",
     ]);
   });
@@ -778,9 +733,10 @@ describe("the script that is built", () => {
     const dev = lines(code);
     expect(dev).toHaveLength(built.length);
     const changed = dev.flatMap((line, at) => (line === built[at] ? [] : [[line, built[at]]]));
-    expect(changed).toHaveLength(3);
+    // The two names, the default they share, and the name of a cookie of the app's pages that the save's own modules bring along unused.
+    expect(changed).toHaveLength(4);
     for (const [line, was] of changed) {
-      expect(was).toMatch(/hostCookieName\(\w+, true\)|\(secure = true\)/);
+      expect(was).toMatch(/hostCookieName\([\w"-]+, true\)|\(secure = true\)/);
       expect(line).toBe(was.replace("true", "false"));
     }
     const names = async (source: string) => {
@@ -808,8 +764,8 @@ describe("the script that is built", () => {
     expect(SOURCE).not.toMatch(/\bprocess\b|\brequire\(/);
   });
 
-  it("answers five events: its installation, its activation, a navigation, a page's message and a cookie", () => {
-    expect([...worker.listeners.keys()].sort()).toEqual(["activate", "cookiechange", "fetch", "install", "message"]);
+  it("answers six events: its installation, its activation, a navigation, a page's message, a cookie and the connection that is back", () => {
+    expect([...worker.listeners.keys()].sort()).toEqual(["activate", "cookiechange", "fetch", "install", "message", "sync"]);
   });
 
   it("keeps a share for ten minutes, or dated up to a minute ahead, at most three of them, and starts a function at most once a minute", () => {

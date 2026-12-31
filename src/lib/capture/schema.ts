@@ -1,21 +1,12 @@
 import { z } from "zod";
 
 import { MAX_FILE_BYTES, MAX_FILE_MB } from "./file-size";
+import { MAX_NOTE_LENGTH, MAX_SHARED_TITLE_LENGTH, MAX_URL_LENGTH } from "./text-size";
 
-// The limits match the database checks on `items` (supabase/migrations/
-// 20261204170000_initial_schema.sql). The database enforces them again; these
-// copies exist so a bad request gets a clear reason instead of a database
-// error. The image size is the app's own cap (./file-size.ts), held by the
-// upload route; the bucket's own limit is larger.
-export const MAX_URL_LENGTH = 2048;
-export const MAX_NOTE_LENGTH = 10_000;
-/**
- * The longest title a sharing app's title may be when it is sent, in UTF-16
- * units (USE-209). The share page sends it cleaned, at most 200 characters;
- * this bounds what the server cleans again. No column holds it readable.
- */
-export const MAX_SHARED_TITLE_LENGTH = 1000;
-export { MAX_FILE_BYTES };
+// The lengths match the database checks on `items` (./text-size.ts). The image
+// size is the app's own cap (./file-size.ts), held by the upload route; the
+// bucket's own limit is larger.
+export { MAX_FILE_BYTES, MAX_NOTE_LENGTH, MAX_SHARED_TITLE_LENGTH, MAX_URL_LENGTH };
 
 /** The file extension for each accepted image type. The client never names a file. */
 export const IMAGE_TYPES = {

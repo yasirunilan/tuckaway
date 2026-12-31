@@ -201,7 +201,7 @@ export function SignOutEverywhere({ owner, activeTokens, importOnDevice, authent
       check: () => explainFailure(fetcher, owner),
       markSignedOut,
       clearImportRecords: clearAllImportRecords,
-      emptyKept: () => emptyKept(owner, true),
+      emptyKept: () => emptyKept(owner, "signed_out"),
       leave: (path) => window.location.replace(path),
       now: Date.now,
     });

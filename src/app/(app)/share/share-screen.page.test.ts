@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 
 import { CheckIcon, ClockIcon, ErrorIcon, InfoIcon, PadlockIcon, PauseCircleIcon, ShareIcon, SpinnerIcon } from "@/components/icons";
 import { BUSY_SHARE_WAITING_STATUS, BUSY_SHARE_WAITING_TEXT } from "@/lib/auth/busy-words";
-import { FakeCacheStorage } from "@/lib/share/fake-caches";
-import { fileKey, MAX_AGE_MS, metaKey, SHARE_CACHE } from "@/lib/share/inbox";
+import { breakFile, FakeCacheStorage } from "@/lib/share/fake-caches";
+import { fileKey, MAX_AGE_MS, metaKey, pruneInbox, SHARE_CACHE } from "@/lib/share/inbox";
 import type { ShareSaveInput, ShareSaveResult } from "@/lib/share/save";
 
 import { defaultLocale } from "../../../../tests/default-locale";
@@ -270,6 +270,34 @@ describe("a share past its ten minutes", () => {
     expect(screen.queryByRole("heading", { level: 1 })?.textContent).toBe("Nothing to save");
     expect((await storage.open(SHARE_CACHE)).paths()).toEqual([]);
   });
+
+  // Every page cleans what waits when it is seen again (src/app/share-worker.tsx, USE-404), and this one may have been left open.
+  it.each<[string, object, object]>([
+    ["a link", { text: "https://example.com/a", fileType: null, fileCount: 0 }, { kind: "link", url: "https://example.com/a" }],
+    ["a note", { text: "a made-up note", fileType: null, fileCount: 0 }, { kind: "note", note: "a made-up note" }],
+    ["a picture", {}, { kind: "image" }],
+  ])("is still saved from the page that was open on it, though the device has let go of it: %s. A save that fails says to share it again", async (_what, fields, what) => {
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const storage = await shared();
+    const cache = await storage.open(SHARE_CACHE);
+    await cache.put(metaKey(SHARE), Response.json({ ...(await (await cache.match(metaKey(SHARE)))!.json()), ...fields }));
+    if ("fileType" in fields) await cache.delete(fileKey(SHARE));
+    vi.stubGlobal("caches", storage.asCacheStorage());
+    render(page("visible"));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "Save this to Tuckaway?" }) !== null);
+    vi.setSystemTime(NOW - 1000 + MAX_AGE_MS + 1);
+    await pruneInbox(storage.asCacheStorage());
+    expect(cache.paths()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await until(() => saving.answers.length === 1);
+    expect(saving.inputs[0]).toMatchObject({ id: SHARE, owner: OWNER, what });
+    await act(async () => saving.answers[0]({ outcome: "failed" }));
+    await until(() => screen.queryByRole("heading", { level: 1, name: "This wasn't saved" }) !== null);
+    expect(screen.getByText("Tuckaway couldn't be reached. Share it again from the other app.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "What was shared" })).not.toBeNull();
+  });
 });
 
 // USE-212 (threats 98 and 194, decision 187): the page saves without asking
@@ -335,6 +363,22 @@ describe("saving without asking, by how the share page was reached", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     await until(() => saving.answers.length === 1);
     expect(saving.inputs[0]).toMatchObject({ id: SHARE, what: { kind: "image" } });
+  });
+
+  it.each([
+    ["saves without asking", 1],
+    ["asks first", 0],
+  ])("says at once that there is nothing to save when a picture can't be read, and never stays on Saving, where it %s (USE-404)", async (_what, redirectCount) => {
+    installedWindow(ANDROID, redirectCount);
+    const storage = await shared();
+    breakFile(await storage.open(SHARE_CACHE), fileKey(SHARE));
+    vi.stubGlobal("caches", storage.asCacheStorage());
+    render(page("visible"));
+    await until(() => heading("Nothing to save") !== null);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Nothing to save");
+    expect(document.body.textContent).toContain("If you still want it, share it again from the other app.");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(saving.inputs).toEqual([]);
   });
 
   it("saves at once in the same window when the page followed the share's redirect", async () => {

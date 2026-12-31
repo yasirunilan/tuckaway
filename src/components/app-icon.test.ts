@@ -32,7 +32,7 @@ const SOURCE = read("docs/design/logo/icon.svg");
 
 /** The icon in a page's top bar. */
 const iconIn = (page: string) => /<p class="bar">(<svg.*?<\/svg>)Tuckaway<\/p>/.exec(page)?.[1] ?? "";
-const OFFLINE_PAGE = await offlinePage(null).text();
+const OFFLINE_PAGE = await offlinePage(null, { state: "asks" }, "offline").text();
 
 describe.each([
   ["busy", () => iconIn(busyPage(false))],

@@ -6,6 +6,14 @@ The health checks, the steps with a letter, such as A3, and the sections named i
 
 **Catching up an older copy.** If your copy is several versions behind, apply the notes oldest first, from the bottom of this section up. A push from `main` lists every migration your project lacks at once, and deploying `main` brings the newest version, which needs all of them. So read each note before you push, and do what it asks before its push. Then push, then deploy `main` straight after, whatever order a note gives for its own version: a note's order is for a copy one version behind. Then run each note's checks.
 
+**Going back to an older version.** Never redeploy a version from before USE-389 (pull request #347, merged on 30 December 2026) once a version with USE-404 has been live. Phones can then hold shares that wait to be saved, and the older version doesn't know them: it would leave them on the phone after a sign-out, or delete them without a word. This holds for every note below that says to redeploy the previous deployment.
+
+## USE-404: a link or text shared with no connection is saved by itself
+
+**Before the merge: the privacy policy.** From this deploy on, what someone shares with no connection can wait on their phone for up to 24 hours. Publish the privacy policy's lines about it, then set `TERMS_VERSION` to the later of the two pages' dates and redeploy, before the pull request merges.
+
+No migration. After the deploy, run step 5 under "Phones". To undo it in practice, redeploy the previous production deployment in Vercel, but none from before USE-389, as above. What waits on a phone then stays there, unsent, until a version with USE-404 is live again, the person signs out, or another account signs in.
+
 ## USE-92: an item found by meaning, and only just, says so
 
 The migration is `20261223250000_search_loose_meaning.sql`. It replaces one function, `search_sealed_items`, which now also marks an item found by meaning alone whose similarity is under the close mark. The close mark is halfway between `SEARCH_MIN_SIMILARITY` and `SEARCH_STRONG_SIMILARITY`, 0.375 at the defaults, and has no setting of its own. The function keeps its arguments, answer and rights, and finds the same items in the same order. No table, column, policy or stored row changes. Both orders work. **Merge first, then push from `main`.** There is no hurry for this one: until the push, search works and reads as before, so it can wait for your next push. A note below that isn't done yet keeps its own day.

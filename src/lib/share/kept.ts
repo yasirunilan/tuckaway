@@ -2,26 +2,16 @@ import { z } from "zod";
 
 import { byWorkerOrPage } from "./ask-worker";
 import { browserCaches } from "./inbox";
-import { dismissRecord, isAccountId, isRecordOver, isShareId, keptOf, SHARE_CACHE } from "./store";
+import { dismissRecord, END_CAUSES, type EndCause, isAccountId, isRecordOver, isShareId, keptOf, SHARE_CACHE, SHARE_KINDS, type ShareKind } from "./store";
+
+export { END_CAUSES, type EndCause, SHARE_KINDS, type ShareKind } from "./store";
 
 // What home and Settings show of the shares this phone keeps to be saved later
 // (USE-402, decision 201): how many wait, and which ended without being saved.
 // Read from this phone, never from the server, and only for the account the
-// page was drawn for. Nothing keeps a share yet; this is live first, so that
-// none can end without a word.
+// page was drawn for, so that none ends without a word.
 
-export const SHARE_KINDS = ["link", "note", "image"] as const;
-export type ShareKind = (typeof SHARE_KINDS)[number];
-
-/**
- * Why a kept share ended without being saved. `deleted`: it was saved, and the
- * item deleted since, so it has no line. `account_changed`: another account
- * signed in on this phone while it waited.
- */
-export const END_CAUSES = ["expired", "daily_limit", "item_limit", "storage_full", "refused", "too_large", "unreadable", "deleted", "account_changed", "other"] as const;
-export type EndCause = (typeof END_CAUSES)[number];
-
-/** What became of a kept share, as the worker writes it: these fields and nothing that was shared. */
+/** What became of a kept share, as the worker writes it (`finishShare`, ./store.ts): these fields and nothing that was shared. */
 const recordSchema = z.object({
   id: z.string().refine(isShareId),
   account: z.string().refine(isAccountId),

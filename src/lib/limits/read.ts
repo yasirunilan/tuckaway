@@ -2,7 +2,8 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { parseMyLimits, type MyLimits } from "./limits";
+import type { MyLimits } from "./limits";
+import { parseMyLimits } from "./my-limits";
 
 /**
  * The signed-in account's limits, read with its own session client:

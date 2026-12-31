@@ -43,20 +43,28 @@ export const ACCOUNT_DELETED_VALUES = { deleted: "1", maybe_deleted: "unconfirme
  */
 export const SESSION_ENDED_HEADER = "x-tuckaway-session-ended";
 
-/** Whether a cookie is one of the two markers with one of its values: a sign-out, a session ended, an account stopped or deleted. */
-export function isMarker(name: string | undefined, value: string | undefined): boolean {
-  if (name === SESSION_ENDED_COOKIE) return Object.values<string | undefined>(SESSION_ENDED_VALUES).includes(value);
-  return name === ACCOUNT_DELETED_COOKIE && Object.values<string | undefined>(ACCOUNT_DELETED_VALUES).includes(value);
-}
+/** Why a session is over on this device, as the markers tell it: ended from elsewhere, its account stopped, signed out here, or its account deleted. */
+export type MarkerReason = keyof typeof SESSION_ENDED_VALUES | "deleted";
 
 /**
- * Whether a marker says for certain that a session is over here: a sign-out
- * on this device, an account stopped, or one deleted, also when only the reply
- * was lost. Not the ended marker's first value: a late reply can set it just
+ * What a cookie says of the session if it is one of the two markers with one
+ * of its values, or null for any other. An account that may have been deleted,
+ * its reply lost, counts as deleted.
+ *
+ * Every reason but `ended` is for certain. A late reply can set that one just
  * after "Sign in again", when the same person is coming back (USE-389).
  */
-export function isOver(name: string | undefined, value: string | undefined): boolean {
-  return isMarker(name, value) && !(name === SESSION_ENDED_COOKIE && value === ENDED_MARKER_VALUES.ended);
+export function markerReason(name: string | undefined, value: string | undefined): MarkerReason | null {
+  if (name === ACCOUNT_DELETED_COOKIE) return Object.values<string | undefined>(ACCOUNT_DELETED_VALUES).includes(value) ? "deleted" : null;
+  if (name !== SESSION_ENDED_COOKIE) return null;
+  return (["ended", "stopped", "signed_out"] as const).find((reason) => SESSION_ENDED_VALUES[reason] === value) ?? null;
+}
+
+/** Why the proxy ended the session, from SESSION_ENDED_HEADER on its reply, or null for a reply without it. A value this version doesn't know is an ended session. */
+export function endedReasonOf(headers: Headers): EndedReason | null {
+  const value = headers.get(SESSION_ENDED_HEADER);
+  if (value === null) return null;
+  return value === ENDED_MARKER_VALUES.stopped ? "stopped" : "ended";
 }
 
 /** Both markers' names. `secure`: the Google routes take the cookie mode from their settings. */
@@ -82,17 +90,17 @@ function markersHere(): [name: string, value: string][] {
     const [name, ...value] = part.trim().split("=");
     return [name, value.join("=")];
   });
-  return cookies.filter(([name, value]) => isMarker(name, value));
+  return cookies.filter(([name, value]) => markerReason(name, value) !== null);
 }
 
-/** Whether a session is over on this device and it hasn't been cleared for it yet. In the browser only. */
-export function markerIsHere(): boolean {
-  return markersHere().length > 0;
-}
-
-/** Whether one of the markers here says so for certain (`isOver`). In the browser only. */
-export function overIsHere(): boolean {
-  return markersHere().some(([name, value]) => isOver(name, value));
+/**
+ * Why a session is over on this device, when it hasn't been cleared for it
+ * yet, or null with no marker here. With both, the account is deleted. In the
+ * browser only.
+ */
+export function reasonHere(): MarkerReason | null {
+  const reasons = markersHere().map(([name, value]) => markerReason(name, value));
+  return reasons.includes("deleted") ? "deleted" : (reasons[0] ?? null);
 }
 
 /**

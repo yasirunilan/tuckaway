@@ -1,4 +1,6 @@
 import { MAX_FILE_MB } from "@/lib/capture/file-size";
+import { type LimitRefusal, parseLimitRefusal } from "@/lib/limits/limits";
+import { parseSlowDown, type SlowDown } from "@/lib/limits/slow-down";
 import type { SaveOutcome } from "@/lib/save/client";
 
 import type { Refusal } from "./interpret";
@@ -96,6 +98,12 @@ export function failView(cause: FailCause, held: boolean): FailView {
 /** Why a save to the app did not happen, as the page names it. */
 export function causeOfOutcome(outcome: Exclude<SaveOutcome, "saved">): FailCause {
   return outcome === "failed" ? "no_answer" : outcome;
+}
+
+/** The limit that ended a kept share while its page is open, from the worker's news of it (USE-404): read as the server's own reply is. Null for no limit. */
+export function limitIn(refusal: unknown, now: number): LimitRefusal | { outcome: "slow_down"; slowDown: SlowDown } | null {
+  const slowDown = parseSlowDown(429, null, refusal, now);
+  return slowDown ? { outcome: "slow_down", slowDown } : parseLimitRefusal(refusal, now);
 }
 
 export function causeOfRefusal(reason: Refusal): FailCause {

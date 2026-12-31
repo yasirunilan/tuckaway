@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { markerNames } from "@/lib/auth/marker-cookies";
+
+import { type Choose, EVERY_ORDER, inEveryOrder, over } from "./every-order";
 import { type FakeCache, FakeCacheStorage, ORIGIN } from "./fake-caches";
 import { clearInbox, fileKey, MAX_AGE_MS, MAX_AHEAD_MS, metaKey, pruneInbox, readEntry, SHARE_CACHE } from "./inbox";
 import { startShareWorker } from "./worker";
@@ -7,9 +10,9 @@ import type { WorkerScope } from "./worker/scope";
 
 // USE-400: a share that arrives while the device is being tidied is never
 // lost. A page tidies as it loads, the worker as it takes over and at every
-// share, and nothing keeps one from running in the middle of another. So
-// these tests take the real code of both and go through every order in which
-// their steps can fall. A step is the start, one call to Cache Storage, or
+// share, and nothing keeps a page from running in the middle of the worker. So
+// these tests take the real code of both, each part with a worker of its own,
+// and go through every order in which their steps can fall. A step is the start, one call to Cache Storage, or
 // what was shared being read. The clock moves on by a millisecond at each,
 // and where a phone sleeps in between, once by two minutes.
 
@@ -20,12 +23,11 @@ const LEFT = "1c8e2b0d-3a5f-4d6e-9b7c-8a9b0c1d2e3f";
 type Part = (storage: CacheStorage, step: () => Promise<void>) => Promise<unknown>;
 type Runner = { waits: (() => void) | null; done: boolean; ready: Promise<void>; isReady: () => void };
 
-type Choose = (among: number) => number;
-
 /** Runs the parts beside each other, one step at a time. `choose` says which of those with a step to take goes next, and when a phone that `sleeps` does. `starts`: whether a part's start is a step, which matters where it reads the clock then. */
 async function together(storage: FakeCacheStorage, parts: Part[], choose: Choose, { sleeps = false, starts = true } = {}): Promise<unknown[]> {
   let clock = NOW;
   let asleep = !sleeps;
+  vi.setSystemTime(clock);
   const runners: Runner[] = parts.map(() => ({ waits: null, done: false, ready: Promise.resolve(), isReady: () => {} }));
   const arm = (runner: Runner) => (runner.ready = new Promise((resolve) => (runner.isReady = resolve)));
   const step = (runner: Runner) =>
@@ -61,7 +63,7 @@ async function together(storage: FakeCacheStorage, parts: Part[], choose: Choose
     await Promise.all(runners.map((runner) => runner.ready));
     const waiting = runners.filter((runner) => !runner.done);
     if (waiting.length === 0) return Promise.all(results);
-    const next = waiting[waiting.length === 1 ? 0 : choose(waiting.length)];
+    const next = waiting[choose(waiting.length)];
     clock += 1;
     if (!asleep && choose(2) === 1) {
       asleep = true;
@@ -74,23 +76,8 @@ async function together(storage: FakeCacheStorage, parts: Part[], choose: Choose
   }
 }
 
-/** Runs `once` for every order there is, and returns how many that was. */
-async function inEveryOrder(once: (choose: Choose) => Promise<void>): Promise<number> {
-  const choices: { taken: number; among: number }[] = [];
-  for (let orders = 1; ; orders += 1) {
-    let at = 0;
-    await once((among) => {
-      if (at === choices.length) choices.push({ taken: 0, among });
-      return choices[at++].taken;
-    });
-    while (choices.length > 0 && choices.at(-1)!.taken === choices.at(-1)!.among - 1) choices.pop();
-    if (choices.length === 0) return orders;
-    choices.at(-1)!.taken += 1;
-  }
-}
-
 /** The share worker's own code, on the storage it is given. */
-function worker(storage: CacheStorage) {
+function worker(storage: CacheStorage, more: Partial<WorkerScope> = {}) {
   const listeners = new Map<string, (event: unknown) => void>();
   startShareWorker({
     location: new URL(`${ORIGIN}/sw.js`),
@@ -99,18 +86,19 @@ function worker(storage: CacheStorage) {
     clients: { claim: async () => {} },
     skipWaiting: async () => {},
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+    ...more,
   } as unknown as WorkerScope);
   return listeners;
 }
 
 /** Another app shares something. Returns the share's id, from where the worker sends the window. */
-const share = (fields: Record<string, string | File>) => async (storage: CacheStorage, step: () => Promise<void> = async () => {}) => {
+const share = (fields: Record<string, string | File>) => async (storage: CacheStorage, step: () => Promise<void> = async () => {}, sharedWith = worker(storage)) => {
   const form = new FormData();
   for (const [name, value] of Object.entries(fields)) form.append(name, value);
   let reply: Promise<Response> | undefined;
   const read = () => step().then(() => form);
   const request = { url: `${ORIGIN}/share-target`, method: "POST", mode: "navigate", formData: read };
-  worker(storage).get("fetch")!({ request, respondWith: (value: Promise<Response>) => (reply = value), waitUntil: () => {} });
+  sharedWith.get("fetch")!({ request, respondWith: (value: Promise<Response>) => (reply = value), waitUntil: () => {} });
   return new URL((await reply!).headers.get("location")!).searchParams.get("id")!;
 };
 
@@ -159,7 +147,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a share that arrives while the device is tidied", () => {
+describe("a share that arrives while the device is tidied", EVERY_ORDER, () => {
   describe.each(KINDS)("%s", (kind, fields) => {
     describe.each(TIDYINGS)("as %s", (_what, tidying) => {
       it.each(LEFTOVERS)("is there for the share page, and %s is gone, in every order", async (_leftover, leave) => {
@@ -205,7 +193,7 @@ describe("a share that arrives while the device is tidied", () => {
 
 // A sign-out empties what waits on the device, on purpose. The sign-in page
 // it ends at does that, and tidies as every page does, both at once.
-describe("a picture that arrives during a sign-out", () => {
+describe("a picture that arrives during a sign-out", EVERY_ORDER, () => {
   const signOut: Part = (device) => clearInbox(device, Date.now());
   const HELD = [LEFT, "2d7f1a0c-4b6e-4e7f-8c8d-9b0c1d2e3f40"];
 
@@ -229,12 +217,76 @@ describe("a picture that arrives during a sign-out", () => {
   });
 });
 
+describe("a case whose time is up", () => {
+  it("takes no further step, so the next case has the clock to itself", async () => {
+    const NEXT = NOW + 12_345;
+    let orders = 0;
+    const all = inEveryOrder(async (choose) => {
+      orders += 1;
+      const running = together(new FakeCacheStorage(), [share(LINK), pageLoads], choose);
+      if (orders === 3) {
+        over.abort();
+        vi.setSystemTime(NEXT);
+      }
+      await running;
+    });
+    await expect(all).rejects.toThrow("aborted");
+    expect({ orders, clock: Date.now() }).toEqual({ orders: 3, clock: NEXT });
+  });
+});
+
 describe("a large picture that takes a while to read", () => {
   it("keeps the time it arrived, from which the 60 seconds for saving without asking count", async () => {
     const storage = new FakeCacheStorage();
     vi.setSystemTime(NOW);
     const id = await share(picture())(storage.asCacheStorage(), async () => void vi.setSystemTime(NOW + 5000));
     expect((await readEntry(storage.asCacheStorage(), id))?.meta.receivedAt).toBe(NOW);
+  });
+});
+
+describe("while the worker has other work, which hangs", () => {
+  /** A worker that has asked the browser, in a turn, what a sign-out's cookie holds. The browser says nothing until `answer`. */
+  function busy(device: CacheStorage) {
+    let answer = () => {};
+    const theWorker = worker(device, { cookieStore: { get: () => new Promise((resolve) => (answer = () => resolve(null))) } });
+    theWorker.get("cookiechange")!({ changed: [{ name: markerNames()[0], value: "out" }], waitUntil: () => {} });
+    return { theWorker, answer: () => answer() };
+  }
+
+  it("a share that arrives waits 2 seconds for its turn, is then there for the share page, and isn't stored again when its turn comes", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    const storage = new FakeCacheStorage();
+    const device = storage.asCacheStorage();
+    const cache = await storage.open(SHARE_CACHE);
+    const { theWorker, answer } = busy(device);
+    const shared = share(LINK)(device, undefined, theWorker);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(cache.paths()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cache.paths()).toHaveLength(1);
+    const id = await shared;
+    expect(await found(storage, id, "a link")).toBe("whole");
+
+    // Saved, so its page has deleted it. Then the browser answers.
+    await cache.delete(metaKey(id));
+    answer();
+    const next = await share(LINK)(device, undefined, theWorker);
+    expect(cache.paths()).toEqual([metaKey(next)]);
+  });
+
+  it("a worker that takes over tidies when its turn comes, and not in the middle of that work", async () => {
+    vi.setSystemTime(NOW);
+    const storage = new FakeCacheStorage();
+    const cache = await storage.open(SHARE_CACHE);
+    await cache.put(metaKey(LEFT), description(LEFT, NOW - MAX_AGE_MS - 1));
+    const { theWorker, answer } = busy(storage.asCacheStorage());
+    const kept: Promise<unknown>[] = [];
+    theWorker.get("activate")!({ waitUntil: (value: Promise<unknown>) => kept.push(value) });
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    expect(cache.paths()).toEqual([metaKey(LEFT)]);
+    answer();
+    await Promise.all(kept);
+    expect(cache.paths()).toEqual([]);
   });
 });
 

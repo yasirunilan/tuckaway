@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { importCapOf, importDay, importFit, isLimitRefusal, localDateTime, localTime, nextUtcMidnight, parseLimitRefusal, parseMyLimits, planStop, secondsUntil, type MyLimits } from "./limits";
+import { importCapOf, importDay, importFit, isLimitRefusal, localDateTime, localTime, nextUtcMidnight, parseLimitRefusal, planStop, secondsUntil, type MyLimits } from "./limits";
+import { parseMyLimits } from "./my-limits";
 
 const ROW = { items: 312, items_max: 500, items_today: 12, items_per_day: 50, files_bytes: null, files_bytes_max: null, resets_at: "2026-12-10T00:00:00+00:00" };
 const LIMITS: MyLimits = { items: 312, itemsMax: 500, itemsToday: 12, itemsPerDay: 50, importCap: null, filesBytes: null, filesBytesMax: null, resetsAt: "2026-12-10T00:00:00.000Z" };

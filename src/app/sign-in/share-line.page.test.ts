@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ACCOUNT_DELETED_COOKIE, SESSION_ENDED_COOKIE } from "@/lib/auth/marker-cookies";
 import { CODE_SENT_MESSAGE, INVALID_EMAIL_MESSAGE } from "@/lib/auth/sign-in-state";
+import { FakeIndexedDb } from "@/lib/import/fake-indexed-db";
+import { signedOutSince } from "@/lib/import/writer";
 import { type FakeCache, FakeCacheStorage } from "@/lib/share/fake-caches";
-import { FIRST, holdFor, keepFor, leaveNote, NOTE, remember, SECOND, shareOf } from "@/lib/share/fake-kept";
+import { FIRST, holdFor, keepFor, leaveNote, NOTE, pathsOf, remember, SECOND, shareOf } from "@/lib/share/fake-kept";
 import { metaKey, SHARE_CACHE } from "@/lib/share/store";
 
 import { wholeText } from "../../../tests/whole-text";
@@ -61,6 +63,7 @@ beforeEach(async () => {
 afterEach(() => {
   for (const name of [SESSION_ENDED_COOKIE, ACCOUNT_DELETED_COOKIE]) document.cookie = `${name}=; Path=/; Max-Age=0`;
   window.history.replaceState(null, "", "/");
+  localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -189,7 +192,7 @@ describe("the shares a sign-out removed", () => {
   it.each([["not JSON"], ["null"], ['{"count":2}'], ['{"count":-1,"why":"ended"}'], ['{"count":1.5,"why":"ended"}'], ['{"count":"2","why":"ended"}'], ['{"count":2,"why":"made up"}']])(
     "say nothing for a note that can't be read, and it goes: %s",
     async (stored) => {
-      await cache.put(NOTE, new Response(stored));
+      await leaveNote(cache, stored);
       await open("sign-in");
       await settled();
       expect(seen()).toEqual({ notice: "", removed: "", line: null });
@@ -211,12 +214,12 @@ describe("the shares a sign-out removed", () => {
     await leaveNote(cache, { count: 1, why: "ended" });
     await open("sign-in");
     await settled();
-    expect(cache.paths()).toEqual([NOTE]);
+    expect(pathsOf(cache)).toEqual([NOTE]);
     expect(seen()).toEqual({ notice: "", removed: "", line: null });
     // Another change that doesn't bring it into view.
     document.dispatchEvent(new Event("visibilitychange"));
     await settled();
-    expect(cache.paths()).toEqual([NOTE]);
+    expect(pathsOf(cache)).toEqual([NOTE]);
     inView.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
     await waitFor(() => expect(seen()).toEqual({ notice: ENDED, removed: `${ONE_REMOVED} ${ONE_AGAIN}`, line: null }));
@@ -226,7 +229,7 @@ describe("the shares a sign-out removed", () => {
     await leaveNote(cache, { count: 1, why: "ended" });
     await open(page, { next: to(HELD) });
     await settled();
-    expect(cache.paths()).toEqual([NOTE]);
+    expect(pathsOf(cache)).toEqual([NOTE]);
     expect(document.body.textContent).not.toContain("removed when you were signed out");
   });
 
@@ -252,6 +255,44 @@ describe("the shares a sign-out removed", () => {
   });
 });
 
+// The worker that found the session over cleared this device's import records,
+// but a tab that was importing can have written one since, and only a page can
+// mark the time for it (USE-404; threat 106).
+describe("this device's import records, once a sign-out's note is read", () => {
+  let device: FakeIndexedDb;
+  beforeEach(() => {
+    device = new FakeIndexedDb();
+    device.imports.set("made-up", { importId: "made-up" });
+    vi.stubGlobal("indexedDB", device);
+  });
+
+  it.each(["signed_out", "ended", "stopped"])("are gone, and no import writes one back after: %s", async (why) => {
+    const before = Date.now();
+    const clear = vi.spyOn(device.imports, "clear").mockImplementation(function clear(this: Map<string, unknown>) {
+      // The time comes first: a tab reads it before it writes.
+      expect(signedOutSince(before)).toBe(true);
+      Map.prototype.clear.call(this);
+    });
+    await leaveNote(cache, { count: 0, why });
+    await open("sign-in");
+    await waitFor(() => expect(clear).toHaveBeenCalled());
+    expect(device.imports.size).toBe(0);
+    expect(signedOutSince(before)).toBe(true);
+  });
+
+  it.each<[string, Page, (() => Promise<unknown>) | null]>([
+    ["with no note", "sign-in", null],
+    ["with one that can't be read", "sign-in", () => leaveNote(cache, { count: 1, why: "made up" })],
+    ["on a page that doesn't read it", "app-code", () => leaveNote(cache, { count: 1, why: "ended" })],
+  ])("stay %s", async (_what, page, leave) => {
+    await leave?.();
+    await open(page);
+    await settled();
+    expect(device.imports.size).toBe(1);
+    expect(signedOutSince(1)).toBe(false);
+  });
+});
+
 describe("the notice above the heading", () => {
   it("shows at once with nothing kept, before the share worker has answered", async () => {
     await holdFor(cache, HELD, NOW);
@@ -269,7 +310,7 @@ describe("the notice above the heading", () => {
 
   it("waits for the text about removed shares, and the two show in one frame", async () => {
     const kept = await keepFor(cache, FIRST, NOW);
-    // As the next version of the worker is planned to: it empties the phone, and leaves its note.
+    // As the worker does (USE-404): it empties the phone, and leaves its note.
     const worker = slowWorker(async () => {
       for (const key of [...kept.share, kept.record, kept.home]) await cache.delete(key);
       await leaveNote(cache, { count: 1, why: "ended" });
@@ -375,8 +416,10 @@ describe("the line about the share a sign-in leads to", () => {
     signedOut("out");
     await open(page, { next: to(shareOf(FIRST)) });
     await settled();
-    expect(cache.paths()).toEqual([]);
     expect(document.querySelector(".invisible")).toBeNull();
-    expect(line()?.textContent).toBe(page === "create" ? CREATE_LINE : LINE);
+    // Only the sign-in page takes the note, and says there that the share is removed (USE-404).
+    expect(pathsOf(cache)).toEqual(page === "sign-in" ? [] : [NOTE]);
+    if (page === "sign-in") expect(seen()).toEqual({ notice: "", removed: `${ONE_REMOVED} ${ONE_AGAIN}`, line: null });
+    else expect(line()?.textContent).toBe(page === "create" ? CREATE_LINE : LINE);
   });
 });

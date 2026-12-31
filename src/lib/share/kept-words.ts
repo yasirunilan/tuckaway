@@ -1,17 +1,46 @@
-import type { EndedShare, ShareKind } from "./kept";
+import { BUSY_HEADING } from "@/lib/auth/busy-words";
 
-// Every word home and Settings say about shares kept on this phone (USE-402),
-// from docs/DESIGN.md, "Shares saved later". The owner approved
-// them on 30 December 2026. Nothing that was shared is ever part of them: only
-// a number, a kind and a time.
+import type { EndedShare, ShareKind } from "./kept";
+import { MAX_KEPT } from "./store";
+
+// Every word home, Settings (USE-402), the share page and the share worker's
+// own page (USE-404) say about shares kept on this phone, from
+// docs/DESIGN.md, "Shares saved later". The owner approved them on 30 and 31
+// December 2026. Nothing that was shared is ever part of them: only a number,
+// a kind and a time.
 
 const one = (count: number) => count === 1;
+
+/** A share that is kept: the status line, on the share page and on the worker's. */
+export const KEPT_STATUS = "Kept on this phone";
+
+/** Why it waits: the phone has no connection; Tuckaway couldn't be reached, or failed; or Tuckaway is busy. */
+export type KeptWhy = "offline" | "failed" | "busy";
+
+/** Chrome tries by itself, but not for ever: said wherever the words promise that it does. */
+const IF_THAT_FAILS = "If that fails, opening Tuckaway tries again.";
+
+/** The heading and the paragraph under that line. */
+export function keptView(why: KeptWhy): { heading: string; paragraph: string } {
+  if (why === "offline") return { heading: "Your phone is offline", paragraph: `It will be saved by itself when you're back online, even if you close Tuckaway. ${IF_THAT_FAILS}` };
+  const paragraph = `It will be saved by itself later, even if you close Tuckaway. ${IF_THAT_FAILS}`;
+  return { heading: why === "busy" ? BUSY_HEADING : "Tuckaway couldn't save it just now", paragraph };
+}
+
+/** What a screen reader is told once as that shows: the status, the heading and the paragraph. */
+export function keptSaid(why: KeptWhy): string {
+  const { heading, paragraph } = keptView(why);
+  return `${KEPT_STATUS}. ${heading}. ${paragraph}`;
+}
+
+/** Offline, and this phone keeps as many as it may: why this one isn't. */
+export const FULL_TEXT = `Your phone is offline, and ${MAX_KEPT} shares are already kept on it. Connect to the internet, then tap Try again.`;
 
 /** Home, how many shares wait: its two lines. */
 export function waitingLines(count: number): { line1: string; line2: string } {
   return one(count)
-    ? { line1: "1 share kept on this phone isn't saved yet", line2: "It will be saved by itself later, even if you close Tuckaway." }
-    : { line1: `${count} shares kept on this phone aren't saved yet`, line2: "They will be saved by themselves later, even if you close Tuckaway." };
+    ? { line1: "1 share kept on this phone isn't saved yet", line2: `It will be saved by itself later, even if you close Tuckaway. ${IF_THAT_FAILS}` }
+    : { line1: `${count} shares kept on this phone aren't saved yet`, line2: `They will be saved by themselves later, even if you close Tuckaway. ${IF_THAT_FAILS}` };
 }
 
 /** Said, never shown, when shares that waited are saved while home is open. */
