@@ -35,6 +35,28 @@ const image: ImageSave = { id: ID, blob: new Blob(["pixels"], { type: "image/web
 const uploaded = () => json(201, { id: ID, status: "uploaded" });
 const outcome = async (result: Promise<SaveResult>) => (await result).outcome;
 
+/**
+ * An answer whose status is there and whose body has only begun: it then
+ * `ends`, or `breaks` off. `readToEnd`: someone read all of it.
+ */
+function inParts(status: number) {
+  const text = new TextEncoder();
+  const part = { readToEnd: false, ends: () => {}, breaks: () => {} };
+  const rest = new Promise<void>((resolve, reject) => Object.assign(part, { ends: resolve, breaks: () => reject(new TypeError("network error")) }));
+  rest.catch(() => {}); // It may break off before anyone reads that far.
+  const steps = [
+    async (body: ReadableStreamDefaultController<Uint8Array>) => body.enqueue(text.encode('{"result"')),
+    async (body: ReadableStreamDefaultController<Uint8Array>) => rest.then(() => body.enqueue(text.encode(':"attached"}'))),
+    async (body: ReadableStreamDefaultController<Uint8Array>) => {
+      part.readToEnd = true;
+      body.close();
+    },
+  ];
+  // It gives a part only when a reader asks for one.
+  const stream = new ReadableStream<Uint8Array>({ pull: (body) => steps.shift()?.(body) }, { highWaterMark: 0 });
+  return Object.assign(part, { response: new Response(stream, { status, headers: { "content-type": "application/json" } }) });
+}
+
 describe("a save refused by one of the account's limits (USE-102)", () => {
   it("brings back today's limit with its number and time, never as 'refused'", async () => {
     const { fetcher } = fakeFetch([json(429, { error: "daily_limit", message: "m", limit: 50, resetsAt: "2026-12-10T00:00:00.000Z" })]);
@@ -331,6 +353,32 @@ describe("saveImage", () => {
   });
 });
 
+// The browser counts a request as open until its answer has been read (USE-426).
+describe("the upload's answer, which says nothing the save needs", () => {
+  const saved = () => json(201, { id: ID, status: "saved", skipAi: false });
+
+  it.each([201, 200])("is read to the end, a %i, and the save doesn't wait for it", async (status) => {
+    const answer = inParts(status);
+    const { fetcher, calls } = fakeFetch([answer.response, saved()]);
+    expect(await saveImage(fetcher, image)).toEqual({ outcome: "saved", skipAi: false });
+    expect(calls).toHaveLength(2);
+    expect(answer.readToEnd).toBe(false);
+    answer.ends();
+    await vi.waitFor(() => expect(answer.readToEnd).toBe(true));
+  });
+
+  it("may break off part-way: the picture is saved all the same, and nothing is thrown", async () => {
+    const answer = inParts(201);
+    const { fetcher } = fakeFetch([answer.response, saved()]);
+    const saving = saveImage(fetcher, image);
+    answer.breaks();
+    expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+    // An error nobody handles would fail the run here.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(answer.readToEnd).toBe(false);
+  });
+});
+
 describe("the small copy after a save (USE-115)", () => {
   const SMALL = { blob: new Blob(["small pixels"], { type: "image/webp" }), contentType: "image/webp" as const };
   const withSmall: ImageSave = { ...image, small: SMALL };
@@ -375,6 +423,46 @@ describe("the small copy after a save (USE-115)", () => {
       const saving = saveImage(fetcher, withSmall, OWNER);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(timeout).toHaveBeenLastCalledWith(15_000);
+      ends.abort(new DOMException("The operation timed out.", "TimeoutError"));
+      expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  // The browser counts a request as open until its answer has been read (USE-426).
+  it.each([201, 401, 409, 422, 429, 500])("has its answer read to the end, though nothing in it is used: a %i", async (status) => {
+    const answer = inParts(status);
+    let done = false;
+    const sending = sendSmallCopy(async () => answer.response, ID, SMALL, OWNER).then(() => void (done = true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect([done, answer.readToEnd]).toEqual([false, false]);
+    answer.ends();
+    await sending;
+    expect(answer.readToEnd).toBe(true);
+  });
+
+  it("may have its answer break off part-way: nothing is thrown, and the save stays saved", async () => {
+    const answer = inParts(201);
+    const { fetcher } = fakeFetch([uploaded(), confirmed(201), answer.response]);
+    const saving = saveImage(fetcher, withSmall, OWNER);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer.breaks();
+    expect(await saving).toEqual({ outcome: "saved", skipAi: false });
+  });
+
+  it("has the same 15 seconds for all of its answer, so one that never ends doesn't hold a save up for longer", async () => {
+    const ends = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(ends.signal);
+    try {
+      const answer = inParts(201);
+      // The body fails as its request's signal ends, as fetch's does.
+      ends.signal.addEventListener("abort", answer.breaks);
+      const { fetcher } = fakeFetch([uploaded(), confirmed(201), answer.response]);
+      const saving = saveImage(fetcher, withSmall, OWNER);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The upload's, the save's and the small copy's: none begins with its answer.
+      expect(timeout.mock.calls).toEqual([[90_000], [15_000], [15_000]]);
       ends.abort(new DOMException("The operation timed out.", "TimeoutError"));
       expect(await saving).toEqual({ outcome: "saved", skipAi: false });
     } finally {
