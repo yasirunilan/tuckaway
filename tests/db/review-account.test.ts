@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "v
 
 import { reviewSignIn } from "@/lib/auth/review-sign-in";
 
+import { expectShortToken } from "./app-session";
 import { admin, anon, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, waiterOf, type TestUser } from "./helpers";
 import { codeIn, mailAfter, waitForMail } from "./mail";
 import { totp } from "./totp";
@@ -425,6 +426,7 @@ describe("the one-time sign-in", () => {
     expect(data.user?.id).toBe(review.id);
     const session = (await reviewer.auth.getSession()).data.session!;
     const claims = claimsOf(session.access_token);
+    expectShortToken(session.access_token);
     expect(claims.sub).toBe(review.id);
     expect(claims.aal).toBe("aal1");
     // How the sign-in service records a recovery link's sign-in (plan risk 1).

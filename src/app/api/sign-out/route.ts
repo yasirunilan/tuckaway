@@ -2,7 +2,7 @@ import { createServerClient } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
 
 import { handleSignOut } from "@/lib/auth/sign-out";
-import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { cookieOptions, SESSION_CONTENT } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 
 // One logout call at most; nothing else is asked of anything.
@@ -14,7 +14,7 @@ export const maxDuration = 10;
  */
 async function logout(accessToken: string): Promise<{ error: unknown }> {
   const { url, publishableKey } = supabaseEnv();
-  const client = createServerClient(url, publishableKey, { cookieOptions, cookies: { getAll: () => [], setAll: () => {} } });
+  const client = createServerClient(url, publishableKey, { cookieOptions, cookies: { encode: SESSION_CONTENT, getAll: () => [], setAll: () => {} } });
   return client.auth.admin.signOut(accessToken, "local");
 }
 

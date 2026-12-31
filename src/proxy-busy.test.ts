@@ -42,6 +42,8 @@ const TOKEN_ANSWERS = {
   gone: () => json(400, { code: "refresh_token_not_found", message: "Invalid Refresh Token: Refresh Token Not Found" }),
   renewed: () => json(200, session(nowSeconds() + 3600, "renewed-refresh")),
   down: () => json(503, { message: "upstream unavailable" }),
+  // The service's own error, as when the hook that keeps a session short is on and its function is missing or fails (USE-409).
+  broken: () => json(500, { code: "unexpected_failure", message: "Error running hook URI: pg-functions://postgres/private/short_session" }),
 };
 
 type Call = { method: string; url: URL };
@@ -346,7 +348,7 @@ describe("the controls", () => {
 
   // arch194's review of the filter (587e2078): the hold is let go inside the
   // token's last 90 seconds only if the watch reads the session's expiry, and
-  // a long session, as Google sign-ins can make, is written in chunks.
+  // a long session, as the app wrote one before USE-409, is in chunks.
   it("clears every chunk of a session the database says has ended, when the refusal came inside its token's last 90 seconds", async () => {
     net.state = "ended";
     const long = { ...session(nowSeconds() + 30), user: { ...USER, user_metadata: { note: "x".repeat(3000) } } };
@@ -368,16 +370,18 @@ describe("the controls", () => {
 });
 
 describe("the sign-in service down (threat 124, Done when 4)", () => {
-  it("gives busy, with the cookies kept, once the library's own retries are spent", async () => {
+  // A 500 too: with the session hook on and its function missing, nobody is
+  // signed out, and turning the hook off is enough (USE-409).
+  it.each(["down", "broken"] as const)("gives busy, with the cookies kept, once the library's own retries are spent (%s)", async (answer) => {
     vi.useFakeTimers();
-    net.token = TOKEN_ANSWERS.down;
+    net.token = TOKEN_ANSWERS[answer];
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     const asked = proxy(ask("/settings", { cookie: expired() }));
     await vi.runAllTimersAsync();
     const response = await asked;
     expectBusyHeaders(response);
     expect(await response.text()).toContain("<h1>Tuckaway is busy</h1>");
-    // The library tried more than once: a 503 is one it retries.
+    // The library tried more than once: a 500 and a 503 are ones it retries.
     expect(calledFor("/auth/v1/token").length).toBeGreaterThan(1);
     expect(log.mock.calls).toEqual([[JSON.stringify({ source: "auth", event: "refresh_unavailable", kind: "page" })]]);
   });

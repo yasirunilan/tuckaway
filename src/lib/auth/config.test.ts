@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP, CODE_STYLE, markupProblems, subjectProblems } from "../../../scripts/hosted-auth.mjs";
+import { CODE_LENGTH as SCRIPT_CODE_LENGTH, CODE_LIFETIME_S, CODE_MARKUP, CODE_STYLE, markupProblems, SESSION_HOOK, subjectProblems } from "../../../scripts/hosted-auth.mjs";
 
 import { CODE_LENGTH, RESEND_WAIT_SECONDS } from "./sign-in-state";
 import { SIGN_UP_CODE_MESSAGE } from "./sign-up-state";
@@ -300,6 +300,13 @@ describe("sign-in settings in supabase/config.toml", () => {
     expect(hook.uri).toBe('"pg-functions://postgres/private/refuse_sms"');
   });
 
+  // USE-409: every local and CI test signs in with it, as the hosted project does.
+  it("keeps the account's stored details out of the access token through the Custom Access Token hook", () => {
+    const hook = section("auth.hook.custom_access_token");
+    expect(hook.enabled).toBe("true");
+    expect(hook.uri).toBe(JSON.stringify(SESSION_HOOK));
+  });
+
   // Raised locally because every database test signs its users in with a
   // code. The hosted project gets 60 from `pnpm hosted:auth` instead
   // (scripts/hosted-auth.test.ts), never this value (threats 35 and 146).
@@ -484,6 +491,30 @@ describe("the app's source", () => {
     expect(files.length).toBeGreaterThan(5);
     const offenders = files.filter((file) => readFileSync(file, "utf8").includes("createBrowserClient"));
     expect(offenders).toEqual([]);
+  });
+
+  // USE-409. A client without the setting would write the account's stored
+  // details into the session cookie again, at the first renewal it makes.
+  it("keeps the account's stored details out of the session cookie in every client it makes", () => {
+    const made = files.flatMap((file) =>
+      readFileSync(file, "utf8")
+        .split(/\bcreateServerClient\(/)
+        .slice(1)
+        .map((after) => ({ file: relative(root, file), setting: /\bcookies: \{\s*([^,]+),/.exec(after)?.[1] ?? null })),
+    );
+    expect([...new Set(made.map(({ file }) => file))].sort()).toEqual(
+      [join("src", "app", "api", "sign-out", "route.ts"), join("src", "lib", "auth", "google-flow.ts"), join("src", "lib", "supabase", "server.ts"), join("src", "proxy.ts")].sort(),
+    );
+    for (const { file, setting } of made) expect(setting, file).toBe("encode: SESSION_CONTENT");
+  });
+
+  // With that setting, reading them from a session read back from the cookie
+  // throws. The library's level check does so itself unless it is given the token.
+  it("never reads the account's details from the session cookie", () => {
+    const reads = files.filter((file) => /\bsession[?!]?\.user\b|getAuthenticatorAssuranceLevel\(\s*\)/.test(readFileSync(file, "utf8")));
+    expect(reads.map((file) => relative(root, file))).toEqual([]);
+    const checks = files.filter((file) => /getAuthenticatorAssuranceLevel\((?:accessToken|data\.session\.access_token)\)/.test(readFileSync(file, "utf8")));
+    expect(checks.length).toBeGreaterThan(0);
   });
 
   // USE-31, threat 145. Asked from the app's server, every visitor's request

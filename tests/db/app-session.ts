@@ -1,9 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { createServerClient, type CookieOptions, type CookieOptionsWithName } from "@supabase/ssr";
-import { inject } from "vitest";
+import { expect, inject } from "vitest";
 
-import { cookieOptions, sessionCookieOptions } from "@/lib/supabase/cookie-options";
+import { cookieOptions, SESSION_CONTENT, sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
 import { admin, type TestUser } from "./helpers";
 
@@ -24,6 +24,10 @@ export type CookieWrite = { name: string; value: string; options: CookieOptions 
  * in with `{ secure: true }`. `writes` is every cookie the sign-in wrote.
  */
 export type SessionUser = TestUser & { jar: Jar; cookieOptions: CookieOptionsWithName; writes: CookieWrite[] };
+
+/** How the app wrote the cookie before USE-409, with the account's details beside the tokens. Browsers still hold such cookies. */
+export const BEFORE = "user-and-tokens";
+type Content = typeof SESSION_CONTENT | typeof BEFORE;
 
 const local = inject("supabase");
 const requests = new AsyncLocalStorage<{ jar: Jar; headers: Headers }>();
@@ -65,12 +69,14 @@ export function withJar<T>(jar: Jar | undefined, run: () => T, headers: Record<s
 /**
  * The sign-in service's own client on the jar's session, as the app's server
  * makes it: what it changes lands in the jar, and in `writes` when given.
- * `options` is the cookie mode, the app's own under vitest unless given.
+ * `options` is the cookie mode, the app's own under vitest unless given, and
+ * `encode` what the cookie holds.
  */
-export function clientWithJar(jar: Jar, options: CookieOptionsWithName = cookieOptions, writes?: CookieWrite[]) {
+export function clientWithJar(jar: Jar, options: CookieOptionsWithName = cookieOptions, writes?: CookieWrite[], encode: Content = SESSION_CONTENT) {
   return createServerClient(local.url, local.anonKey, {
     cookieOptions: options,
     cookies: {
+      encode,
       getAll: () => [...jar].map(([name, value]) => ({ name, value })),
       setAll(cookiesToSet) {
         for (const { name, value, options: written } of cookiesToSet) {
@@ -86,9 +92,10 @@ export function clientWithJar(jar: Jar, options: CookieOptionsWithName = cookieO
 /**
  * Sign an existing user in with an emailed-code session, as the app does, and
  * keep the cookies. `secure: true` writes them as a production build does
- * (`__Host-tuckaway-auth-token`), for tests against the built app.
+ * (`__Host-tuckaway-auth-token`), for tests against the built app. `encode`
+ * writes them as an earlier version of the app did.
  */
-export async function signIn(user: TestUser, { secure = false }: { secure?: boolean } = {}): Promise<SessionUser> {
+export async function signIn(user: TestUser, { secure = false, encode = SESSION_CONTENT }: { secure?: boolean; encode?: Content } = {}): Promise<SessionUser> {
   const account = await admin.auth.admin.getUserById(user.id);
   const email = account.data.user?.email;
   if (!email) throw new Error("sign in: the test user has no email");
@@ -98,11 +105,24 @@ export async function signIn(user: TestUser, { secure = false }: { secure?: bool
   const jar: Jar = new Map();
   const writes: CookieWrite[] = [];
   const options = secure ? sessionCookieOptions(true) : cookieOptions;
-  const { error } = await clientWithJar(jar, options, writes).auth.verifyOtp({ email, token: code, type: "email" });
+  const { error } = await clientWithJar(jar, options, writes, encode).auth.verifyOtp({ email, token: code, type: "email" });
   if (error || jar.size === 0) throw new Error(`sign in: ${error?.message ?? "no session cookie"}`);
   return { ...user, jar, cookieOptions: options, writes };
 }
 
 export function cookieHeader(jar: Jar): string {
   return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
+}
+
+/** What a session's access token says. */
+export function claimsOf(accessToken: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8")) as Record<string, unknown>;
+}
+
+/** Everything an access token says about its session (USE-409): the account's id and address, and how and when it was signed in. */
+export const SESSION_CLAIMS = ["aal", "amr", "aud", "email", "exp", "iat", "is_anonymous", "iss", "phone", "role", "session_id", "sub"];
+
+/** An access token says exactly that, and so nothing of the account's stored details. */
+export function expectShortToken(accessToken: string): void {
+  expect(Object.keys(claimsOf(accessToken)).sort()).toEqual(SESSION_CLAIMS);
 }
