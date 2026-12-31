@@ -645,6 +645,20 @@ describe("a page load that never ends", () => {
     expect(describeOpen(requests.of(TAB, 0), 20_000)).toBe("Requests that hadn't ended:\n  /a.js (Script), open for 20.0 s, its answer had begun");
   });
 
+  it("says so too when Chrome tells of the headers before the request itself, and of no other request", () => {
+    const requests = openRequests();
+    requests.take(headers("1", 200), 0);
+    requests.take(sent("1", "http://127.0.0.1:3000/a.js"), 0);
+    requests.take(sent("1", "http://127.0.0.1:3000/b.js", { sessionId: "tab-2" }), 0);
+    expect(describeOpen(requests.of(TAB, 0), 20_000)).toBe("Requests that hadn't ended:\n  /a.js (Script), open for 20.0 s, its answer had begun");
+    expect(describeOpen(requests.of("tab-2", 0), 20_000)).toBe("Requests that hadn't ended:\n  /b.js (Script), open for 20.0 s, no answer seen");
+    // A redirect's headers say nothing of the address it leads to, however early they come.
+    requests.take(headers("2", 307), 0);
+    requests.take(sent("2", "http://127.0.0.1:3000/", { type: "Document" }), 0);
+    requests.take(sent("2", "http://127.0.0.1:3000/sign-in", { type: "Document" }), 0);
+    expect(describeOpen(requests.of(TAB, 0), 20_000)).toContain("  /sign-in (Document), open for 20.0 s, no answer seen");
+  });
+
   it("leaves out what ended, well or badly, and another tab's", () => {
     const requests = openRequests();
     for (const id of ["1", "2", "3"]) requests.take(sent(id, `http://127.0.0.1:3000/${id}.js`), 0);

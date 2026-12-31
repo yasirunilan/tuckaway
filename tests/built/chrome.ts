@@ -324,6 +324,8 @@ export type OpenRequest = { url: string; type: string; sentAt: number; answered:
  */
 export function openRequests() {
   const open = new Map<string, OpenRequest & { sessionId?: string; frameId: string; loaderId: string }>();
+  // Those whose answer's headers have been told. On a busy computer Chrome tells of some before the request itself, and only once (USE-425).
+  const headed = new Set<string>();
   return {
     take({ method, sessionId, params }: Message, now: number) {
       // Chrome says nothing of the requests that a page leaves behind when another takes its place: they go with it,
@@ -335,11 +337,15 @@ export function openRequests() {
       if (!method?.startsWith("Network.")) return;
       const key = `${sessionId} ${text(params?.requestId)}`;
       // A redirect sends the same request again, to its next address.
-      if (method === "Network.requestWillBeSent") open.set(key, { url: text(record(params?.request).url), type: text(params?.type), sentAt: now, answered: false, sessionId, frameId: text(params?.frameId), loaderId: text(params?.loaderId) });
-      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") open.delete(key);
+      if (method === "Network.requestWillBeSent") open.set(key, { url: text(record(params?.request).url), type: text(params?.type), sentAt: now, answered: headed.has(key), sessionId, frameId: text(params?.frameId), loaderId: text(params?.loaderId) });
+      else if (method === "Network.loadingFinished" || method === "Network.loadingFailed") {
+        open.delete(key);
+        headed.delete(key);
+      }
       // Chrome gives the first event only once a script's first part is in hand, so a script that stopped early shows by the second,
       // which comes with the headers. Of those only the status is read: a redirect's answer isn't one to the address it leads to.
       else if (method === "Network.responseReceived" || (method === "Network.responseReceivedExtraInfo" && !REDIRECTS.includes(Number(params?.statusCode)))) {
+        if (method === "Network.responseReceivedExtraInfo") headed.add(key);
         const request = open.get(key);
         if (request) request.answered = true;
       }
@@ -352,6 +358,23 @@ export function openRequests() {
     of: (sessionId: string, since: number): OpenRequest[] => [...open.values()].filter((request) => request.sessionId === sessionId && request.sentAt >= since),
   };
 }
+
+/**
+ * For a test of the errors of a load that runs out of time, and for nothing
+ * else: shorter limits, and `explainOnce`, which has to hold of the open
+ * requests before the error of a navigation or a load is made, since how soon
+ * Chrome reports what the error is to name depends on the computer (USE-425).
+ * What is never reported is waited for until LOAD_MS after the start.
+ */
+export type LoadLimits = {
+  /** How long Chrome may take to answer the navigation, otherwise CALL_MS. */
+  navigateMs?: number;
+  /** How long the page may take to load, otherwise LOAD_MS. */
+  loadMs?: number;
+  /** How long what is waited for after the load may take, otherwise LOAD_MS. */
+  untilMs?: number;
+  explainOnce?: (open: readonly OpenRequest[]) => boolean;
+};
 
 /** An address as an error may show it: its path, without the query, which can hold anything. Of one that isn't on the web, only its kind. */
 function pathOf(address: string): string {
@@ -520,7 +543,7 @@ export type ChromeTab = {
   /** Hands the page's timer a string, which the page's policy must refuse, and returns whether it ran and what was reported. */
   refuseStringTimer: () => Promise<PageReport & { ran: boolean }>;
   /** Loads `url`, which need not be the app's, and waits until `until` (an expression) holds. */
-  load: (url: string, until: string) => Promise<void>;
+  load: (url: string, until: string, limits?: LoadLimits) => Promise<void>;
   /** Evaluates `expression` in the page as if just after a tap, so that it may open a tab; returns its value, awaited. */
   run: (expression: string) => Promise<unknown>;
   /** Waits until `expression` holds in the page, whatever loads meanwhile. */
@@ -590,10 +613,6 @@ export type LaunchOptions = {
   mouse?: boolean;
   /** How long a start waits for Chrome's first answer: CALL_MS, unless a test of the start itself sets it shorter. */
   startMs?: number;
-  /** How long a page's load, and what is waited for after it, may take: LOAD_MS, unless a test of a load that never ends sets it shorter. */
-  loadMs?: number;
-  /** How long Chrome may take to answer a navigation: CALL_MS, unless a test of a page that the server never answers sets it shorter. */
-  navigateMs?: number;
 };
 
 /**
@@ -677,7 +696,6 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
   const temp = path.resolve(tmpdir());
   const profile = mkdtempSync(path.join(temp, "tuckaway-chrome-"));
   const home = path.join(profile, "home");
-  const loadMs = options.loadMs ?? LOAD_MS;
   mkdirSync(home);
   writeProfilePreferences(profile);
   const child = spawn(program, chromeArguments(profile, options.hosts, options.mouse), { env: chromeEnvironment(home), stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"] });
@@ -898,21 +916,23 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
     }
 
     /** Starts loading `url` and waits for its load event; returns where its events start and a matcher for them. */
-    async function navigate(url: string) {
+    async function navigate(url: string, limits: LoadLimits = {}) {
       const since = pipe.events.length;
       const startedAt = Date.now();
       /** The error of a wait that ran out, with what the load was still waiting for. `begun`: the tab shows the page. */
       const explained = async (error: unknown, begun: boolean) => {
         if (!(error instanceof NoAnswer)) return error;
+        const requests = () => pipe.requests.of(sessionId, startedAt);
+        while (limits.explainOnce && !limits.explainOnce(requests()) && Date.now() < startedAt + LOAD_MS) await sleep(POLL_MS);
         // Before the page is asked, which takes time when it gives no answer.
-        const open = describeOpen(pipe.requests.of(sessionId, startedAt), Date.now());
+        const open = describeOpen(requests(), Date.now());
         // Until the page has begun, Chrome passes no question on to the tab, so asking would only cost the time.
         const state = begun ? describeState(await readyState()) : "The page wasn't asked how far it had loaded: it hadn't begun.";
         return new Error(`${error.message}\n${state}\n${open}`);
       };
       // Chrome answers only once the server's answer to the page has begun.
       const navigation = await pipe
-        .call<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url }, sessionId, options.navigateMs)
+        .call<{ frameId: string; loaderId?: string; errorText?: string }>("Page.navigate", { url }, sessionId, limits.navigateMs)
         .catch(async (error: unknown) => Promise.reject(await explained(error, false)));
       if (navigation.errorText) throw new Error(`Chrome could not load ${url}: ${navigation.errorText}`);
       if (!navigation.loaderId) throw new Error(`Chrome loaded ${url} without a new document.`);
@@ -924,7 +944,7 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         message.params?.loaderId === navigation.loaderId &&
         message.params?.name === name;
       try {
-        await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, loadMs);
+        await pipe.waitFor(`load event for ${url}`, ofThisLoad("load"), since, limits.loadMs ?? LOAD_MS);
       } catch (error) {
         throw await explained(error, true);
       }
@@ -989,15 +1009,15 @@ async function startChrome(program: string, options: LaunchOptions, startMs: num
         return { ran: (await evaluate("window.__policyControlRan === true")) === true, ...reportsSince(since) };
       },
 
-      async load(url, condition) {
-        const { since } = await navigate(url);
-        await until(condition, loadMs, `${url} did not reach ${condition}`, since);
+      async load(url, condition, limits = {}) {
+        const { since } = await navigate(url, limits);
+        await until(condition, limits.untilMs ?? LOAD_MS, `${url} did not reach ${condition}`, since);
       },
 
       run: (expression) => evaluate(expression, true),
 
       async waitFor(expression, what) {
-        await until(expression, loadMs, what, pipe.events.length);
+        await until(expression, LOAD_MS, what, pipe.events.length);
       },
 
       async pressTab() {
