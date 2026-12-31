@@ -100,10 +100,13 @@ const MAX_OTP_PER_5_MINUTES = 30;
 // host's few addresses; at the 30-account cap the busiest likely hour uses
 // about 15% of it. Raising it would only refill faster: the service fixes the
 // burst at 30 whatever the setting, and the burst runs out first. It is sent
-// so that a change made in the dashboard shows. Anything lower is refused; a
-// higher value costs no security, so there is no upper bound (threat 253,
-// decision 167).
+// so that a change made in the dashboard shows. Any other value is refused,
+// lower or higher: threats 294 and 295 count with this one, so it isn't
+// changed without counting again (threat 253, decision 167).
 export const TOKEN_REFRESH_PER_5_MINUTES = 150;
+// The number those threats count with, written on its own. A rule that read
+// the number above instead would let any change of it through.
+const COUNTED_TOKEN_REFRESH_PER_5_MINUTES = 150;
 
 // The email templates, by their name in supabase/config.toml and in the API.
 const TEMPLATES = ["magic_link", "recovery", "confirmation", "invite", "email_change", "reauthentication"];
@@ -479,8 +482,8 @@ export function payloadProblems(payload) {
     problems.push(`rate_limit_otp must be 1 to ${MAX_OTP_PER_5_MINUTES} code requests per network address in 5 minutes (threat 230).`);
   }
   const refresh = payload.rate_limit_token_refresh;
-  if (!Number.isInteger(refresh) || refresh < TOKEN_REFRESH_PER_5_MINUTES) {
-    problems.push(`rate_limit_token_refresh must be at least ${TOKEN_REFRESH_PER_5_MINUTES} session refreshes per network address in 5 minutes (threat 253).`);
+  if (refresh !== COUNTED_TOKEN_REFRESH_PER_5_MINUTES) {
+    problems.push(`rate_limit_token_refresh must be exactly ${COUNTED_TOKEN_REFRESH_PER_5_MINUTES} session refreshes per network address in 5 minutes, because other limits are worked out with that number (threats 253, 294 and 295).`);
   }
   for (const [key, value] of Object.entries(payload)) {
     if (key.startsWith("mailer_subjects_")) {
