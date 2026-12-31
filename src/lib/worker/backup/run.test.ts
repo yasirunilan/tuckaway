@@ -534,7 +534,7 @@ describe("the trigger check (USE-246, decision 217): its own field, never the ba
 });
 
 describe("the sign-in service's version (USE-290, decision 229): told once a UTC day, never in place of a failed backup", () => {
-  const MOVED = `moved:${READ_SIGN_IN_VERSION}->v2.201.0`;
+  const MOVED = `moved:${READ_SIGN_IN_VERSION}->v2.202.0`;
   const GOOGLE = "google_identity_allowed";
   const CHECK = "https://hc-ping.example.com/made-up-check";
   /** A first run's result with every trigger as listed. */

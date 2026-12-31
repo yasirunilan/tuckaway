@@ -89,10 +89,10 @@ describe("the backup's ping", () => {
     const { calls, fetchImpl } = recorder();
 
     const sent: [kind: "success" | "fail", outcome: string, triggers: string, signInVersion: string][] = [
-      ["fail", "ok", "ok", "moved:v2.200.0->v2.201.0"],
-      ["success", "ok", "ok", "moved:v2.200.0->v2.201.0"],
+      ["fail", "ok", "ok", "moved:v2.201.0->v2.202.0"],
+      ["success", "ok", "ok", "moved:v2.201.0->v2.202.0"],
       ["success", "ok", "ok", "ok"],
-      ["fail", "store_error", "ok", "moved:v2.200.0->v2.199.0"],
+      ["fail", "store_error", "ok", "moved:v2.201.0->v2.199.0"],
       ["fail", "ok", "missing:one_authenticator", "unreadable"],
       ["fail", "timeout", "unreadable", "not_a_version"],
     ];
@@ -105,10 +105,10 @@ describe("the backup's ping", () => {
 
   it.each([
     ["a second line", "ok\noutcome=ok"],
-    ["a version alone", "v2.201.0"],
-    ["the reply's text", '{"version":"v2.201.0","name":"GoTrue"}'],
-    ["a pre-release", "moved:v2.200.0->v2.201.0-rc.1"],
-    ["markup", "moved:v2.200.0-><b>v2.201.0</b>"],
+    ["a version alone", "v2.202.0"],
+    ["the reply's text", '{"version":"v2.202.0","name":"GoTrue"}'],
+    ["a pre-release", "moved:v2.201.0->v2.202.0-rc.1"],
+    ["markup", "moved:v2.201.0-><b>v2.202.0</b>"],
     ["nothing", ""],
   ])("still pings, without the version line, when the version field holds %s", async (_what, signInVersion) => {
     const { calls, fetchImpl } = recorder();
