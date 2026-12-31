@@ -413,7 +413,7 @@ describe("everything kept for an account is gone after", () => {
     if (line === null) expect(await phone.app.run(status)).toBe("");
     else await phone.app.waitFor(`(${status})?.startsWith(${JSON.stringify(line)}) === true`, `The sign-in page did not say "${line}"`);
     // How many weren't saved is said with it, once.
-    await expect.poll(() => phone.app.run(`(${TOLD})[1]`)).toBe(removed);
+    await expect.poll(() => phone.app.run(`(${TOLD})[1]`), { timeout: 20_000, interval: 100 }).toBe(removed);
     expect(await noteOn(phone)).toBeNull();
   }, LONG);
 

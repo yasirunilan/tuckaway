@@ -73,10 +73,15 @@ let turnedAway = 0;
 let savesAre: "answered" | "turned away" | "answered, and the reply is lost" = "answered";
 /** While set, a save's reply waits for it. */
 let held: Promise<void> | null = null;
-/** Each look whether the connection works that the worker sent before a save (src/lib/share/worker/reach.ts): its cookies, whether it is over, and which looks before it weren't as it came. */
-let looks: { cookie: string | null; over: boolean; beside: number[] }[] = [];
-/** How many looks get no answer, nor a save before the next: as while Android still holds the phone's network back. */
-let heldBack = 0;
+/** Each look whether the connection works that the worker sent before a save (src/lib/share/worker/reach.ts): its cookies, and whether it is over. */
+let looks: { cookie: string | null; over: boolean }[] = [];
+/**
+ * While true, neither a look nor a save gets an answer: as while Android still
+ * holds the phone's network back. It ends with the answer to the first look
+ * from the third on that comes while one before it still hangs. So a slow
+ * computer makes it last longer, and changes nothing else.
+ */
+let heldBack = false;
 /** Whether the app still has the older share worker. */
 let older = false;
 /** While set, today's share worker waits for it on its way to the phone. */
@@ -87,14 +92,14 @@ function passThrough(to: URL) {
     if (older && incoming.url === "/sw.js") return void outgoing.writeHead(200, { "content-type": "application/javascript; charset=UTF-8", "cache-control": "public, max-age=0" }).end(OLDER_WORKER);
     const isSave = incoming.method === "POST" && incoming.url === "/api/capture";
     const isLook = incoming.method === "HEAD" && incoming.url === "/manifest.webmanifest";
+    const endsIt = heldBack && isLook && looks.length >= 2 && looks.some(({ over }) => !over);
     if (isLook) {
-      const look = { cookie: incoming.headers.cookie ?? null, over: false, beside: looks.flatMap(({ over }, before) => (over ? [] : [before + 1])) };
+      const look = { cookie: incoming.headers.cookie ?? null, over: false };
       looks.push(look);
       outgoing.on("close", () => (look.over = true));
     }
-    const silent = heldBack > 0 && looks.length <= heldBack;
-    if (silent && isSave) turnedAway += 1;
-    if (silent && (isSave || isLook)) return;
+    if (heldBack && isSave) turnedAway += 1;
+    if (heldBack && (isSave || isLook) && !endsIt) return;
     if (isSave && savesAre === "turned away") {
       turnedAway += 1;
       return void incoming.socket.destroy();
@@ -108,6 +113,7 @@ function passThrough(to: URL) {
     const onward = request({ host: to.hostname, port: to.port, method: incoming.method, path: incoming.url, headers: incoming.headers }, (reply) => {
       if (lost) return void reply.resume().on("end", () => incoming.socket.destroy());
       const pass = () => {
+        if (endsIt) heldBack = false;
         outgoing.writeHead(reply.statusCode ?? 502, reply.rawHeaders);
         reply.pipe(outgoing);
       };
@@ -141,7 +147,7 @@ afterEach(async () => {
   turnedAway = 0;
   savesAre = "answered";
   looks = [];
-  heldBack = 0;
+  heldBack = false;
   held = null;
   older = false;
   update = null;
@@ -284,14 +290,16 @@ describe("a share made while the phone is offline", () => {
     const phone = await newPhone(account);
     const id = await shareOffline(phone, { text: "A made-up note, sent once the connection works" });
     await phone.app.send("Page.close");
-    heldBack = 2;
+    heldBack = true;
     await phone.rest.setWorkerOffline(false);
+    // With no look answered, a save would go all the same after 25 seconds. A look that waits for the one before to be given up never ends the silence.
+    await expect.poll(() => saves.length + turnedAway, { timeout: 40_000, interval: 50 }).toBeGreaterThan(0);
+    expect(turnedAway, "Saves sent before a look was answered").toBe(0);
     // Chrome's next try would be 5 minutes later.
     await keeps(phone, { waiting: [], ended: { [id]: "saved" } });
-    // The third look was answered, and came before the second was given up. None had a cookie.
-    expect(looks.map(({ cookie }) => cookie)).toEqual([null, null, null]);
-    expect(looks[2].beside).toContain(2);
-    expect([turnedAway, saves]).toEqual([0, [{ id, account: account.id }]]);
+    expect(saves).toEqual([{ id, account: account.id }]);
+    // However many it took, none had a cookie.
+    expect(looks.filter(({ cookie }) => cookie !== null)).toEqual([]);
     expect(await itemsOf(account)).toEqual([id]);
   }, LONG);
 
@@ -437,10 +445,11 @@ describe("shares that wait when Chrome has stopped trying", () => {
     const [id] = await putWaiting(phone, account);
     await phone.app.open(`${base}/`, { until: says(waitingLines(1).line1) });
     await expect.poll(() => turnedAway, { timeout: 20_000 }).toBeGreaterThan(0);
+    // Asked by that page, Chrome tries at once too. It has when the second name's event is over, and its next try is 5 minutes later.
+    await expect.poll(() => syncsOn(phone), { timeout: 20_000, interval: 100 }).toEqual([SYNC_TAG]);
     await phone.app.run("window.sameDocument = true");
     await phone.rest.bringToFront();
     await phone.app.waitFor(`document.visibilityState === "hidden"`, "The app did not go behind");
-    await sleep(500);
     savesAre = "answered";
     await sleep(500);
     // Meanwhile the 24 hours of another have passed, and the time of a record.
@@ -653,6 +662,8 @@ describe("only into the account it was shared for:", () => {
     await beside.open(`${base}/`);
     await keeps(phone, { signedIn: bob.id, waiting: [], ended: { [hers]: "account_changed" } });
 
+    // Should the page beside it ask, or Chrome try for it, only now, that saves nothing.
+    savesAre = "turned away";
     const [his] = await putWaiting(phone, bob);
     await sleep(1_000);
     await keeps(phone, { waiting: [his] });
@@ -660,6 +671,7 @@ describe("only into the account it was shared for:", () => {
     const before = saves.length;
     // Woken, it asks whether it is still signed in. Chrome holds that, so the page stays as it was left.
     await phone.app.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/session*" }] });
+    savesAre = "answered";
     await phone.app.send("Page.setWebLifecycleState", { state: "active" });
     await phone.app.bringToFront();
     await keeps(phone, { signedIn: bob.id, waiting: [], ended: { [hers]: "account_changed", [his]: "saved" } });
