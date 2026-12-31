@@ -115,7 +115,7 @@ export function ShareScreen({ owner, shareId, missed, skipAiByDefault }: ShareSc
       // The row's picture is the preview's address as it is when drawn, not one kept here.
       setPhase({
         name: "saved",
-        item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, null),
+        item: savedRow(what, shareId, new Date(at).toISOString(), result.skipAi, null, savedWithoutAsking.current),
         skipAi: result.skipAi,
         at,
         imageWaitsUntil: what.kind === "image" && result.skipAi === false ? (result.imageWaitsUntil ?? null) : null,

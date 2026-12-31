@@ -327,9 +327,9 @@ describe("POST /api/search: the reply", () => {
     expect(body.owner).toBe(USER);
     expect(body.more).toBe(false);
     expect(body.items).toEqual([
-      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "www.example.com", titleFrom: "link", match: { in: ["link"], meaning: false } },
-      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image?size=small`, unreadable: false, heading: "Boarding pass", titleFrom: "title", match: { in: ["text"], meaning: true } },
-      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, unreadable: false, heading: "Note", titleFrom: "note", match: { in: [], meaning: true } },
+      { id: link.id, kind: "link", status: "ready", title: "www.example.com/blog/pricing-guide", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "www.example.com", titleFrom: "link", match: { in: ["link"], meaning: false, loose: false } },
+      { id: image.id, kind: "image", status: "ready", title: "Boarding pass", site: null, notAnalyzed: false, createdAt: image.created_at, thumbUrl: `/api/items/${image.id}/image?size=small`, unreadable: false, heading: "Boarding pass", titleFrom: "title", match: { in: ["text"], meaning: true, loose: false } },
+      { id: note.id, kind: "note", status: "ready", title: "sell the automobile", site: null, notAnalyzed: true, createdAt: note.created_at, thumbUrl: null, unreadable: false, heading: "Note", titleFrom: "note", match: { in: [], meaning: true, loose: false } },
     ]);
     // Not the note beyond the title, not the path of the file, not a score,
     // and storage was not asked: a picture is shown through its image route (USE-130).
@@ -366,7 +366,21 @@ describe("POST /api/search: the reply", () => {
   it("drops reasons it does not know and keeps the fixed order", async () => {
     use({ search: [{ data: [row({ matched: ["link", "<b>x</b>", "note", "title", "score"] })], error: null }] });
     const body = await (await searchFor({ q: QUERY })).json();
-    expect(body.items[0].match).toEqual({ in: ["title", "note", "link"], meaning: false });
+    expect(body.items[0].match).toEqual({ in: ["title", "note", "link"], meaning: false, loose: false });
+  });
+
+  // USE-92. A database without its migration never says so, and a word it may say one day is dropped.
+  it("says which rows were found by meaning alone and only just, and nothing of how close any was", async () => {
+    const said = [["meaning", "loose"], ["meaning"], ["note", "meaning"], ["meaning", "looser", "0.354"]];
+    use({ search: [{ data: said.map((matched) => row({ matched })), error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    expect(body.items.map((item: { match: unknown }) => item.match)).toEqual([
+      { in: [], meaning: true, loose: true },
+      { in: [], meaning: true, loose: false },
+      { in: ["note"], meaning: true, loose: false },
+      { in: [], meaning: true, loose: false },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/looser|0\.354|similarity/);
   });
 
   it("answers 500 with a fixed body when the database fails, and nothing of the query", async () => {
@@ -409,12 +423,26 @@ describe("POST /api/search: a link's shared title (USE-209)", () => {
     const body = await (await searchFor({ q: QUERY })).json();
     expect(body.items).toEqual([
       // Its heading for the item page's first frame (USE-313) is the page's own: the shared title too.
-      { id: link.id, kind: "link", status: "failed", title: "Storm lantern repair", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "Storm lantern repair", titleFrom: "title", match: { in: ["title"], meaning: false } },
+      { id: link.id, kind: "link", status: "failed", title: "Storm lantern repair", site: "example.com", notAnalyzed: false, createdAt: link.created_at, thumbUrl: null, unreadable: false, heading: "Storm lantern repair", titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } },
+    ]);
+  });
+
+  it("is the row's title on a link marked don't analyze, and a match only in the address still says so (USE-261)", async () => {
+    const link = { status: "ready", skip_ai: true, read_failure: null };
+    use({ search: [{ data: [failedLink(link), failedLink({ ...link, matched: ["link"] })], error: null }] });
+    const body = await (await searchFor({ q: QUERY })).json();
+    const row = { status: "ready", title: "Storm lantern repair", site: "example.com", notAnalyzed: true, unreadable: false, heading: "Storm lantern repair", titleFrom: "title" };
+    // The row's title isn't the address, so the screen says "Found in the link" of the second (src/lib/search/reason.ts).
+    expect(body.items).toMatchObject([
+      { ...row, match: { in: ["title"], meaning: false, loose: false } },
+      { ...row, match: { in: ["link"], meaning: false, loose: false } },
     ]);
   });
 
   it.each([
     ["while the link waits to be read", { status: "pending", read_failure: null }],
+    ["when it failed with no stored reason, marked don't analyze", { read_failure: null, skip_ai: true }],
+    ["when it is marked don't analyze and the owner gave a title", { status: "ready", skip_ai: true, read_failure: null, owner_title: "Mine" }],
     ["once the reading gave a title", { ai_title: "Reading's title" }],
     ["once the owner gave a title", { owner_title: "Mine" }],
   ])("is never opened %s", async (_when, change) => {

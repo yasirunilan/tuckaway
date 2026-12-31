@@ -16,6 +16,8 @@ export type SearchItem = ListItem & {
     in: MatchField[];
     /** The row is close in meaning to the query. Only ever true when an embedding model answered. */
     meaning: boolean;
+    /** The row was found by meaning alone, and only just: its similarity is under the close mark (USE-92). */
+    loose: boolean;
   };
 };
 

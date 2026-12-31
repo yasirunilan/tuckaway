@@ -13,6 +13,9 @@
 export const RANKING_FLOOR = 0.3;
 export const RANKING_STRONG = 0.45;
 
+/** The close mark: halfway between the floor and the strong mark, never above the strong mark (USE-92). */
+export const closeMark = (floor: number, strong: number) => Math.min(floor + Math.max(strong - floor, 0.01) / 2, strong);
+
 export type RankingItem = {
   name: string;
   note: string;
@@ -69,6 +72,29 @@ export const FILM_HOME: RankingCase = {
 };
 
 export const RANKING_CASES: readonly RankingCase[] = [PURCHASE_CAR_SATURDAY, FILM_HOME];
+
+/**
+ * A row found by meaning alone is loose under the close mark, 0.375 here
+ * (USE-92). It has no order from before USE-42, so it is not one of
+ * RANKING_CASES. The three meaning-only notes hold "doctor", which the fake
+ * model reads "physician" as, and the last two rows show what is never loose:
+ * an item holding one of the words, however far its meaning, and one under the
+ * floor, which isn't found.
+ */
+export const LOOSE_MEANING: Omit<RankingCase, "oldOrder"> = {
+  query: "physician appointment",
+  terms: 2,
+  items: [
+    { name: "strong", note: "doctor fees", words: 0, similarity: 0.5 },
+    { name: "close", note: "doctor opening hours", words: 0, similarity: 0.408 },
+    { name: "loose", note: "doctor recommended these stretches", words: 0, similarity: 0.354 },
+    { name: "word", note: "appointment with the plumber", words: 1, similarity: 0.354 },
+    { name: "under", note: "which doctor did grandma like best there", words: 0, similarity: 0.267 },
+  ],
+  order: ["strong", "word", "close", "loose"],
+  keywordOrder: ["word"],
+  matched: { strong: ["meaning"], word: ["note", "meaning"], close: ["meaning"], loose: ["meaning", "loose"] },
+};
 
 /**
  * The score `search_sealed_items` gives an item: the share of the query's terms it

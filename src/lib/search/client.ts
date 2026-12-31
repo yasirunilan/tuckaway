@@ -18,12 +18,13 @@ const TITLE_SOURCES = ["title", "link", "note", "kind"] as const;
 function toSearchItem(value: unknown): SearchItem | null {
   const item = toItem(value);
   if (!item) return null;
-  const { titleFrom, match } = value as { titleFrom?: unknown; match?: { in?: unknown; meaning?: unknown } | null };
+  const { titleFrom, match } = value as { titleFrom?: unknown; match?: { in?: unknown; meaning?: unknown; loose?: unknown } | null };
   const from = TITLE_SOURCES.find((source) => source === titleFrom);
   if (!from || match === null || typeof match !== "object" || !Array.isArray(match.in)) return null;
   const found: unknown[] = match.in;
   // Known reasons only, in the fixed order. Anything else in the list is dropped.
-  return { ...item, titleFrom: from, match: { in: MATCH_FIELDS.filter((field: MatchField) => found.includes(field)), meaning: match.meaning === true } };
+  const fields = MATCH_FIELDS.filter((field: MatchField) => found.includes(field));
+  return { ...item, titleFrom: from, match: { in: fields, meaning: match.meaning === true, loose: match.loose === true } };
 }
 
 export type SearchResult =

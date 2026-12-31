@@ -58,6 +58,9 @@ const CASES: [string, Case][] = [
   // USE-209: a link's shared title is its heading exactly when its row shows it.
   ["a link's shared title while its page can't be read", { kind: "link", status: "failed", readFailure: "gone", url: "https://example.com/a", sharedTitle: "Sent by the app", heading: "Sent by the app" }],
   ["the AI's title over a shared title", { kind: "link", status: "failed", readFailure: "gone", url: "https://example.com/a", aiTitle: "From the page", sharedTitle: "Sent by the app", heading: "From the page" }],
+  // USE-261: and on one marked "don't analyze".
+  ["a link's shared title when it is marked don't analyze", { kind: "link", skipAi: true, url: "https://example.com/a", sharedTitle: "Sent by the app", heading: "Sent by the app" }],
+  ["the owner's title over a shared title on a link marked don't analyze", { kind: "link", skipAi: true, url: "https://example.com/a", ownerTitle: "Mine", sharedTitle: "Sent by the app", heading: "Mine" }],
   ["the host, never a shared title, while a link waits to be read", { kind: "link", status: "pending", url: "https://example.com/a", sharedTitle: "Sent by the app", heading: "example.com" }],
 ];
 
@@ -67,7 +70,16 @@ const CASES: [string, Case][] = [
  * rule); the list and search apply the rule themselves.
  */
 function opened(id: string, item: Case, asPageOpensIt = false) {
-  const shown = !asPageOpensIt || showsSharedTitle({ kind: item.kind, readFailure: item.readFailure, titleSealed: item.aiTitle, ownerTitleSealed: item.ownerTitle });
+  const shown =
+    !asPageOpensIt ||
+    showsSharedTitle({
+      kind: item.kind,
+      status: item.status ?? "ready",
+      skipAi: item.skipAi ?? false,
+      readFailure: item.readFailure,
+      titleSealed: item.aiTitle,
+      ownerTitleSealed: item.ownerTitle,
+    });
   return {
     id,
     kind: item.kind,

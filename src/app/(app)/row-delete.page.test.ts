@@ -56,7 +56,7 @@ function home(items: ListItem[], props: ListProps = {}) {
 const homeHeading = () => screen.getByRole("heading", { name: "Saved items" });
 const searchBox = () => screen.getByRole("textbox", { name: "Search everything you've saved" });
 
-const found = (item: ListItem): SearchItem => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false } });
+const found = (item: ListItem): SearchItem => ({ ...item, titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } });
 
 /** Search results for `items`, as they are on screen after a search settled. */
 function results(items: ListItem[]): SearchState {
@@ -607,6 +607,24 @@ describe("after deleting from a row", () => {
     expect(screen.getByText("Item deleted.", { selector: "span" })).toBeDefined();
     // Two deletes, and nothing else was asked of the server.
     expect(network.stub).toHaveBeenCalledTimes(2);
+  });
+
+  // USE-92: the label goes by the rows still shown, as the count does.
+  it("in search results, says No close matches once the only close row is deleted, without searching again or saying so", async () => {
+    const user = userEvent.setup();
+    const network = heldFetch();
+    const byMeaning = (row: SearchItem, loose: boolean): SearchItem => ({ ...row, match: { in: [], meaning: true, loose } });
+    const search = results([A, B]);
+    const items = [byMeaning(found(A), false), byMeaning(found(B), true)];
+    home([A, B, C], { search: { ...search, view: { kind: "results", query: search.text, items, more: false }, announcement: "2 matches" } });
+    expect(screen.getByRole("heading", { name: "2 matches" })).toBeDefined();
+    await user.click(deleteOf(A));
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    await network.deleted();
+    expect(screen.getByRole("heading", { name: "No close matches" })).toBeDefined();
+    expect(linkTo(B)).toBeDefined();
+    expect(status()).toBe("Item deleted.");
+    expect(network.stub).toHaveBeenCalledTimes(1);
   });
 
   it("in search results, is heard as the row now in focus and then Item deleted., never a count, in the order the browser runs it", async () => {

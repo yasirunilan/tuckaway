@@ -80,10 +80,10 @@ beforeAll(async () => {
 // Saving, running and reading
 // ---------------------------------------------------------------------------
 
-type Saved = { note?: string; url?: string; image?: Uint8Array; sharedTitle?: string };
+type Saved = { note?: string; url?: string; image?: Uint8Array; sharedTitle?: string; skipAi?: boolean };
 
 /** Save an item as the app's own session does, its link and note sealed (USE-137); its job is queued. */
-async function save(user: SearchUser, { note, url, image, sharedTitle }: Saved): Promise<string> {
+async function save(user: SearchUser, { note, url, image, sharedTitle, skipAi }: Saved): Promise<string> {
   const id = randomUUID();
   if (image) {
     const file_path = `${user.id}/${id}.png`;
@@ -92,7 +92,7 @@ async function save(user: SearchUser, { note, url, image, sharedTitle }: Saved):
     if (uploaded.error) throw new Error(`upload: ${uploaded.error.message}`);
     files.push(file_path);
   }
-  const shared = sharedTitle === undefined ? {} : { sharedTitle };
+  const shared = { ...(sharedTitle === undefined ? {} : { sharedTitle }), ...(skipAi === undefined ? {} : { skipAi }) };
   const input = parseCapture(image ? { kind: "image", id, contentType: "image/png", note } : url ? { kind: "link", id, url, note, ...shared } : { kind: "note", id, note });
   if (!input.ok) throw new Error(`save: ${input.code}`);
   const ctx = sessionContext(user.id, user.client);
@@ -376,6 +376,57 @@ describe("a link with the title its sharing app sent", () => {
     expect(await reasonsFor(a, "quince")).toEqual([{ id: gone, in: ["title"] }]);
     // Positive for the first: the page's own words find the page that was read.
     expect((await reasonsFor(a, "persimmon")).map((found) => found.id)).toEqual([readable]);
+  });
+
+  // USE-261: shown while the link is marked "don't analyze", gone from the moment "Analyze this" has it read.
+  it("is shown while the link is marked don't analyze, isn't while Analyze this has its page read, and is never sent to a model", async () => {
+    const pages = { "https://readable.test/page": page("Quokka harbour", "Persimmon orchards along the estuary."), "https://gone.test/page": { status: 404, body: "Not here" } };
+    const readable = await save(a, { url: "https://readable.test/page", sharedTitle: "Kumquat shared title", skipAi: true });
+    const gone = await save(a, { url: "https://gone.test/page", sharedTitle: "Quince shared title", skipAi: true });
+    expect(await pageOf(a, readable)).toMatchObject({ status: "ready", skipAi: true, sharedTitle: "Kumquat shared title" });
+    expect(await reasonsFor(a, "kumquat")).toEqual([{ id: readable, in: ["title"] }]);
+    expect(await reasonsFor(a, "quince")).toEqual([{ id: gone, in: ["title"] }]);
+
+    for (const id of [readable, gone]) {
+      const { data, error } = await a.client.rpc("analyze_item", { p_item_id: id });
+      expect([error, data]).toEqual([null, "queued"]);
+      expect(await pageOf(a, id)).toMatchObject({ status: "pending", title: null, sharedTitle: null });
+    }
+    expect(await reasonsFor(a, "kumquat")).toEqual([]);
+    expect(await reasonsFor(a, "quince")).toEqual([]);
+
+    const { ai, sent } = recordingAi();
+    const { result, lines } = await run(ai, pages);
+    expect(result).toMatchObject({ status: "ok", claimed: 2 });
+    expect(sent.join("\n")).toContain("Persimmon");
+    expect(sent.join("\n")).not.toMatch(/kumquat|quince/i);
+    expect(JSON.stringify(lines)).not.toMatch(/kumquat|quince/i);
+    // Read: the page's own title, and the shared one deleted. Not read: the shared title again.
+    expect(await pageOf(a, readable)).toMatchObject({ status: "ready", title: expect.stringContaining("Quokka harbour"), sharedTitle: null });
+    expect(await sharedTitleOf(readable)).toBeNull();
+    expect(await reasonsFor(a, "kumquat")).toEqual([]);
+    expect(await pageOf(a, gone)).toMatchObject({ status: "failed", readFailure: "gone", title: null, sharedTitle: "Quince shared title" });
+    expect(await reasonsFor(a, "quince")).toEqual([{ id: gone, in: ["title"] }]);
+  });
+
+  it("stays when the owner corrects only the tags of a link marked don't analyze, and gives way for good to a title of theirs", async () => {
+    const pages = { "https://readable.test/page": page("Quokka harbour", "Persimmon orchards along the estuary.") };
+    const id = await save(a, { url: "https://readable.test/page", sharedTitle: "Kumquat shared title", skipAi: true });
+    expect(await correctAs(a, id, { added: ["mine"], removed: [] })).toBe("saved");
+    expect(await pageOf(a, id)).toMatchObject({ title: null, sharedTitle: "Kumquat shared title", tags: ["mine"], titleChanged: false });
+    expect(await reasonsFor(a, "kumquat")).toEqual([{ id, in: ["title"] }]);
+    // Another account can't correct it, nor find it by what it holds.
+    expect(await correctAs(b, id, { title: "Bob's" })).not.toBe("saved");
+    expect(await reasonsFor(b, "kumquat")).toEqual([]);
+
+    expect(await correctAs(a, id, { title: "Marmalade", added: ["mine"], removed: [] })).toBe("saved");
+    expect(await pageOf(a, id)).toMatchObject({ title: "Marmalade", sharedTitle: null, titleChanged: true });
+    expect(await reasonsFor(a, "kumquat")).toEqual([]);
+    expect((await a.client.rpc("analyze_item", { p_item_id: id })).data).toBe("queued");
+    expect((await run(fakeAi().ai, pages)).result).toMatchObject({ status: "ok", claimed: 1, done: 1 });
+    expect(await pageOf(a, id)).toMatchObject({ status: "ready", title: "Marmalade", sharedTitle: null, titleChanged: true });
+    expect(await sharedTitleOf(id)).toBeNull();
+    expect(await reasonsFor(a, "marmalade")).toEqual([{ id, in: ["title"] }]);
   });
 });
 

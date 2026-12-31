@@ -1594,15 +1594,22 @@ describe("the upgrade note for USE-301", () => {
 const RECORD_BOUNDS_HEADING = "## USE-395: every kind of record an account can add has an upper bound";
 const RECORD_BOUNDS = "20261223210000_account_record_bounds.sql";
 
+const WRITE_PACE_HEADING = "## USE-398: every account's large writes have a pace limit";
+const WRITE_PACE = "20261223220000_write_pace.sql";
+const NOT_ANALYZED_TITLE_HEADING = '## USE-261: a link marked "don\'t analyze" shows the title the sharing app sent, and search finds it';
+const NOT_ANALYZED_TITLE = "20261223230000_shared_title_not_analyzed.sql";
+const OWN_FOLDER_HEADING = "## USE-416: an upload's check reads only the account's own folder";
+const OWN_FOLDER = "20261223240000_own_folder_only.sql";
+
 describe("the upgrade note for USE-398", () => {
-  const heading = "## USE-398: every account's large writes have a pace limit";
-  const migration = "20261223220000_write_pace.sql";
+  const heading = WRITE_PACE_HEADING;
+  const migration = WRITE_PACE;
   const note = section(heading);
   const text = note.join("\n");
 
-  it("is the newest note, just above USE-395's", () => {
+  it("sits just below USE-261's note, and just above USE-395's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(0, 2)).toEqual([heading, RECORD_BOUNDS_HEADING]);
+    expect(notes.slice(3, 5)).toEqual([heading, RECORD_BOUNDS_HEADING]);
   });
 
   it("names its own migration, and the seven before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1653,6 +1660,180 @@ describe("the upgrade note for USE-398", () => {
   });
 });
 
+// USE-92's migration adds a mark to what search says of a row. The app before
+// it leaves the mark out, and the app with it shows every row as before until
+// the mark is there, so it is merged first and can wait for the next push.
+describe("the upgrade note for USE-92", () => {
+  const heading = "## USE-92: an item found by meaning, and only just, says so";
+  const migration = "20261223250000_search_loose_meaning.sql";
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("is the newest note, just above USE-416's", () => {
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
+    expect(notes.slice(0, 2)).toEqual([heading, OWN_FOLDER_HEADING]);
+  });
+
+  it("names its own migration, and the ten before whose notes may not be done, which this checkout holds just before it", () => {
+    const before = [OWN_FOLDER, NOT_ANALYZED_TITLE, WRITE_PACE, RECORD_BOUNDS, SHARED_TITLE, STATUS_REQUESTS, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD];
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, ...before]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([...before.toReversed(), migration]);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch, in no hurry, and needs no Vercel setting", () => {
+    expect(text).toContain("**Merge first, then push from `main`.** There is no hurry for this one: until the push, search works and reads as before, so it can wait for your next push. A note below that isn't done yet keeps its own day.");
+    expect(text).toContain("No Vercel setting is needed.");
+    expect(shellBlocks(note)).toEqual([["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]]);
+  });
+
+  it("runs USE-242's grant check, holds the push as USE-262's does while that note isn't done, and says which steps of each listed note come after the push", () => {
+    expect(text).toContain("If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first.',
+    );
+    expect(text).toContain(
+      "do its note's steps after the push too, but for USE-416's, which has none: steps 3 and 4 of USE-261's, step 3 of USE-398's, steps 3 and 4 of USE-395's, steps 3 and 4 of USE-209's, step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.",
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("**run none of the commands it suggests**");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the mark that only this migration's body adds", () => {
+    // The query is run in tests/db/search-ranking.test.ts.
+    expect(sqlBlocks(note)).toEqual([["select count(*) from pg_proc where proname = 'search_sealed_items' and prosrc like '%then ''loose'' end%';"]]);
+    const body = (file: string) => functionBody(readFileSync(path.join(root, "supabase", "migrations", file), "utf8"), "public.search_sealed_items");
+    expect(body(migration)).toContain("then 'loose' end");
+    // Before the push it isn't there, so the check can't pass early.
+    expect(body(NOT_ANALYZED_TITLE)).not.toContain("loose");
+  });
+
+  it("gives the app's own words for what changes, and the settings it goes by", () => {
+    for (const words of ['"Might be similar in meaning"', '"Similar in meaning"', '"No close matches"']) expect(text).toContain(words);
+    expect(text).toContain("halfway between `SEARCH_MIN_SIMILARITY` and `SEARCH_STRONG_SIMILARITY`, 0.375 at the defaults, and has no setting of its own");
+  });
+});
+
+// USE-416's migration changes only how two functions read, so it is merged
+// first and can wait for the next push from main. Nothing is left to check
+// after it.
+describe("the upgrade note for USE-416", () => {
+  const heading = OWN_FOLDER_HEADING;
+  const migration = OWN_FOLDER;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("sits just below USE-92's note, the newest, and just above USE-261's", () => {
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
+    expect(notes.slice(1, 3)).toEqual([heading, NOT_ANALYZED_TITLE_HEADING]);
+  });
+
+  it("names its own migration, and the nine before whose notes may not be done, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, NOT_ANALYZED_TITLE, WRITE_PACE, RECORD_BOUNDS, SHARED_TITLE, STATUS_REQUESTS, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, STATUS_REQUESTS, SHARED_TITLE, RECORD_BOUNDS, WRITE_PACE, NOT_ANALYZED_TITLE, migration]);
+  });
+
+  it("merges first, then pushes once from an up-to-date main, never from a branch, in no hurry, and needs no Vercel setting", () => {
+    expect(text).toContain("**Merge first, then push from `main`.** There is no hurry for this one: until the push, the app works as before, so it can wait for your next push. A note below that isn't done yet keeps its own day.");
+    expect(text).toContain("No Vercel setting is needed.");
+    expect(shellBlocks(note)).toEqual([["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]]);
+  });
+
+  it("runs USE-242's grant check, holds the push as USE-262's does while that note isn't done, and says which steps of each listed note come after the push", () => {
+    expect(text).toContain("If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first.',
+    );
+    expect(text).toContain(
+      "steps 3 and 4 of USE-261's, step 3 of USE-398's, steps 3 and 4 of USE-395's, steps 3 and 4 of USE-209's, step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.",
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("**run none of the commands it suggests**");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("names the two functions the migration replaces, and has no check of its own", () => {
+    const sql = readFileSync(path.join(root, "supabase", "migrations", migration), "utf8");
+    expect(sql.match(/^create or replace function \S+(?=\()/gm)).toEqual(["create or replace function private.folder_bytes", "create or replace function private.folder_files"]);
+    expect(text).toContain("It replaces two functions, `private.folder_bytes` and `private.folder_files`,");
+    expect(text).toContain("3. **Nothing to check** after it: the health checks stay as they are.");
+    expect(sqlBlocks(note)).toEqual([]);
+  });
+});
+
+// USE-261's migration changes one condition of the search. The app shows such
+// a link's title from the deploy on, so it is merged first and pushed from
+// main straight after: nobody then finds a link by words it doesn't show.
+describe("the upgrade note for USE-261", () => {
+  const heading = NOT_ANALYZED_TITLE_HEADING;
+  const migration = NOT_ANALYZED_TITLE;
+  const note = section(heading);
+  const text = note.join("\n");
+
+  it("sits just below USE-416's note, and just above USE-398's", () => {
+    const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
+    expect(notes.slice(2, 4)).toEqual([heading, WRITE_PACE_HEADING]);
+  });
+
+  it("names its own migration, and the eight before whose notes may not be done, which this checkout holds just before it", () => {
+    const named = [...new Set(text.match(/\b\d{14}_[a-z0-9_]+\.sql\b/g) ?? [])];
+    expect(named).toEqual([migration, WRITE_PACE, RECORD_BOUNDS, SHARED_TITLE, STATUS_REQUESTS, STOP_IN_ORDER, REMOVE_AUTHENTICATOR, PLAIN_ADDRESS, FLOW_STATE_GUARD]);
+    expect(nextToEachOther(FLOW_STATE_GUARD, migration)).toEqual([FLOW_STATE_GUARD, PLAIN_ADDRESS, REMOVE_AUTHENTICATOR, STOP_IN_ORDER, STATUS_REQUESTS, SHARED_TITLE, RECORD_BOUNDS, WRITE_PACE, migration]);
+  });
+
+  it("has someone who runs their own copy change their privacy policy before the deploy", () => {
+    const first = note.filter((line) => line !== "")[0];
+    expect(first).toMatch(/^\*\*Before the deploy: the privacy policy\.\*\* /);
+    expect(first).toContain("For the project's own app, the policy has said so since 30 December 2026.");
+    expect(first).toMatch(/say there first that such a link is shown and found by that title too\. Then set `TERMS_VERSION` to the later of your two pages' dates, and deploy this version\.$/);
+  });
+
+  it("merges first, then pushes once from an up-to-date main straight after the deploy, never from a branch", () => {
+    expect(text).toContain("**Merge first, then push from `main` straight after the deploy.**");
+    expect(shellBlocks(note)).toEqual([["git fetch origin && git switch main && git pull --ff-only && pnpm install", "pnpm exec supabase db push --remote"]]);
+  });
+
+  it("runs USE-242's grant check, holds the push as USE-262's does while that note isn't done, and says which steps of each listed note come after the push", () => {
+    expect(text).toContain("If the USE-242 note below isn't done yet, run its step 2 check first.");
+    expect(text).toContain(
+      'If the USE-262 note below isn\'t done yet and the backup\'s check sent its `signInVersion` emails within the last day, as "The sign-in service\'s version" describes, don\'t push: tell the team, which reads the new release first.',
+    );
+    expect(text).toContain(
+      "step 3 of USE-398's, steps 3 and 4 of USE-395's, steps 3 and 4 of USE-209's, step 3 of USE-336's, step 3 of USE-262's, step 3 of USE-222's, step 3 of USE-301's, and steps 4 and 5 of USE-242's.",
+    );
+    expect(text).toContain("If it lists any other migration, answer no.");
+  });
+
+  it("tells the owner to run nothing the CLI suggests when the checkout lacks a migration the hosted project has", () => {
+    expect(text).toContain("Remote migration versions not found in local migrations directory");
+    expect(text).toContain("**run none of the commands it suggests**");
+    expect(text).toContain("never add `--include-all`");
+  });
+
+  it("checks for the one condition that only this migration's body holds, then runs the health check that has its new steps", () => {
+    // The query is run in tests/db/shared-title.test.ts.
+    expect(sqlBlocks(note)).toEqual([["select count(*) from pg_proc where proname = 'search_sealed_items' and prosrc like '%i.skip_ai and i.status = ''ready''%';"]]);
+    const body = (file: string) => functionBody(readFileSync(path.join(root, "supabase", "migrations", file), "utf8"), "public.search_sealed_items");
+    expect(body(migration)).toContain("i.skip_ai and i.status = 'ready'");
+    // Before the push it isn't there, so the check can't pass early.
+    expect(body(SHARED_TITLE)).not.toContain("i.skip_ai and i.status = 'ready'");
+    expect(text).toContain("**Then run health check 51,** whose steps 5 and 6 are new.");
+    const check = readme.slice(readme.findIndex((line) => line.startsWith("51. "))).slice(0, 9).join("\n");
+    expect(check).toContain('5. Turn "Don\'t analyze new items" on');
+    expect(check).toContain('6. Turn the setting off and press "Analyze this"');
+  });
+});
+
 // USE-395's migration bounds what one account can keep. The app before it
 // works on the new database and the new app on the old one, so it is merged
 // first and pushed from main, the same day: until the push the trigger check
@@ -1665,9 +1846,9 @@ describe("the upgrade note for USE-395", () => {
   const note = section(heading);
   const text = note.join("\n");
 
-  it("sits just below USE-398's note, the newest, and just above USE-209's", () => {
+  it("sits just below USE-398's note, and just above USE-209's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(1, 3)).toEqual([heading, SHARED_TITLE_HEADING]);
+    expect(notes.slice(4, 6)).toEqual([heading, SHARED_TITLE_HEADING]);
   });
 
   it("names its own migration, and the six before whose notes may not be done, which this checkout holds just before it", () => {
@@ -1724,7 +1905,7 @@ describe("the upgrade note for USE-209", () => {
 
   it("sits just below USE-395's note and just above USE-336's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(2, 4)).toEqual([heading, "## USE-336: home shows a saved item as ready by itself"]);
+    expect(notes.slice(5, 7)).toEqual([heading, "## USE-336: home shows a saved item as ready by itself"]);
   });
 
   it("names its own migration, and USE-336's, USE-262's, USE-222's, USE-301's and USE-242's, the five before, which this checkout holds just before it", () => {
@@ -1778,7 +1959,7 @@ describe("the upgrade note for USE-336", () => {
 
   it("sits just below USE-209's note and just above USE-262's", () => {
     const notes = section("# Upgrade notes").filter((line) => line.startsWith("## "));
-    expect(notes.slice(2, 5)).toEqual([SHARED_TITLE_HEADING, heading, "## USE-262: stopping an account completes on its first run"]);
+    expect(notes.slice(5, 8)).toEqual([SHARED_TITLE_HEADING, heading, "## USE-262: stopping an account completes on its first run"]);
   });
 
   it("names its own migration, and USE-262's, USE-222's, USE-301's and USE-242's, the four before, which this checkout holds just before it", () => {

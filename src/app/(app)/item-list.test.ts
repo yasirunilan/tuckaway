@@ -137,15 +137,18 @@ describe("the home list, rendered", () => {
   });
 
   // USE-209, threat 273: the title another app sent with a link whose page
-  // couldn't be read is drawn where a title is, as text, beside the site.
+  // couldn't be read, or which is marked "don't analyze" (USE-261), is drawn
+  // where a title is, as text, beside the site.
   it.each(HOSTILE)("shows a hostile shared title as text, beside the site: %s", (text) => {
-    const item = toListItem(source({ status: "failed", sourceUrl: "https://www.example.org/x", sharedTitle: text }));
-    expect(item).toMatchObject({ title: text, site: "example.org" });
-    const html = render([item]);
-    expectOnlyOwnMarkup(html);
-    expectOnlyItemLinks(html, [item.id]);
-    expect(html).toContain(escaped(text));
-    expect(html).toContain("example.org");
+    for (const change of [{ status: "failed" }, { status: "ready", skipAi: true }] as const) {
+      const item = toListItem(source({ ...change, sourceUrl: "https://www.example.org/x", sharedTitle: text }));
+      expect(item).toMatchObject({ title: text, site: "example.org" });
+      const html = render([item]);
+      expectOnlyOwnMarkup(html);
+      expectOnlyItemLinks(html, [item.id]);
+      expect(html).toContain(escaped(text));
+      expect(html).toContain("example.org");
+    }
   });
 
   it.each(HOSTILE)("shows a hostile note as text: %s", (text) => {
@@ -388,7 +391,7 @@ describe("search on home", () => {
   const QUERY = "SENTINEL-query";
 
   function found(change: Partial<SearchItem> = {}): SearchItem {
-    return { ...toListItem(source({ title: "A found page" })), titleFrom: "title", match: { in: ["note"], meaning: false }, ...change };
+    return { ...toListItem(source({ title: "A found page" })), titleFrom: "title", match: { in: ["note"], meaning: false, loose: false }, ...change };
   }
 
   function searched(owner: string, ...actions: SearchAction[]): SearchState {
@@ -420,7 +423,7 @@ describe("search on home", () => {
   });
 
   it.each(HOSTILE)("shows a hostile shared title in a result as text, with no reason line (USE-209): %s", (text) => {
-    const item: SearchItem = { ...toListItem(source({ status: "failed", sharedTitle: text })), titleFrom: "title", match: { in: ["title"], meaning: false } };
+    const item: SearchItem = { ...toListItem(source({ status: "failed", sharedTitle: text })), titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } };
     const html = show(settled({ items: [item], more: false }));
     expectOnlyOwnMarkup(html);
     expect(html).toContain(escaped(text));
@@ -434,10 +437,10 @@ describe("search on home", () => {
 
   it("shows the results in the list's place, in the order given, each with why it matched", () => {
     const items = [
-      found({ title: "first-result", match: { in: ["note", "description"], meaning: true } }),
-      found({ title: "second-result", kind: "image", match: { in: ["text"], meaning: false } }),
-      found({ title: "third-result", match: { in: [], meaning: true } }),
-      found({ title: "fourth-result", match: { in: ["title"], meaning: false } }),
+      found({ title: "first-result", match: { in: ["note", "description"], meaning: true, loose: false } }),
+      found({ title: "second-result", kind: "image", match: { in: ["text"], meaning: false, loose: false } }),
+      found({ title: "third-result", match: { in: [], meaning: true, loose: false } }),
+      found({ title: "fourth-result", match: { in: ["title"], meaning: false, loose: false } }),
     ];
     const html = show(settled({ items, more: false }));
     expect(html).not.toContain("home-row");
@@ -459,8 +462,34 @@ describe("search on home", () => {
     expectOnlyOwnMarkup(html);
   });
 
+  // USE-92: a loose row differs from a close one in its words alone.
+  it("draws a loose row as a close one, in its place, but for the words of its reason", () => {
+    const close = found({ title: "one-result", match: { in: [], meaning: true, loose: false } });
+    const loose: SearchItem = { ...close, match: { in: [], meaning: true, loose: true } };
+    const beside = found({ title: "last-result", match: { in: ["note"], meaning: false, loose: false } });
+    const [asClose, asLoose] = [close, loose].map((item) => show(settled({ items: [item, beside], more: false })));
+    expect(asLoose).toContain("</span>Might be similar in meaning</p>");
+    expect(asLoose.indexOf("one-result")).toBeLessThan(asLoose.indexOf("last-result"));
+    expect(asLoose.replace("Might be similar in meaning", "Similar in meaning")).toBe(asClose);
+    expect(asLoose).toContain("2 matches");
+    expectOnlyOwnMarkup(asLoose);
+  });
+
+  it("shows every row under No close matches when all are loose, with no other sign of it, and the best 50 as before", () => {
+    const loose = (n: number) => found({ title: `loose-${n}`, match: { in: [], meaning: true, loose: true } });
+    const html = show(settled({ items: [loose(1), loose(2), loose(3)], more: false }));
+    expect(html).toContain('<p role="status" class="sr-only">No close matches. 3 items might be similar in meaning.</p>');
+    expect(html).toMatch(/<h2[^>]*>No close matches<\/h2>/);
+    expect(html.match(/<li/g)).toHaveLength(3);
+    expect(html.match(/<\/span>Might be similar in meaning<\/p>/g)).toHaveLength(3);
+    expect(html).not.toMatch(/\d+ match(es)?\b|Similar in meaning|Try fewer words/);
+    const best = show(settled({ items: Array.from({ length: 50 }, (_unused, n) => loose(n)), more: true }));
+    expect(best).toContain("Best 50 matches");
+    expect(best).not.toContain("No close matches");
+  });
+
   it("makes each result a link to its item's page, as a home row is, with the reason line after the link", () => {
-    const items = [found({ title: "first-result", match: { in: ["note"], meaning: false } }), found({ title: "second-result", kind: "image", match: { in: [], meaning: true } })];
+    const items = [found({ title: "first-result", match: { in: ["note"], meaning: false, loose: false } }), found({ title: "second-result", kind: "image", match: { in: [], meaning: true, loose: false } })];
     const html = show(settled({ items, more: false }));
     expectOnlyItemLinks(html, items.map((item) => item.id));
     // The same link as a home row: the title, with its hit area stretched over the row.

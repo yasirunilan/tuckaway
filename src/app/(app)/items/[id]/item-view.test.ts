@@ -1008,6 +1008,16 @@ describe("Analyze this", () => {
     expect(html).toContain("Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note.");
   });
 
+  // USE-261: the paragraph names the title because the page shows it and search finds the link by it.
+  it("says search finds a link by its title too, only while the page shows the title its sharing app sent", () => {
+    const html = drawn(notAnalyzed("link", { sharedTitle: "A shared page" }));
+    expect(html.match(/<h1[^]*?<\/h1>/)![0]).toContain("A shared page");
+    expect(html).toContain("Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note.");
+    // The owner's title takes its place, and the paragraph its own words for that.
+    const own = drawn(notAnalyzed("link", { title: "Mine", titleChanged: true }));
+    expect(own).toContain("search finds this only by its link, your note and your title.");
+  });
+
   it("says every refusal in fixed words that start Not started., and Couldn't start only after no answer", () => {
     expect(source).toContain("<ErrorLine>Not started. An earlier read of this item is still finishing. Try again in a few minutes.</ErrorLine>");
     expect(source).toContain("<ErrorLine>Not started. Items can be sent for reading only so often, and the limit has been reached for now. Try again in 24 hours.</ErrorLine>");

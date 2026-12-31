@@ -11,7 +11,8 @@ import type { ShareProblem } from "./inbox";
 // are dropped: they are never saved as the person's note (the owner, 6
 // December 2026). The one exception is the `title` field, which Chrome fills
 // with the page's title: a link keeps it, cleaned, to show while its page
-// can't be read (USE-209, decision 190; the owner, 20 December 2026). The
+// can't be read (USE-209, decision 190; the owner, 20 December 2026) or isn't
+// to be, marked "don't analyze" (USE-261; the owner, 22 December 2026). The
 // share page sends it only when the share was saved without asking.
 
 export type ShareFields = { title: string; text: string; url: string; problem: ShareProblem | null; hasFile: boolean };

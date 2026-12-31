@@ -135,8 +135,9 @@ describe("cleanSharedTitle (USE-209)", () => {
   });
 });
 
-describe("showsSharedTitle (USE-209)", () => {
-  const failed = { kind: "link" as const, readFailure: "gone", titleSealed: null, ownerTitleSealed: null };
+describe("showsSharedTitle (USE-209, USE-261)", () => {
+  const failed = { kind: "link" as const, status: "failed" as const, skipAi: false, readFailure: "gone", titleSealed: null, ownerTitleSealed: null };
+  const notAnalyzed = { ...failed, status: "ready" as const, skipAi: true, readFailure: null };
 
   it("is true for a link whose page couldn't be read, with no title of its own", () => {
     expect(showsSharedTitle(failed)).toBe(true);
@@ -145,19 +146,37 @@ describe("showsSharedTitle (USE-209)", () => {
     }
   });
 
-  it("is false while the link waits to be read, or failed with no stored reason", () => {
-    expect(showsSharedTitle({ ...failed, readFailure: null })).toBe(false);
-    expect(showsSharedTitle({ ...failed, readFailure: undefined })).toBe(false);
+  it("is true for a link marked don't analyze and ready, with no title of its own", () => {
+    expect(showsSharedTitle(notAnalyzed)).toBe(true);
+    expect(showsSharedTitle({ ...notAnalyzed, readFailure: undefined })).toBe(true);
   });
 
-  it("is false once the link has a title of the reading's or the owner's, sealed or not", () => {
-    expect(showsSharedTitle({ ...failed, titleSealed: "\\x01aa" })).toBe(false);
-    expect(showsSharedTitle({ ...failed, ownerTitleSealed: "\\x01aa" })).toBe(false);
-    expect(showsSharedTitle({ ...failed, titleSealed: "" })).toBe(false);
+  it("is false while the link waits to be read, or failed with no stored reason, marked don't analyze or not", () => {
+    for (const skipAi of [false, true]) {
+      for (const readFailure of [null, undefined]) {
+        expect(showsSharedTitle({ ...failed, skipAi, readFailure })).toBe(false);
+        expect(showsSharedTitle({ ...failed, status: "pending", skipAi, readFailure })).toBe(false);
+      }
+    }
+  });
+
+  it("is false for a ready link that isn't marked don't analyze: its page was read", () => {
+    expect(showsSharedTitle({ ...notAnalyzed, skipAi: false })).toBe(false);
+  });
+
+  it.each([
+    ["whose page couldn't be read", failed],
+    ["marked don't analyze", notAnalyzed],
+  ])("is false once a link %s has a title of the reading's or the owner's, sealed or not", (_which, link) => {
+    expect(showsSharedTitle({ ...link, titleSealed: "\\x01aa" })).toBe(false);
+    expect(showsSharedTitle({ ...link, ownerTitleSealed: "\\x01aa" })).toBe(false);
+    expect(showsSharedTitle({ ...link, titleSealed: "" })).toBe(false);
   });
 
   it("is false for a note or an image", () => {
-    expect(showsSharedTitle({ ...failed, kind: "note" })).toBe(false);
-    expect(showsSharedTitle({ ...failed, kind: "image" })).toBe(false);
+    for (const kind of ["note", "image"] as const) {
+      expect(showsSharedTitle({ ...failed, kind })).toBe(false);
+      expect(showsSharedTitle({ ...notAnalyzed, kind })).toBe(false);
+    }
   });
 });

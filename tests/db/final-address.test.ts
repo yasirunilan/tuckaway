@@ -142,7 +142,7 @@ describe("a link that redirects", () => {
 
     const mine = await foundByWords(a, word);
     const row = mine.find((hit) => hit.id === link.itemId);
-    expect(row?.match).toEqual({ in: ["link"], meaning: false });
+    expect(row?.match).toEqual({ in: ["link"], meaning: false, loose: false });
     // The row carries no final address: search answers with the saved one.
     expect(JSON.stringify(mine)).not.toContain(`${word}.test`);
     // B searches for the same word and finds nothing.

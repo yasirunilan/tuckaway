@@ -87,6 +87,8 @@ async function listRow(row: Row, userId: string, key: ReadKey, writeLine: (line:
   const joined = (Array.isArray(row.item_content) ? row.item_content[0] : row.item_content) ?? null;
   const shown = showsSharedTitle({
     kind: row.kind,
+    status: row.status,
+    skipAi: row.skip_ai,
     readFailure: row.read_failure,
     titleSealed: joined?.title_sealed,
     ownerTitleSealed: joined?.owner_title_sealed,

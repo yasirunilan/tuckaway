@@ -98,7 +98,7 @@ describe("home's paused notice", () => {
   });
 
   it("stays under the box while a search shows its results, whose rows stop spinning too", () => {
-    const item = { ...pending(), titleFrom: "link" as const, match: { in: ["title" as const], meaning: false } };
+    const item = { ...pending(), titleFrom: "link" as const, match: { in: ["title" as const], meaning: false, loose: false } };
     let search = startSearch(ALICE);
     const actions = [
       { type: "type", text: "pricing" },

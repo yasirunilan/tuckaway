@@ -496,7 +496,7 @@ describe("home shown again by Back", () => {
   it("keeps a search and its results on screen, and shows the list as it is now once it is cleared", async () => {
     const user = userEvent.setup();
     const network = server(firstPage(pageOf([4, 3, 2, 1])));
-    const found: SearchItem = { ...item(1), titleFrom: "title", match: { in: ["title"], meaning: false } };
+    const found: SearchItem = { ...item(1), titleFrom: "title", match: { in: ["title"], meaning: false, loose: false } };
     const start = { search: { ...startSearch(OWNER), text: "made-up", view: { kind: "results" as const, query: "made-up", items: [found], more: false } } };
     const view = render(home("visible", start));
     await leave(view, start);
@@ -1710,7 +1710,7 @@ describe("home that the router has let go of, made again by Back, with a search"
   const PROPS: Partial<ListProps> = { playTest: LINKS };
   const slowed = (retryAfter: number): SlowDown => ({ retryAfter, forTheDay: retryAfter > 60, resetsAt: "2026-12-06T00:00:00.000Z", at: Date.now() });
   /** Result `n`, found by its title, unless told otherwise. */
-  const found = (n: number, change: Partial<SearchItem> = {}): SearchItem => ({ ...item(n), titleFrom: "title", match: { in: ["title"], meaning: false }, ...change });
+  const found = (n: number, change: Partial<SearchItem> = {}): SearchItem => ({ ...item(n), titleFrom: "title", match: { in: ["title"], meaning: false, loose: false }, ...change });
   const best = (count: number) => Array.from({ length: count }, (_unused, n) => found(count - n));
   const named = (items: SearchItem[]) => items.map(({ title }) => title);
   const matches = (items: SearchItem[], more = false) => Response.json({ items, more, owner: OWNER });
@@ -1996,7 +1996,7 @@ describe("home that the router has let go of, made again by Back, with a search"
   describe("with what the item page saw meanwhile laid over", () => {
     it("shows a result as it is now, with its reason line, and leaves out one deleted", async () => {
       network();
-      const results = best(20).map((result) => (result.title === "Item 3" ? { ...result, titleFrom: "note" as const, title: "From the note", match: { in: ["note" as const], meaning: false } } : result));
+      const results = best(20).map((result) => (result.title === "Item 3" ? { ...result, titleFrom: "note" as const, title: "From the note", match: { in: ["note" as const], meaning: false, loose: false } } : result));
       const view = render(home("visible", { ...PROPS, search: searched(QUERY, resultsFor(QUERY, results)) }));
       await flush();
       // Its title is from its note, which is what matched: no reason line.

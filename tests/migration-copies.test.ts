@@ -350,3 +350,109 @@ describe("20261223220000_write_pace.sql", () => {
     expect(copy.replace(added, "")).toBe(code(definition(migration("20261223210000_account_record_bounds.sql"), "private.file_limit_check")));
   });
 });
+
+/** The migrations that define `search_sealed_items`, oldest first. */
+function searchMadeBy(): string[] {
+  const files = readdirSync(path.join(process.cwd(), "supabase", "migrations")).filter((file) => file.endsWith(".sql"));
+  return files.sort().filter((file) => /^create (or replace )?function public\.search_sealed_items\(/m.test(migration(file)));
+}
+
+const SEARCH_SIGNATURE = "public.search_sealed_items(int4[], int4[], int4[], int4[], int4[], double precision[], text, double precision, double precision, integer)";
+const SEARCH_GRANTS = `revoke execute on function ${SEARCH_SIGNATURE}\n  from public, anon, authenticated, service_role;\ngrant execute on function ${SEARCH_SIGNATURE}\n  to authenticated;`;
+
+// USE-261: search finds a link marked "don't analyze" by the title its
+// sharing app sent, too. One condition, and the rest of the function word
+// for word, comments included, with its grants.
+describe("20261223230000_shared_title_not_analyzed.sql", () => {
+  const shown = migration("20261223230000_shared_title_not_analyzed.sql");
+  const source = migration("20261223180000_shared_title.sql");
+  const name = "public.search_sealed_items";
+
+  it("copies search_sealed_items, changing only which links show their shared title", () => {
+    const made = "and (i.read_failure is not null or (i.skip_ai and i.status = 'ready'))";
+    const was = "and i.read_failure is not null";
+    const copy = definition(shown, name);
+    expect(copy.split(made).length - 1).toBe(1);
+    expect(copy.replace(made, was)).toBe(definition(source, name).replace(/^create function/, "create or replace function"));
+  });
+
+  it("was the newest definition of it before USE-92's, so the copy is of its latest body then", () => {
+    expect(searchMadeBy().slice(-3, -1)).toEqual(["20261223180000_shared_title.sql", "20261223230000_shared_title_not_analyzed.sql"]);
+  });
+
+  it("keeps its grants, and changes nothing else but the column's comment", () => {
+    expect(shown).toContain(SEARCH_GRANTS);
+    expect(source).toContain(SEARCH_GRANTS);
+    const outside = shown.replace(definition(shown, name), "").replace(SEARCH_GRANTS, "");
+    expect(code(outside).trim()).toMatch(/^comment on column public\.items\.shared_title_sealed is '(?:[^']|'')*';$/);
+  });
+});
+
+// USE-92: a row found by meaning alone, under the close mark, is marked loose.
+// Three additions, and the rest of the function word for word, comments
+// included, with its grants.
+describe("20261223250000_search_loose_meaning.sql", () => {
+  const marked = migration("20261223250000_search_loose_meaning.sql");
+  const source = migration("20261223230000_shared_title_not_analyzed.sql");
+  const name = "public.search_sealed_items";
+
+  it("copies search_sealed_items, adding only the close mark and the marker", () => {
+    const added = [
+      "  -- Halfway between the floor and the strong mark, never above the strong\n" +
+        "  -- mark. Under it, an item found by meaning alone is marked loose (USE-92).\n" +
+        "  v_close   double precision;\n",
+      "  v_close := least(v_floor + v_span / 2, v_strong);\n",
+      ",\n           case when p.by_meaning and (p.in_title or p.in_about or p.in_body or p.in_note or p.in_link) is not true\n" +
+        "                     and p.similarity < v_close\n" +
+        "                then 'loose' end",
+    ];
+    let copy = definition(marked, name);
+    for (const part of added) {
+      expect(copy.split(part).length - 1, part).toBe(1);
+      copy = copy.replace(part, "");
+    }
+    expect(copy).toBe(definition(source, name));
+  });
+
+  it("is the newest definition of it, so the copy is of its latest body", () => {
+    expect(searchMadeBy().slice(-2)).toEqual(["20261223230000_shared_title_not_analyzed.sql", "20261223250000_search_loose_meaning.sql"]);
+  });
+
+  it("keeps its grants, and changes nothing else", () => {
+    expect(marked).toContain(SEARCH_GRANTS);
+    const outside = marked.replace(definition(marked, name), "").replace(SEARCH_GRANTS, "");
+    expect(code(outside).trim()).toBe("");
+  });
+});
+
+// USE-416: the two counts of an account's files read them another way. What
+// they count, the bucket, the folder and the name left out, stays the same.
+describe("20261223240000_own_folder_only.sql", () => {
+  const own = migration("20261223240000_own_folder_only.sql");
+  const inOrder = [
+    [" set enable_sort = off", ""],
+    [' order by o.name collate "C" offset 0) f', ""],
+  ];
+
+  it.each([
+    ["private.folder_bytes", "20261209070000_file_limit.sql", [["object_bytes(f.metadata)", "object_bytes(o.metadata)"], ["from (select o.metadata from storage.objects o", "from storage.objects o"]]],
+    ["private.folder_files", "20261223210000_account_record_bounds.sql", [["from (select 1 from storage.objects o", "from storage.objects o"]]],
+  ])("copies %s from %s, changing only how it reads the files", (name, source, changes) => {
+    let copy = code(definition(own, name));
+    for (const [made, was] of [...changes, ...inOrder]) {
+      expect(copy.split(made).length - 1, made).toBe(1);
+      copy = copy.replace(made, was);
+    }
+    expect(copy).toBe(code(definition(migration(source), name)));
+  });
+
+  it("changes nothing but the two functions, and no API role may run either", () => {
+    const statements = own.replace(/^--.*$/gm, "").replace(/\$\$[\s\S]*?\$\$/g, "").split(";").map((part) => part.trim().split("\n")[0]).filter(Boolean);
+    expect(statements).toEqual([
+      "create or replace function private.folder_bytes(p_user_id uuid, p_except text)",
+      "revoke all on function private.folder_bytes(uuid, text) from public, anon, authenticated, service_role",
+      "create or replace function private.folder_files(p_user_id uuid, p_except text)",
+      "revoke all on function private.folder_files(uuid, text) from public, anon, authenticated, service_role",
+    ]);
+  });
+});

@@ -63,6 +63,8 @@ export const builtSeconds = {
   "tests/built/share-saved-check.test.ts": 11,
   "tests/built/share-warm-up.test.ts": 7,
   "tests/built/share-worker-update.test.ts": 13,
+  // Not from that run: its cases' times on a Mac, until a job's log has it.
+  "tests/built/shared-title.test.ts": 80,
   "tests/built/sheet-motion.test.ts": 41,
   "tests/built/sheets-move.test.ts": 125,
   "tests/built/sign-out-empties.test.ts": 132,

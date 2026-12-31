@@ -406,7 +406,7 @@ describe("saving without asking, by how the share page was reached", () => {
       expect(saving.inputs[1]).toMatchObject({ what: link, withTitle: false });
     });
 
-    it("shows the address, not the title, in what was shared and on the saved row", async () => {
+    it("shows the address, not the title, in what was shared and on the saved row of a link to be read", async () => {
       installedWindow(ANDROID, 1);
       render(page("visible"));
       await until(() => saving.answers.length === 1);
@@ -414,6 +414,34 @@ describe("saving without asking, by how the share page was reached", () => {
       await until(() => heading("Saved to Tuckaway") !== null);
       expect(document.body.textContent).not.toContain("A shared page");
       expect(document.body.textContent).toContain("example.com/a");
+    });
+
+    // USE-261: as home shows it, so the link doesn't change its name between the two.
+    it("shows the title, beside its site, on the saved row of a link saved as don't analyze", async () => {
+      installedWindow(ANDROID, 1);
+      render(page("visible"));
+      await until(() => saving.answers.length === 1);
+      // Not before the server says so: until then the link may be read.
+      expect(document.body.textContent).not.toContain("A shared page");
+      await act(async () => saving.answers[0]({ outcome: "saved", skipAi: true }));
+      await until(() => heading("Saved to Tuckaway") !== null);
+      const row = screen.getByRole("listitem").textContent;
+      expect(row).toContain("A shared page");
+      expect(row).toContain("example.com");
+      expect(row).not.toContain("example.com/a");
+    });
+
+    it("shows the address on that row when the page asked first, since the title isn't sent", async () => {
+      installedWindow(ANDROID, 0);
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(page("visible"));
+      await until(() => heading("Save this to Tuckaway?") !== null);
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      await until(() => saving.answers.length === 1);
+      await act(async () => saving.answers[0]({ outcome: "saved", skipAi: true }));
+      await until(() => heading("Saved to Tuckaway") !== null);
+      expect(screen.getByRole("listitem").textContent).toContain("example.com/a");
+      expect(document.body.textContent).not.toContain("A shared page");
     });
   });
 });

@@ -1900,7 +1900,7 @@ From USE-249, home made again shows the search exactly as a kept home does. The 
 
 Stitch: no new screen, because nothing new is drawn. What shows is Search - Results, or Search - Best 50, with the opened result focused as in Home - Made again, back at the place (C) (USE-193).
 
-1. **The same search, at once.** The box holds the text it held, exactly as typed. Below it, in the first frame, is what was there when home was left: the matches with their label ("1 match", "14 matches" or "Best 50 matches") and the best-50 line; "No matches"; the error block, including "Too many searches" (USE-116); or the signed-out block. A refusal that came after home was left shows too (rule 3). With one character not yet searched, the list is below the box, as it was. There is no loading list and no "Searching…", and the list never shows first.
+1. **The same search, at once.** The box holds the text it held, exactly as typed. Below it, in the first frame, is what was there when home was left: the matches with their label ("1 match", "14 matches", "No close matches" or "Best 50 matches") and the best-50 line; "No matches"; the error block, including "Too many searches" (USE-116); or the signed-out block. A refusal that came after home was left shows too (rule 3). With one character not yet searched, the list is below the box, as it was. There is no loading list and no "Searching…", and the list never shows first.
 2. **The same place and the same focus,** as USE-193's rules 2 and 3. After a result was opened, that result has focus, at the height in the view where the person left it. A search left by "Settings" comes back from the top, with focus on "Settings". When the result that was opened is gone, because it was deleted in this visit, focus goes to the result that took its place, else the one above, else the "No matches" heading (USE-188, rule 3).
    * For the developer: no script places the view. Home's first frame has the text in the box, the invitation hidden as it is whenever the box holds text, the same label and the same rows. So the page has the same height, and the browser puts the view back where it was, as for a kept home.
 3. **Nothing is sent on return.** The text isn't searched again, so nothing more goes to the AI provider and nothing more counts against search's limits. A search is sent when the person asks for one, by Enter, by "Try again" or by changing the text, as on a kept home. With no connection, the search comes back the same, because it needs nothing from the server.
@@ -2907,7 +2907,7 @@ Every block of saved text sets its own reading direction from its content, and l
 | Under the summary | Written automatically. It may be wrong. |
 | Long text | Show all / Show less / Loading… |
 | Long text, rest did not load | Couldn't load the rest. Try again. |
-| Not analyzed, link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. (USE-54; was "Not analyzed, as you chose when saving. …") |
+| Not analyzed, link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. (USE-54; was "Not analyzed, as you chose when saving. …") While the page shows the title its sharing app sent: "… only by its title, its link and your note." (USE-261) |
 | Not analyzed, image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. (USE-54) |
 | Not analyzed, note | Not analyzed. There is no summary or tags. (USE-54) |
 | Could not load, heading | Couldn't load this item |
@@ -3066,7 +3066,8 @@ When the box shows:
 | Box empty, or only spaces, or one character not yet submitted | Recent | The home list, unchanged. Stitch: Search - Box empty |
 | Searching | See "Searching" below | What was on screen stays |
 | Results, 1 to 50 and no more | "1 match" or "12 matches" | The rows, best match first. No "Show more". Stitch: Search - Results |
-| Results, more than 50 matched | Best 50 matches | 50 rows, then the best-50 line 16px below the last row. Stitch: Search - Best 50 |
+| Results, 1 to 50 and no more, every row on screen loose (USE-92) | No close matches | The rows, best match first, each with "Might be similar in meaning". See [Loose meaning matches](#loose-meaning-matches-use-92). Layout as Stitch: Search - Results; only the words differ |
+| Results, more than 50 matched | Best 50 matches | 50 rows, then the best-50 line 16px below the last row. The same when every row is loose (USE-92). Stitch: Search - Best 50 |
 | No matches | none | The no-matches block. Stitch: Search - No matches |
 | Error | none | The error block. Stitch: Search - Error |
 | Signed out | none | The signed-out block |
@@ -3096,7 +3097,7 @@ Rules, applied in this order:
 2. Otherwise collect the reasons in this order: note, description, text, link.
 3. Drop a reason when the row's title is that same text: a note shown by its own opening words drops "note"; a link shown by its address drops "link".
 4. If one or two reasons remain, show "Found in" and their wording, two joined by "and". If more than two remain, show the first two.
-5. If no field matched and the meaning flag is set, show "Similar in meaning".
+5. If no field matched and the meaning flag is set, show "Similar in meaning", or "Might be similar in meaning" when the row is also marked loose ([Loose meaning matches](#loose-meaning-matches-use-92)).
 6. Otherwise show no line. The meaning flag is ignored whenever a field matched.
 
 | Reason from the server | Wording |
@@ -3109,7 +3110,36 @@ Rules, applied in this order:
 | text, on anything else | the saved text |
 | link | the link. Since USE-57 this covers a match in the saved address or in the address it led to; the wording stays. See [Search reason](#search-reason) |
 
-Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning". With USE-50: "Found in your tags", "Found in your note and your tags".
+Examples: "Found in your note", "Found in the page text", "Found in your note and the description", "Found in the text in the image and the link", "Similar in meaning", "Might be similar in meaning" (USE-92). With USE-50: "Found in your tags", "Found in your note and your tags".
+
+### Loose meaning matches (USE-92)
+
+Designed for USE-92, from the architect's plan (decision 216). The owner approved the words, word for word, on 30 December 2026.
+
+A row is *loose* when it was found by meaning alone, with none of the query's words in any field, and its similarity is under the close mark: halfway between the floor and the strong mark, 0.375 by default. The server marks the row; the app never sees a score. A loose row is sometimes the very item the person saved (USE-27 saw a true paraphrase at 0.31, and an English query found a Sinhala screenshot at 0.36), and sometimes only a nearby subject. So the words say "maybe": they never call a loose row a close match, and never call it unrelated.
+
+| Where | Text |
+|---|---|
+| Reason line of a loose row | Might be similar in meaning |
+| Section label, 1 to 50 rows, every row on screen loose | No close matches |
+| Announcement, the same case | No close matches. 3 items might be similar in meaning. |
+| Announcement, the same case, one row | No close matches. 1 item might be similar in meaning. |
+
+- **The row.** A loose row keeps its place in the server's order and looks like every other row. Only its reason line differs: "Might be similar in meaning" where a close one says "Similar in meaning".
+- **Every row loose.** The section label reads "No close matches" in place of the count, and the rows stay below it, best first. The number in the announcement is the number of rows. If any row on screen is close, or holds one of the words, the label and the announcement are the count, as today.
+- **More than 50 matched.** "Best 50 matches", its announcement and the best-50 line stay, even when all 50 rows on screen are loose. As the search function is built, its meaning list stops at 50 rows, so a reply of 51 rows holds at least one item past the 50th with one of the typed words: "More items matched" stays true, and adding a word is still the way to narrow it down. "Best 50 matches" says the rows are the best ones, not that they are close, and each row still says "Might be similar in meaning".
+- **The rows still shown decide,** as for the count. Deleting the only close row in this visit turns "2 matches" into "No close matches", without searching again and without an announcement, as the count changes today. Deleting the last row shows "No matches", as today.
+- **Meaning search off, capped or failing:** no row is loose, and the screen is as today.
+- **A row that can't be read** ([USE-136](#this-item-cant-be-read-use-136)) shows no reason line, as now, and counts as loose or not by its marker.
+- **Nothing else changes.** No badge, colour, icon, dimming, divider, section of its own, "Show more" or change of order. A loose row is never hidden, folded away or moved down.
+
+Why these words:
+
+- "Might be similar in meaning" is the close row's line with "might be" in front: the smallest change that turns "is" into "may be". A close row and a loose row side by side read as a likely one and a maybe, in words only.
+- "No close matches" says what was found, not what the person did: no "try again", no spelling advice, nothing that suggests a mistake. Someone looking for something they never saved learns it at a glance and can stop. Someone whose item is a loose row still sees it, with its title, in its place.
+- The announcement adds the number and the rows' own words, so someone who can't see the rows knows they are there.
+
+Not taken: "Perhaps similar in meaning" (the same, more formal); "Possibly related" (it drops "meaning", so the line no longer says why the row is there); "3 possible matches" as the label (it keeps the count but doesn't say that nothing matched closely); "Nothing matched closely" (the same as "No close matches", longer); "No close matches" winning over "Best 50 matches" (the best-50 line under the last row would then read against the label, and a third new string would be needed).
 
 ### Copy
 
@@ -3120,6 +3150,7 @@ Examples: "Found in your note", "Found in the page text", "Found in your note an
 | Section label, searching | Searching… |
 | Section label, one result | 1 match |
 | Section label, 2 to 50 results | 12 matches |
+| Section label, 1 to 50 results, every row loose (USE-92) | No close matches |
 | Section label, more than 50 matched | Best 50 matches |
 | Best-50 line, `body-sm`, `muted` | These are the 50 best matches. More items matched, so add a word to narrow it down. |
 | No matches, heading | No matches |
@@ -3131,7 +3162,7 @@ Examples: "Found in your note", "Found in the page text", "Found in your note an
 | Error, button | Try again |
 | Signed out, message | You've been signed out. Sign in again to search. |
 | Signed out, action | Sign in again |
-| Reason line | Found in …, or: Similar in meaning (see the table above) |
+| Reason line | Found in …, or: Similar in meaning, or: Might be similar in meaning (see the tables above) |
 
 The words are "match" and "matches" throughout, never "results" or "hits".
 
@@ -3155,7 +3186,8 @@ A visually hidden polite status region, separate from the visible label, is writ
 |---|---|
 | Results, one | 1 match |
 | Results, 2 to 50 | 12 matches |
-| More than 50 matched | Best 50 matches shown. More items matched. |
+| Results, 1 to 50, every row loose (USE-92) | No close matches. 3 items might be similar in meaning. ("1 item" for one) |
+| More than 50 matched, loose rows or not | Best 50 matches shown. More items matched. |
 | No matches | No matches |
 | Error | Search didn't work |
 | Signed out | You've been signed out |
@@ -3169,7 +3201,7 @@ The same text twice in a row is still announced. The error and signed-out blocks
 - At 200% text: the box grows taller with its text (height in rem). The magnifier and cross icons stay 20px, the clear button stays 48 by 48px, and the space kept for them stays 48px on the left and 52px on the right, all in px, so the room for typing does not shrink. The placeholder may be cut off sideways, as on other fields; the reason line, the section label and the best-50 line wrap; thumbnails keep 64px.
 - At 320px wide nothing scrolls sideways. "Found in the text in the image and the link" wraps to two or three lines beside a thumbnail.
 - Dark theme uses the same tokens: the box is `surface` on `background` with a `border-strong` border; `muted` text on both is above 4.5 to 1. Not rendered.
-- Nothing in search is conveyed by colour alone: the reason is words, the error is a heading and words, signed out is an icon and words.
+- Nothing in search is conveyed by colour alone: the reason is words, a loose row differs from a close one only in its words, the error is a heading and words, signed out is an icon and words.
 - Nothing animates, except a swiped row settling open or closed (USE-214).
 
 ### Desktop
@@ -3186,7 +3218,8 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 - No highlighting, bold or excerpt of matched words, and no markup built from the query, a title, a note or an address. All of them are text nodes.
 - The query never appears in the address, in storage, in a log, in an announcement or in a title. `autocomplete="off"` stays.
-- No sign of how a result was found beyond the reason line, and no sign at all when meaning search is not running.
+- No sign of how a result was found beyond the reason line and the "No close matches" label (USE-92), and no sign at all when meaning search is not running.
+- A loose row is never hidden, folded away, moved down, dimmed or marked. Only its reason line's words differ (USE-92).
 - No "Show more", paging or automatic loading in results.
 - The 300 ms wait before "Searching…" shows, and the 400 ms pause before a search starts, are both kept.
 - The content on screen is never dimmed or replaced by skeletons while searching.
@@ -3198,7 +3231,7 @@ Not rendered. From 768px the box, label and rows sit in the same 640px centred c
 
 ### Open points for this issue
 
-- Whether "Similar in meaning" should be shown at all.
+- Whether "Similar in meaning" should be shown at all: answered in USE-92. It is shown on a row found by meaning alone above the close mark, and a loose row has its own words ([Loose meaning matches](#loose-meaning-matches-use-92)).
 - The browser's back button does not go from results to the list, because the query is not in the address. Back from an item does return to the results. A history step without the query could be added later.
 
 ### Built in USE-20
@@ -3231,7 +3264,7 @@ These screens do not depend on how the share reaches the app; that is the archit
 | One image, JPEG, PNG or WebP | An image, made smaller on the phone and with its location removed before upload, as the add sheet does |
 | Anything else | Nothing. See "Wrong type" |
 
-- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read, and only when the page saves the share without asking (the owner, 20 December 2026; see "For USE-209" under USE-207). A share saved through "Check before saving" keeps no title, so another website's form can't name a link (threat 271).
+- **The other words beside a shared link are dropped** (designer's recommendation). They are usually the page title, which the item gets anyway when it is read, or a line the other app adds ("Shared from …"). Putting them in the note would show words the owner never wrote under "Your note". The architect's plan keeps them as the note. Dropping them was decided by the owner on 6 December 2026. They are still never the note; since USE-209 the share's `title` field is kept for one use only, as the title of a link whose page can't be read, or which is marked "don't analyze" (USE-261), and only when the page saves the share without asking (the owner, 20 December 2026; see "For USE-209" under USE-207). A share saved through "Check before saving" keeps no title, so another website's form can't name a link (threat 271).
 - The "don't analyze" value is the owner's setting (USE-25). There is no switch on this page: a switch would add a step, and the item is saved before anyone could reach it.
 
 ### Layout
@@ -3404,14 +3437,14 @@ For either: the motif sits inside the centre 80% circle of the maskable icon (ra
 ### Open points
 
 - The icon: candidate 1, decided by the owner on 6 December 2026; replaced by the logo in USE-73.
-- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The `title` field of a link saved without asking is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026).
+- The words beside a shared link: dropped, decided by the owner on 6 December 2026. The `title` field of a link saved without asking is kept for one use since USE-209: the title of a link whose page can't be read (the owner, 20 December 2026) or, since USE-261, isn't to be read (the owner, 22 December 2026). The share page's "Saved" row shows it then too, as home does.
 - Whether every share must be confirmed (threat 94 in the architect's plan): not needed, decided by the owner on 6 December 2026. The design supports both.
 - "Check before saving", "Discarded", the expired, not-ready and account-changed states, the sign-in line and the worker's offline page are specified in words only, not rendered.
 
 ### Built in USE-22
 
 - Built: every state in the table, the sign-in line, the worker's offline page, the "Save from other apps" settings section, the home empty-state line, the manifest and the theme colours. Looked at in desktop Chrome, dark theme, on a production build.
-- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above. Since USE-209 the `title` field of a link saved without asking is kept, sealed, as the link's title for when its page can't be read; it is never the note.
+- **Words beside a link are dropped**, as recommended here; decided by the owner on 6 December 2026. Text with two or more `http(s)` addresses is saved whole as a note, per the "exactly one" rule above. Since USE-209 the `title` field of a link saved without asking is kept, sealed, as the link's title for when its page can't be read or, since USE-261, isn't to be read; it is never the note.
 - **The icon is candidate 1**, decided by the owner on 6 December 2026 and no longer a placeholder, drawn by `scripts/make-icons.mjs`. USE-73 replaced it with the logo and removed the script. The monochrome icon, the 180 px `apple-touch-icon` and the favicon followed in USE-43.
 - **The privacy line under a saved item** follows the server's reply: "Not analyzed, as set in Settings" when the reply says the item is not analyzed, otherwise the info line with both sentences. Until USE-25 it read only the first sentence, because "To stop this for new items, use Settings." would have pointed at a switch that did not exist; USE-25 put it back.
 - **A picture that cannot be used** (QA round 1): one that is not really a JPEG, PNG or WebP gets "Wrong type"; one too large to decode, such as 30,000 by 30,000 pixels, or that the phone otherwise cannot redraw, gets "Too large".
@@ -3449,7 +3482,7 @@ The Switch component (Components) as a settings row, in the "Don't analyze" bloc
 |---|---|
 | Section heading (`h2`) | What's sent to an AI provider |
 | Switch label | Don't analyze new items |
-| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent. (Changed in USE-261; was "… only by their link and your note.") |
 | Helper, line 2 (4px below) | Replaced in USE-54: see [Turning "Don't analyze" on stops waiting items](#turning-dont-analyze-on-stops-waiting-items-use-54). Was "This changes only items you save from now on." |
 | While saving the change | Line 2 reads "Saving…" |
 | Announced after it is saved | Setting saved. |
@@ -4415,7 +4448,7 @@ Contents, top to bottom:
 - **From a row** (USE-214), the page is not left: see [After deleting from a row](#after-deleting-from-a-row). The deleted line and the search count are as below.
 - **Leaving the item page.** When the owner came from home or from search in this visit, the page goes one step back in history, exactly as "Back" does, and home shows what it showed before, without the deleted row: the same loaded pages, query and scroll position, with nothing fetched again. When the page was opened directly (a new tab, a reload, a link), it replaces its own history entry with home, so the browser's Back does not land on the deleted address. In the first case the deleted address stays as a Forward step, and going Forward shows "Page not found", as the issue asks.
 - **The deleted line on home.** Stitch: Home - After delete. 12px below the search box; the section label keeps its own 16px top space below it: 16px check-circle icon, 8px gap, "Item deleted." in `label` weight 500, `foreground`. Not a toast: no box, no close button, and it does not fade. It goes when the owner types in the search box, saves, presses "Show more", or leaves home. On the empty state (the last item was deleted) it sits 24px below the top bar, above the guide's "Save your first item" (USE-107), with the empty state's 24px side margins.
-- **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. The deleted line sits under the search box as above.
+- **Search results.** The deleted row is removed from the results and the count line drops by one ("3 matches" becomes "2 matches") without searching again. If it was the only match, the "No matches" state shows. If every row left is loose, the label becomes "No close matches" ([Loose meaning matches](#loose-meaning-matches-use-92)). The deleted line sits under the search box as above.
 - **Home's import row** is not refreshed by a delete, as it is not refreshed by anything else; its count is right at the next load.
 - **Other tabs** that show the item keep showing it until they are reloaded or a press reaches the server; a press there that is answered "not found" shows "Page not found". A row for it on another tab's home opens "Page not found". Live updates are not designed.
 
@@ -5448,7 +5481,7 @@ Stitch: Settings - New items, covers waiting items. Layout, sizes and behaviour 
 |---|---|
 | Section heading (`h2`) | What's sent to an AI provider ("New items" before USE-322) |
 | Switch label | Don't analyze new items (unchanged) |
-| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link and your note. (unchanged) |
+| Helper, line 1 | New items are never sent to an AI provider, and search finds them only by their link, your note and any title the sharing app sent. (unchanged here; changed later, in USE-261) |
 | Helper, line 2 (`meta`, `muted`, 4px below) | Turning this on also stops items that are still waiting, including the rest of an import in progress. Turning it off later doesn't analyze them: use “Analyze this” on an item's page for that. While it's on, “Try again” and “Analyze this” are paused. (USE-61) |
 
 - The same line 2 shows whether the switch is on or off, so the owner reads what turning it on does before pressing it.
@@ -5509,7 +5542,7 @@ Stitch: Item - Image, not analyzed. Same place and style as today (`body-sm`, `m
 
 | Kind | Text |
 |---|---|
-| Link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Link | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. While the page shows the title its sharing app sent (USE-261): Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note. |
 | Image | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
 | Note | Not analyzed. There is no summary or tags. |
 
@@ -6439,8 +6472,10 @@ The not-analyzed paragraph. The first row of each kind is [USE-54's words](#6-it
 | Kind | The owner gave it | Text |
 |---|---|---|
 | Link | Nothing | Not analyzed. There is no summary, tags or page text, and search finds this only by its link and your note. |
+| Link | Nothing, and the page shows the title its sharing app sent (USE-261) | Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note. |
 | Link | A title | Not analyzed. There is no summary, tags or page text, and search finds this only by its link, your note and your title. |
 | Link | Tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note and your tags. |
+| Link | Tags, and the page shows the title its sharing app sent (USE-261) | Not analyzed. There is no summary or page text, and search finds this only by its title, its link, your note and your tags. |
 | Link | A title and tags | Not analyzed. There is no summary or page text, and search finds this only by its link, your note, your title and your tags. |
 | Image | Nothing | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note. |
 | Image | A title | Not analyzed. There is no summary, tags or text from the image, and search finds this only by your note and your title. |
@@ -6506,7 +6541,7 @@ Stitch: Item - Edit title and tags; Item - Edit title and tags, errors; Item - E
 
 | Behaviour | Spec |
 |---|---|
-| Starts with | The title the page shows, when it is a title: the owner's or the AI's, or a link's shared title while the page shows it (USE-209). Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", the owner's title or nothing. A shared title left as it is is not sent, so it stays a stand-in that a reading deletes; changed, it becomes the owner's title |
+| Starts with | The title the page shows, when it is a title: the owner's or the AI's, or a link's shared title while the page shows it (USE-209). Empty when the page shows the host or a kind word ("Note", "Image", "Link") because there is no title. On an item marked "don't analyze", never the AI's title: the owner's, or a link's shared title (USE-261), or nothing. A shared title left as it is is not sent, so it stays a stand-in that a reading deletes; changed, it becomes the owner's title |
 | Shape | One line of text that wraps so all of it shows: a one-row `textarea` that grows with its text up to five lines, then scrolls inside. At 320px a 200-character title can be read whole while it is edited. Not resizable by hand |
 | Line breaks | It never holds one. Line breaks and tabs that are pasted become single spaces as they arrive |
 | Enter | Moves focus to the add field (`enterkeyhint="next"`). It never saves: on Android the keyboard's action key is often pressed only to close the keyboard |
@@ -6616,7 +6651,7 @@ Where the table says **the sheet stays**: the sheet stays open with everything a
 ### 5. Search
 
 - **Keyword search** finds the item by its new title and tags as soon as the save is confirmed, and no longer by a tag that was removed, unless the same word is in the summary or the text.
-- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
+- **Meaning search** keeps the item's vector (the owner's decision 90). An item can still come up as "Similar in meaning" or "Might be similar in meaning" for a word the owner removed: threat 163, accepted by the owner in the same decision. Nothing on screen says how a row was found beyond the reason line, as today.
 - **The reason line** ([Why a row matched](#why-a-row-matched)) gains one wording:
 
 | Reason from the server | Wording |
@@ -6725,7 +6760,7 @@ The plan's revision of 7 December 2026 settles points 1, 2, 3, 6 and 7 as this l
 
 The owner answered the plan's five questions on 7 December 2026, all as recommended (recorded on USE-50 in the comment "Owner's decisions, 7 December 2026"). Nothing from them is left open.
 
-- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" for a removed tag. On screen this keeps the privacy line true.
+- **90: a correction does not remake the search vector.** Keyword search follows a correction at once; search by meaning keeps the vector made when the item was described. Threat 163 is accepted: an item can still show under "Similar in meaning" or "Might be similar in meaning" for a removed tag. On screen this keeps the privacy line true.
 - **91: tags the owner adds are English only.** 1 to 40 characters, at most 20 tags; titles stay in any language. On screen: the tags helper and the tag messages in [2c](#2c-messages-before-sending), where adding stops at 20 tags in the sheet's list.
 - **92: after a new description, the owner's title stays, added tags stay, removed tags stay removed, and the AI's new tags join them.** On screen: the pending paragraph stays as it is, and the edited line says why a title did not change. Since the plan's revision a save sends only the tags added and removed ([2d](#2d-save-cancel-and-leaving)), so this holds while the sheet is open too. It also means the sheet can open with more than 20 tags ([2c](#2c-messages-before-sending)).
 - **93: `items.json` gains `edited`, and `description` stays as the AI wrote it.** `bookmarks.html` uses the corrected title and tags. Nothing on screen.
@@ -8338,7 +8373,7 @@ Built to the sections above, with the words word for word. Where the build settl
 
 * **The designer's, which the owner may change:** variant A for the row, with "Saved {time}"; the words; the info icon; the retry-limit line in the Limits style; one focus rule for a failed item without "Try again"; keeping "That can take a few minutes" (USE-172's PR (b) changed it); "Not read" on the import page.
 * **Agreed with the architect, and fixed as final by the team lead:** the seven values (six and none); rows without a value; older `http_status` items sorted by when they failed; no waiting state.
-* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
+* **For USE-209** (the title a sharing app sends): no word here changes with a title, and none refers to one, so every state reads right with the shared title and without it. With one, the row's title and the page's heading are that title, shown as plain text like every title; it never goes into the status words, the paragraph or an announcement, and the link block still shows the address. Recommended to that issue: the shared title brings no "You edited the title." line (USE-50); a line saying where the title came from belongs in the header with the other quiet lines, not in the status block. Changed by USE-209's plan (Done when 3: a page that can be read looks exactly as today), and agreed by the designer on 22 December 2026. The shared title shows only on a link that has no title of its own, neither the owner's nor the reading's, and whose reading failed with one of the values in section 1 or, since USE-261 (the owner's choice of 22 December 2026), which is marked "don't analyze" and ready, so it isn't to be read. The page's not-analyzed paragraph then names the title among what search finds the link by, and the share page's "Saved" row shows it too, as home will. A link that failed with none (a failure on Tuckaway's side, or an older timeout) shows its address, as today: its page may be readable. While a link is read, the first time, after Try again or after "Analyze this", its row shows its address and its page its host, as today for any link being read, and never the shared title. A page that is read shows the reading's title, as today, and the shared title is deleted. In search, a match in the shared title is a match in the title, so the row has no reason line; on such a row a match in the address says "Found in the link", because the title on screen is not the address. USE-209 adds no line saying where the title came from.
 * **For USE-172:** the reading times and the suggested sentence in section 4.
 
 ## Saving feels instant (USE-172)

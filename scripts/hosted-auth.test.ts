@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -378,15 +379,14 @@ describe("the checks on a payload", () => {
     ]);
   });
 
-  // USE-123, threat 253: no upper bound, because a higher value only refills
-  // faster and costs no security.
-  it.each([150, 151, 300, 1800])("accepts %i session refreshes per network address in 5 minutes", (refresh) => {
-    expect(payloadProblems({ ...good, rate_limit_token_refresh: refresh })).toEqual([]);
+  // USE-123, threat 253: any value but 150 is refused, higher as well as lower.
+  it("accepts 150 session refreshes per network address in 5 minutes", () => {
+    expect(payloadProblems({ ...good, rate_limit_token_refresh: 150 })).toEqual([]);
   });
 
-  it.each([0, -1, 149, 2.5, "150", Number.NaN, null, undefined])("refuses %o session refreshes per network address in 5 minutes, sending nothing", (refresh) => {
+  it.each([151, 300, 1800, 0, -1, 149, 2.5, 150.5, "150", Number.NaN, null, undefined])("refuses %o session refreshes per network address in 5 minutes, sending nothing", (refresh) => {
     expect(payloadProblems({ ...good, rate_limit_token_refresh: refresh })).toEqual([
-      "rate_limit_token_refresh must be at least 150 session refreshes per network address in 5 minutes (threat 253).",
+      "rate_limit_token_refresh must be exactly 150 session refreshes per network address in 5 minutes, because other limits are worked out with that number (threats 253, 294 and 295).",
     ]);
   });
 
@@ -985,6 +985,48 @@ describe("the script", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(readFileSync(clipboard, "utf8")).toBe(sampleToken);
     expectNothingSecretPrinted();
+  });
+
+  // USE-412: the rule holds the counted 150 itself. A copy of the script that
+  // sends another number, wherever that was changed, refuses its own number.
+  describe("a copy of the script changed to send another number of session refreshes", () => {
+    const constant = "export const TOKEN_REFRESH_PER_5_MINUTES = 150;";
+    const line = "rate_limit_token_refresh: TOKEN_REFRESH_PER_5_MINUTES,";
+    it.each([
+      ["the constant is 300", constant, constant.replace("150", "300")],
+      ["the constant is 151", constant, constant.replace("150", "151")],
+      ["the constant is 149", constant, constant.replace("150", "149")],
+      ["the constant is 150.5", constant, constant.replace("150", "150.5")],
+      ["the payload's line says 300", line, "rate_limit_token_refresh: 300,"],
+      ["the payload's line says 149", line, "rate_limit_token_refresh: 149,"],
+    ])("sends nothing, says why and leaves the clipboard alone when %s", async (_what, before, after) => {
+      const source = readFileSync(path.join(root, "scripts", "hosted-auth.mjs"), "utf8");
+      expect(source.split(before)).toHaveLength(2);
+      const copy = mkdtempSync(path.join(tmpdir(), "hosted-auth-script-"));
+      try {
+        const file = path.join(copy, "hosted-auth.mjs");
+        writeFileSync(file, source.replace(before, after));
+        writeFileSync(clipboard, sampleToken);
+        // A project that keeps whatever it is sent, so that nothing but the rule can stop the run.
+        let kept: unknown;
+        fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+          if (init?.method === "PATCH") kept = JSON.parse(String(init.body));
+          return Response.json(kept);
+        });
+        const changed = (await import(/* @vite-ignore */ pathToFileURL(file).href)) as { main: typeof main };
+
+        expect(await changed.main([ref], { ...fromClipboard, root })).toBe(1);
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(readFileSync(clipboard, "utf8")).toBe(sampleToken);
+        expect(printed).toEqual([
+          "rate_limit_token_refresh must be exactly 150 session refreshes per network address in 5 minutes, because other limits are worked out with that number (threats 253, 294 and 295).",
+          "Nothing was sent.",
+        ]);
+        expectNothingSecretPrinted();
+      } finally {
+        rmSync(copy, { recursive: true, force: true });
+      }
+    });
   });
 
   // USE-223: a subject that fails its checks stops the script before it reads

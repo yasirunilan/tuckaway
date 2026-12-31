@@ -136,6 +136,50 @@ describe("too many searches (USE-116)", () => {
   });
 });
 
+// USE-92: rows found by meaning alone, and only just, are shown and not called matches.
+describe("results that are all loose", () => {
+  const row = (n: number, match: SearchItem["match"]): SearchItem => ({
+    ...toListItem({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", sourceUrl: null, note: null, skipAi: true, createdAt: "2026-12-05T11:00:00+00:00", title: `Result ${n}` }),
+    titleFrom: "title",
+    match,
+  });
+  const LOOSE = { in: [], meaning: true, loose: true };
+  const CLOSE = { in: [], meaning: true, loose: false };
+
+  /** Types `query`, presses Enter, and answers with `items`. */
+  async function searchFor(box: HTMLInputElement, query: string, items: SearchItem[]) {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => Response.json({ items, more: false, owner: OWNER })));
+    fireEvent.change(box, { target: { value: query } });
+    await act(async () => void fireEvent.keyDown(box, { key: "Enter" }));
+  }
+  /** What the page's status regions say now, or nothing. */
+  const status = () => [...document.querySelectorAll("[role=status]")].map((region) => region.textContent).join("");
+  const label = () => screen.getByRole("heading").textContent;
+  const lines = () => [...document.querySelectorAll("li")].map((li) => /(?:Might be s|S)imilar in meaning|Found in.*/.exec(li.textContent)?.[0]);
+
+  it("are drawn under No close matches, each saying it might be similar, and announced once with how many there are", async () => {
+    const box = draw();
+    expect(status()).toBe("");
+    await searchFor(box, "medieval tapestry", [row(1, LOOSE), row(2, LOOSE), row(3, LOOSE)]);
+    expect(label()).toBe("No close matches");
+    expect(status()).toBe("No close matches. 3 items might be similar in meaning.");
+    expect(lines()).toEqual(Array(3).fill("Might be similar in meaning"));
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(["Note: Result 1", "Note: Result 2", "Note: Result 3"]);
+
+    await searchFor(box, "medieval tapestries", [row(1, LOOSE)]);
+    expect(label()).toBe("No close matches");
+    expect(status()).toBe("No close matches. 1 item might be similar in meaning.");
+  });
+
+  it("are counted as matches as soon as one row is close, which says so in its own words", async () => {
+    const box = draw();
+    await searchFor(box, "tapestry", [row(1, CLOSE), row(2, LOOSE)]);
+    expect(label()).toBe("2 matches");
+    expect(status()).toBe("2 matches");
+    expect(lines()).toEqual(["Similar in meaning", "Might be similar in meaning"]);
+  });
+});
+
 describe("the pace of searches while typing (USE-116, fix round 1 of PR #120)", () => {
   const PHRASE = "invoice from the plumber";
   const KEY_MS = 600;
@@ -309,7 +353,7 @@ describe("a kept home's search, hidden and shown again by Back (USE-249)", () =>
   const found = (n: number): SearchItem => ({
     ...toListItem({ id: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`, kind: "note", status: "ready", sourceUrl: null, note: null, skipAi: true, createdAt: "2026-12-05T11:00:00+00:00", title: `Result ${n}` }),
     titleFrom: "title",
-    match: { in: ["title"], meaning: false },
+    match: { in: ["title"], meaning: false, loose: false },
   });
   const CAT: SearchState = { ...startSearch(OWNER), text: "cat", view: { kind: "results", query: "cat", items: [found(1), found(2)], more: false } };
   const minute = (retryAfter: number) => ({ retryAfter, forTheDay: false, resetsAt: "2026-12-06T00:00:00.000Z", at: NOW });

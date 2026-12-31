@@ -479,7 +479,7 @@ export function ItemScreen({ owner, initial, retryPaused = null, budget: pageBud
         // In place of the summary and the read text. No label and no icon:
         // the metadata line already carries both.
         <section className={BLOCK}>
-          <p className="text-body-sm text-muted">{notAnalyzedParagraph(item.kind, item.titleChanged, item.tags.length > 0)}</p>
+          <p className="text-body-sm text-muted">{notAnalyzedParagraph(item.kind, item.titleChanged, item.tags.length > 0, item.sharedTitle !== null)}</p>
           {/* Only on a ready item: a failed one marked "don't analyze" stays as it was (USE-61). */}
           {item.status === "ready" ? (
             <AnalyzeThis
@@ -1135,8 +1135,10 @@ function AnalyzeThis({ item, owner, paused, onItem, say, settle, moveFocus, allo
       watch.pressed();
       say(queuedWords(item.kind, allowance));
       moveFocus("check");
-      // The owner's title, tags and note stay; the item is no longer "don't analyze".
-      onItem({ ...item, status: "pending", skipAi: false });
+      // The owner's title, tags and note stay; the item is no longer "don't
+      // analyze". While a link is read, its page shows its host, never the
+      // shared title (USE-209, USE-261).
+      onItem({ ...item, status: "pending", skipAi: false, sharedTitle: null });
       return;
     }
     if (result === "changed" || result === "failed") {

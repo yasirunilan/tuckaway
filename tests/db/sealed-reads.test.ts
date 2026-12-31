@@ -434,8 +434,8 @@ describe("an item stored sealed shows what was saved (USE-136; the only form sin
     expect(by(byMeaning, ids.sealedNote)).toMatchObject({ title: NOTE.title, kind: "note", unreadable: false, match: { meaning: true } });
     delete process.env.AI_EMBED_PROVIDER;
     // By a word of the note and of the summary.
-    expect(await search(a, "pelican")).toEqual([expect.objectContaining({ id: ids.sealedDescription, title: LINK.title, match: { in: ["note"], meaning: false } })]);
-    expect(await search(a, "walrus")).toEqual([expect.objectContaining({ id: ids.sealedOwned, title: OWNED.ownerTitle, match: { in: ["description"], meaning: false } })]);
+    expect(await search(a, "pelican")).toEqual([expect.objectContaining({ id: ids.sealedDescription, title: LINK.title, match: { in: ["note"], meaning: false, loose: false } })]);
+    expect(await search(a, "walrus")).toEqual([expect.objectContaining({ id: ids.sealedOwned, title: OWNED.ownerTitle, match: { in: ["description"], meaning: false, loose: false } })]);
     expect(contentLines().filter((line) => (OPENED as readonly string[]).map((name) => ids[name]).includes(line.itemId as string))).toEqual([]);
   });
 });

@@ -169,7 +169,15 @@ describe("the paragraphs that follow the owner's title and tags", () => {
     ["note", false, true, "Not analyzed. There is no summary."],
     ["note", true, true, "Not analyzed. There is no summary."],
   ] as const)("not analyzed, a %s, title %s, tags %s", (kind, title, tags, words) => {
-    expect(notAnalyzedParagraph(kind, title, tags)).toBe(words);
+    expect(notAnalyzedParagraph(kind, title, tags, false)).toBe(words);
+  });
+
+  // USE-261: a link that shows the title its sharing app sent. The owner's words of 30 December 2026.
+  it.each([
+    [false, "Not analyzed. There is no summary, tags or page text, and search finds this only by its title, its link and your note."],
+    [true, "Not analyzed. There is no summary or page text, and search finds this only by its title, its link, your note and your tags."],
+  ])("not analyzed, a link with a shared title, tags %s", (tags, words) => {
+    expect(notAnalyzedParagraph("link", false, tags, true)).toBe(words);
   });
 
   // With no value, the words from before USE-207, word for word: they also
