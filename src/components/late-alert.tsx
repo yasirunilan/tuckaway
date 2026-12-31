@@ -15,7 +15,8 @@ export const SAID_FOR_MS = 1500;
  * pressed button or the keyboard too. Each landing drops what was waiting to
  * be said, so words said at once are lost.
  * Settings, import and export use it too, for a message whose answer moves
- * focus to a button or link (USE-392).
+ * focus to a button or link (USE-392), and import for an answer that comes
+ * at once, as TalkBack lands on the pressed button (USE-423).
  *
  * Draw it only while there are `words`: gone before the 2 seconds are up,
  * they aren't said. `answer` is what they came with, a new one each time, so

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { Activity, createElement, StrictMode, type ActivityProps, type MouseEventHandler, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SAID_AFTER_MS } from "@/components/late-alert";
 import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { sessionBusyResponse } from "@/lib/auth/session-busy";
 import { FakeLocks, type FakeTab } from "@/lib/import/fake-locks";
@@ -2408,7 +2409,8 @@ describe("while another tab sends an import (USE-155)", () => {
     await user.click(button("Import 3 images"));
     await settle();
     const notice = screen.getByText(NOT_HERE);
-    expect(notice.closest('[role="alert"]')).toBeTruthy();
+    // No alert itself: the next tests hold when it is said.
+    expect(notice.closest('[role="alert"]')).toBeNull();
     expect(notice.closest("p")!.className).toContain("text-pending");
     expect(screen.getByText("3 images chosen")).toBeTruthy();
     expect(document.activeElement).toBe(button("Import 3 images"));
@@ -2423,6 +2425,88 @@ describe("while another tab sends an import (USE-155)", () => {
     expect(saves).toHaveLength(2);
     // Now this tab sends, and the other one can't.
     expect(await sendingOf(OWNER, other).take()).toBe(false);
+  });
+
+  /** Chosen, with "Import 3 images", while the other tab sends an import. */
+  async function chosenWhileOtherSends() {
+    const { user, network } = await arrived();
+    await user.upload(picker(), shots(4));
+    await settle();
+    await otherSends();
+    return { user, network, pressImport: () => user.click(button("Import 3 images")) };
+  }
+  /** What the page's alerts say while `ms` pass: each text once for each time it is put in. */
+  async function alerts(ms: number) {
+    const said: string[] = [];
+    let last = "";
+    for (let passed = 0; passed < ms; passed += 100) {
+      const text = [...document.querySelectorAll('[role="alert"]')].map((region) => region.textContent).join("");
+      if (text !== last && text !== "") said.push(text);
+      last = text;
+      await settle();
+    }
+    return said;
+  }
+
+  // TalkBack lands on the pressed button as the notice shows, and drops what
+  // an alert says then. It was heard only at the second press, whose button
+  // already had focus (USE-423).
+  it("says why at each press, the first too: once, 2 seconds after the notice shows, with focus on the button", async () => {
+    const { pressImport } = await chosenWhileOtherSends();
+    for (const press of ["first", "second", "third"]) {
+      await pressImport();
+      await settle();
+      expect(line(NOT_HERE), press).toBeTruthy();
+      expect(await alerts(SAID_AFTER_MS - 200), press).toEqual([]);
+      expect(await alerts(6_000), press).toEqual([NOT_HERE]);
+      expect(line(NOT_HERE), press).toBeTruthy();
+      expect(document.activeElement, press).toBe(button("Import 3 images"));
+    }
+  });
+
+  it("says another answer as it shows, once, and then no longer says the notice it took the place of", async () => {
+    const NOT_STARTED = "Couldn't start the import. Check your connection and try again.";
+    const { network, pressImport } = await chosenWhileOtherSends();
+    await pressImport();
+    await settle();
+    expect(line(NOT_HERE)).toBeTruthy();
+    expect(await alerts(1_000)).toEqual([]);
+
+    otherSaves(3);
+    otherStops();
+    network.mockImplementation(async () => Response.json({ error: "unavailable" }, { status: 503 }));
+    await pressImport();
+    await settle();
+    expect(line(NOT_STARTED)!.closest('[role="alert"]')).not.toBeNull();
+    expect(line(NOT_HERE)).toBeNull();
+    expect(await alerts(6_000)).toEqual([NOT_STARTED]);
+  });
+
+  it("keeps the notice's space while the next press waits, and draws its answer afresh", async () => {
+    const { pressImport } = await chosenWhileOtherSends();
+    await pressImport();
+    await settle();
+    const before = line(NOT_HERE)!;
+    expect(before.closest(".invisible")).toBeNull();
+
+    const locks = navigator.locks as FakeTab;
+    const ask = locks.request.bind(locks) as (...given: unknown[]) => Promise<unknown>;
+    let go = () => {};
+    locks.request = (async (...given: unknown[]) => {
+      await new Promise<void>((resolve) => (go = resolve));
+      return ask(...given);
+    }) as FakeTab["request"];
+    await pressImport();
+    await settle();
+    expect(button("Starting…")).toBeTruthy();
+    const kept = line(NOT_HERE)!;
+    expect(kept.closest(".invisible")).not.toBeNull();
+
+    go();
+    await settle();
+    const after = line(NOT_HERE)!;
+    expect(after.closest(".invisible")).toBeNull();
+    expect([before, kept]).not.toContain(after);
   });
 
   it("keeps the images chosen when the page is shown again meanwhile", async () => {

@@ -7,6 +7,7 @@ import { BesideLine } from "@/components/beside-line";
 import { Button } from "@/components/button";
 import { ClockIcon, ErrorIcon, EyeOffIcon, ImagesIcon, InfoIcon, PauseCircleIcon, SpinnerIcon } from "@/components/icons";
 import { KeptMessage, KeptSize } from "@/components/kept-message";
+import { LateAlert } from "@/components/late-alert";
 import { Switch } from "@/components/switch";
 import { BUSY_IMPORT_SETTING_TEXT, BUSY_IMPORT_START_TEXT } from "@/lib/auth/busy-words";
 import { backlogNote, pausedNow, startNote, type StartNote } from "@/lib/budget/notice";
@@ -1083,6 +1084,9 @@ function Spinner({ size }: { size?: 16 | 20 }) {
   );
 }
 
+/** Import was pressed while another tab sends an import (USE-155). */
+const ELSEWHERE_TEXT = "Another tab is importing now, so nothing was imported here. Try again once it's done.";
+
 type ChosenProps = {
   chosen: Chosen;
   /** What fits now (USE-102), or null when the limits are not known or everything is unusable. */
@@ -1155,14 +1159,12 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
       ) : null}
       {/* Always present, so a failure is announced when it appears. */}
       <div role="alert" className="mt-3 empty:hidden">
-        <KeptMessage waiting={starting} shown={error}>
+        <KeptMessage waiting={starting} shown={error === "elsewhere" ? null : error}>
           {(said) =>
             said === "signed_out" ? (
               <SignedOut />
             ) : said === "session_busy" ? (
               <BusyLine>{BUSY_IMPORT_START_TEXT}</BusyLine>
-            ) : said === "elsewhere" ? (
-              <BusyLine>Another tab is importing now, so nothing was imported here. Try again once it&apos;s done.</BusyLine>
             ) : said === "import_limit" ? (
               <ErrorLine>Couldn&apos;t start the import. Too many were started in the last 8 days. Try again in about a week.</ErrorLine>
             ) : (
@@ -1171,6 +1173,14 @@ export function ChosenBlock({ chosen, fit = null, note, summaryRef, starting, er
           }
         </KeptMessage>
       </div>
+      {/* Known at once, with no request, so TalkBack is still landing on the pressed button and would
+          drop an alert: the notice is none itself, and is said 2 seconds later (USE-423). */}
+      <div className="mt-3 empty:hidden">
+        <KeptMessage waiting={starting} shown={error === "elsewhere" ? error : null}>
+          {() => <BusyLine>{ELSEWHERE_TEXT}</BusyLine>}
+        </KeptMessage>
+      </div>
+      {error === "elsewhere" ? <LateAlert words={ELSEWHERE_TEXT} answer={null} /> : null}
       <div className={BUTTONS}>
         {choice.kind === "ok" && !blocked ? (
           <>
