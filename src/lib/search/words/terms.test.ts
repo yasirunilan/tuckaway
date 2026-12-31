@@ -172,6 +172,11 @@ describe("a text's pieces", () => {
     expect(pieceLexemes(`${" ".repeat(TEXT_CHARS - 4)}near far`)).toEqual(["near"]);
   });
 
+  // With all six it reads "$" (docs/ARCHITECTURE.md section 4, "Differences on purpose").
+  it("keep the '@' of a link while one of the six characters that can stand in for it is free (USE-417)", () => {
+    expect(pieceLexemes("Seen at https://social.example/@alice@example.org/1 and a.bc/$*()[x today")).toContain("/@alice@example.org/1");
+  });
+
   it("take text that is not well formed", () => {
     expect(pieceLexemes("half \ud800 hotel")).toEqual(["half", "hotel"]);
   });

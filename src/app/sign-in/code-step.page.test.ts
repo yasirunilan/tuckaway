@@ -72,7 +72,9 @@ describe("the code step, an answer that is no verdict on the code", () => {
     await user.type(field, "0123456789");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     await screen.findByText(WRONG_CODE_MESSAGE);
-    expect(document.activeElement).toBe(field);
+    // Focus moves in an effect that runs in a task of its own after the words
+    // (tests/focus-when-gone.ts), so on a busy machine it can come a moment later.
+    await waitFor(() => expect(document.activeElement).toBe(field));
     expect(screen.getByRole("alert").textContent).toBe("");
 
     await user.click(screen.getByRole("button", { name: "Sign in" }));
