@@ -38,6 +38,7 @@
   "tests/db/sealed-sizes.test.ts": "locks the items table, which every account's reads wait on, until the app's 5-second limit on a database call runs out, and times the export page and a search",
   "tests/db/search-route.test.ts": "times searches against 1,000 items",
   "tests/db/second-step.test.ts": "runs the worker, which claims from both queues",
+  "tests/db/short-session.test.ts": "replaces the function that every sign-in and renewal runs, for one of its own accounts at a time, and puts it back, which another run's copy of this file would meet",
   "tests/db/sign-in-emails.test.ts": "counts every sign-in email on the stack, changes new accounts' share of them, the cap on accounts and USE-108's latch, which every sign-up reads, and breaks the count's table on purpose",
   "tests/db/sign-up.test.ts": "changes the cap on accounts, which every sign-up reads, and counts every account on the stack",
   "tests/db/skip-ai-waiting.test.ts": "claims from the job queue and runs the worker, which claims from both queues",

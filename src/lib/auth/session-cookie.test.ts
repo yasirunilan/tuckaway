@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { cookieOptions } from "@/lib/supabase/cookie-options";
+import { cookieOptions, SESSION_CONTENT } from "@/lib/supabase/cookie-options";
 
 import { decodeToken, isAuthStorageCookie, readFullSession, readStoredSession, stillValid } from "./session-cookie";
 
@@ -9,7 +9,8 @@ import { decodeToken, isAuthStorageCookie, readFullSession, readStoredSession, s
 // against cookies the real @supabase/ssr writes, in one cookie and in chunks.
 // The refresh guard's reader of the whole shape (USE-225) is checked the same
 // way: a shape rule that refused what the library writes would sign people
-// out.
+// out. Since USE-409 the app's clients keep the account's details out of the
+// cookie. Browsers still hold cookies from before it, which are read as well.
 
 const SUPABASE = "http://127.0.0.1:54321";
 const KEY = cookieOptions.name!;
@@ -19,19 +20,28 @@ const SESSION_ID = "44444444-4444-4444-8444-444444444444";
 const HEADER = { alg: "ES256", kid: "made-up-key-id", typ: "JWT" };
 const token = (exp: number) => `${part(HEADER)}.${part({ sub: SUB, session_id: SESSION_ID, exp, iat: exp - 3600, aud: "authenticated", role: "authenticated" })}.${part("signature")}`;
 
-/** The cookies @supabase/ssr writes for a session, with `/user` answering the made-up account. */
-async function written(userMetadata: Record<string, string>) {
-  vi.stubGlobal("fetch", async () =>
-    Response.json({ id: "33333333-3333-4333-8333-333333333333", aud: "authenticated", role: "authenticated", email: "cookie@example.com", app_metadata: {}, user_metadata: userMetadata, created_at: "2026-12-01T00:00:00Z" }),
-  );
-  const jar = new Map<string, string>();
-  const client = createServerClient(SUPABASE, ["sb", "publishable", "test"].join("_"), {
+/** How the app wrote the cookie before USE-409: @supabase/ssr's default, with the account's details beside the tokens. */
+const BEFORE = "user-and-tokens";
+type Content = typeof SESSION_CONTENT | typeof BEFORE;
+
+const account = (userMetadata: Record<string, string>) => ({ id: SUB, aud: "authenticated", role: "authenticated", email: "cookie@example.com", app_metadata: {}, user_metadata: userMetadata, created_at: "2026-12-01T00:00:00Z" });
+
+/** The library's client on a jar, as the app makes it, or as it did before USE-409. */
+const clientOn = (jar: Map<string, string>, encode: Content = SESSION_CONTENT) =>
+  createServerClient(SUPABASE, ["sb", "publishable", "test"].join("_"), {
     cookieOptions,
     cookies: {
+      encode,
       getAll: () => [...jar].map(([name, value]) => ({ name, value })),
       setAll: (list) => list.forEach(({ name, value }) => (value ? jar.set(name, value) : jar.delete(name))),
     },
   });
+
+/** The cookies @supabase/ssr writes for a session, with `/user` answering the made-up account. */
+async function written(userMetadata: Record<string, string>, encode: Content = SESSION_CONTENT) {
+  vi.stubGlobal("fetch", async () => Response.json(account(userMetadata)));
+  const jar = new Map<string, string>();
+  const client = clientOn(jar, encode);
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   const accessToken = token(expiresAt);
   const { error } = await client.auth.setSession({ access_token: accessToken, refresh_token: "made-up-refresh" });
@@ -46,15 +56,98 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/** What a jar's one session cookie holds. */
+const heldIn = (jar: Map<string, string>) => {
+  expect([...jar.keys()]).toEqual([KEY]);
+  return JSON.parse(Buffer.from(jar.get(KEY)!.slice("base64-".length), "base64url").toString("utf8")) as Record<string, unknown>;
+};
+
+// The library calls the setting behind this experimental. These look at the
+// cookie it really writes, so an update can't undo it unnoticed (USE-409).
+describe("the session cookie the app writes", () => {
+  const TOKENS = ["access_token", "expires_at", "expires_in", "refresh_token", "token_type"];
+  const LONG = { note: "x".repeat(5000), name: "Made-up Name" };
+
+  /** A network whose sign-in service answers a code check and a renewal with a session and the account's details. */
+  function serviceWith(userMetadata: Record<string, string>) {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      calls.push(`${url.pathname}${url.search}`);
+      const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+      return Response.json({ access_token: token(expiresAt), token_type: "bearer", expires_in: 3600, expires_at: expiresAt, refresh_token: "made-up-renew", user: account(userMetadata) });
+    });
+    return calls;
+  }
+
+  it("holds the tokens and their times only", async () => {
+    const { jar, accessToken } = await written(LONG);
+    const held = heldIn(jar);
+    expect(Object.keys(held).sort()).toEqual(TOKENS);
+    expect(held.access_token).toBe(accessToken);
+  });
+
+  it("holds the same after a code sign-in, whose answer carries the account's details, and is as long with many as with none", async () => {
+    const lengths = [];
+    for (const details of [{}, LONG]) {
+      serviceWith(details);
+      const jar = new Map<string, string>();
+      const { data, error } = await clientOn(jar).auth.verifyOtp({ email: "cookie@example.com", token: "0123456789", type: "email" });
+      expect(error).toBeNull();
+      // The answer itself still has them, so this is the setting's doing.
+      expect(data.user?.user_metadata).toEqual(details);
+      expect(Object.keys(heldIn(jar)).sort()).toEqual(TOKENS);
+      lengths.push(jar.get(KEY)!.length);
+    }
+    expect(lengths[1]).toBe(lengths[0]);
+  });
+
+  it("replaces every part of a cookie from before at its renewal, with a short one", async () => {
+    const { jar } = await written(LONG, BEFORE);
+    expect(jar.size).toBeGreaterThan(1);
+    const calls = serviceWith(LONG);
+    expect((await clientOn(jar).auth.refreshSession()).error).toBeNull();
+    expect(calls).toEqual(["/auth/v1/token?grant_type=refresh_token"]);
+    const held = heldIn(jar);
+    expect(Object.keys(held).sort()).toEqual(TOKENS);
+    expect(held.refresh_token).toBe("made-up-renew");
+  });
+
+  // Nobody is signed out, and going back to the version before is safe.
+  it.each([
+    ["the app reads one from before it", BEFORE, SESSION_CONTENT],
+    ["the version before reads one from the app", SESSION_CONTENT, BEFORE],
+  ] as const)("is a session either way: %s, and asks the service nothing", async (_name, writer, by) => {
+    const { jar, accessToken } = await written(LONG, writer);
+    const before = new Map(jar);
+    const calls = serviceWith(LONG);
+    const { data, error } = await clientOn(jar, by).auth.getSession();
+    expect(error).toBeNull();
+    expect(data.session?.access_token).toBe(accessToken);
+    expect(jar).toEqual(before);
+    expect(calls).toEqual([]);
+  });
+
+  it("is cleared whole by a sign-out, one from before too", async () => {
+    for (const writer of [BEFORE, SESSION_CONTENT] as const) {
+      const { jar } = await written(LONG, writer);
+      expect(jar.size, writer).toBeGreaterThan(0);
+      vi.stubGlobal("fetch", async () => new Response(null, { status: 204 }));
+      expect((await clientOn(jar).auth.signOut({ scope: "local" })).error, writer).toBeNull();
+      expect([...jar.keys()], writer).toEqual([]);
+    }
+  });
+});
+
 describe("readStoredSession", () => {
-  it("reads a session @supabase/ssr wrote in one cookie", async () => {
-    const { jar, accessToken, expiresAt } = await written({});
+  it.each([SESSION_CONTENT, BEFORE] as const)("reads a session @supabase/ssr wrote in one cookie (%s)", async (encode) => {
+    const { jar, accessToken, expiresAt } = await written({}, encode);
     expect([...jar.keys()]).toEqual([KEY]);
     expect(await readStoredSession(reader(jar))).toEqual({ accessToken, expiresAt });
   });
 
   it("reads a session @supabase/ssr wrote in chunks", async () => {
-    const { jar, accessToken, expiresAt } = await written({ note: "x".repeat(5000) });
+    const { jar, accessToken, expiresAt } = await written({ note: "x".repeat(5000) }, BEFORE);
     const names = [...jar.keys()].sort();
     expect(names.length).toBeGreaterThan(1);
     expect(names).toEqual(names.map((_name, index) => `${KEY}.${index}`));
@@ -62,7 +155,8 @@ describe("readStoredSession", () => {
   });
 
   it("reads none when a chunk is missing", async () => {
-    const { jar } = await written({ note: "x".repeat(5000) });
+    const { jar } = await written({ note: "x".repeat(5000) }, BEFORE);
+    expect(jar.has(`${KEY}.1`)).toBe(true);
     jar.delete(`${KEY}.1`);
     expect(await readStoredSession(reader(jar))).toBeNull();
   });
@@ -94,14 +188,14 @@ describe("readFullSession", () => {
     claims: { sub: SUB, sessionId: SESSION_ID, exp: expiresAt, iat: expiresAt - 3600 },
   });
 
-  it("reads a session @supabase/ssr wrote in one cookie", async () => {
-    const { jar, accessToken, expiresAt } = await written({});
+  it.each([SESSION_CONTENT, BEFORE] as const)("reads a session @supabase/ssr wrote in one cookie (%s)", async (encode) => {
+    const { jar, accessToken, expiresAt } = await written({}, encode);
     expect([...jar.keys()]).toEqual([KEY]);
     expect(await readFullSession(reader(jar))).toEqual(whole(accessToken, expiresAt));
   });
 
   it("reads a session @supabase/ssr wrote in chunks", async () => {
-    const { jar, accessToken, expiresAt } = await written({ note: "x".repeat(5000) });
+    const { jar, accessToken, expiresAt } = await written({ note: "x".repeat(5000) }, BEFORE);
     expect(jar.size).toBeGreaterThan(1);
     expect(await readFullSession(reader(jar))).toEqual(whole(accessToken, expiresAt));
   });

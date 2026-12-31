@@ -12,7 +12,7 @@ import { SECURE_COOKIES } from "@/lib/security/cookie-mode";
 import { turnstileSiteKey } from "@/lib/auth/turnstile-key";
 import { contentSecurityPolicy, CSP_HEADER, IMAGE_REPLY_HEADERS, storageOrigin } from "@/lib/security/headers";
 import { PICTURES_CACHED_COOKIE, PICTURES_CACHED_COOKIE_OPTIONS } from "@/lib/security/picture-cache";
-import { cookieOptions, isSessionCookie, legacySessionCookieName } from "@/lib/supabase/cookie-options";
+import { cookieOptions, isSessionCookie, legacySessionCookieName, SESSION_CONTENT } from "@/lib/supabase/cookie-options";
 import { supabaseEnv } from "@/lib/supabase/env";
 import { watchRefresh } from "@/lib/supabase/refused-refresh";
 import { namesBearerScheme } from "@/lib/tokens/format";
@@ -53,7 +53,7 @@ const isStopped = (error: { code?: string } | null | undefined) => error?.code =
  * loads or refreshes one.
  */
 async function verifies(url: string, publishableKey: string, token: string, jwks: { keys: JWK[] }): Promise<boolean> {
-  const checker = createServerClient(url, publishableKey, { cookieOptions, cookies: { getAll: () => [], setAll: () => {} } });
+  const checker = createServerClient(url, publishableKey, { cookieOptions, cookies: { encode: SESSION_CONTENT, getAll: () => [], setAll: () => {} } });
   const { data, error } = await checker.auth.getClaims(token, { allowExpired: true, jwks });
   return error === null && data !== null;
 }
@@ -129,6 +129,7 @@ export async function proxy(request: NextRequest) {
     cookieOptions,
     global: { fetch: watch.fetch },
     cookies: {
+      encode: SESSION_CONTENT,
       getAll: () => request.cookies.getAll(),
       setAll(cookiesToSet, headers) {
         // After a refused refresh, once the access token has run out, the

@@ -4,7 +4,7 @@ import { createServerClient, type CookieOptions, type CookieOptionsWithName } fr
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { isSessionCookie } from "@/lib/supabase/cookie-options";
+import { isSessionCookie, SESSION_CONTENT } from "@/lib/supabase/cookie-options";
 
 import {
   afterSignInCookie,
@@ -84,11 +84,30 @@ function logFailure(what: string, error: unknown) {
   console.error(`${what} failed: ${typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code) ? code : "unknown"}`);
 }
 
+/**
+ * `ask`, but the answer to the code exchange comes without Google's own
+ * tokens. Supabase passes them on beside the session, and the library would
+ * keep them in the session cookie, which holds only what the app reads
+ * (USE-409). Every other answer, a refusal too, passes unread.
+ */
+function withoutGoogleTokens(ask: typeof fetch): typeof fetch {
+  return async (input, init) => {
+    const response = await ask(input, init);
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (!response.ok || !url.pathname.endsWith("/token") || url.searchParams.get("grant_type") !== "pkce") return response;
+    // Read from a copy, so the library meets an answer that isn't JSON as it came.
+    const answer: unknown = await response.clone().json().catch(() => null);
+    if (typeof answer !== "object" || answer === null) return response;
+    return Response.json({ ...answer, provider_token: undefined, provider_refresh_token: undefined }, { status: response.status });
+  };
+}
+
 /** A client that reads the request's cookies and collects what it would write, for the reply. */
 function client(settings: GoogleFlowSettings, cookies: Cookie[], pending: CookieToSet[]) {
   return createServerClient(settings.supabaseUrl, settings.publishableKey, {
     cookieOptions: settings.cookieOptions,
     cookies: {
+      encode: SESSION_CONTENT,
       getAll: () => cookies,
       setAll(cookiesToSet) {
         pending.push(...cookiesToSet);
@@ -104,7 +123,7 @@ function baseName(settings: GoogleFlowSettings): string {
   return name;
 }
 
-/** How many parts (`.0` to `.4`) of an older session cookie a new session clears: a session is one or two parts. */
+/** How many parts (`.0` to `.4`) of an older session cookie a new session clears: a session was one or two parts before USE-409, and is one since. */
 const SESSION_PARTS = 5;
 
 /** Attributes for deleting one of this flow's cookies: a `__Host-` cookie is only replaced by one with the same prefix rules. */
@@ -259,7 +278,8 @@ export async function finishGoogleSignIn(request: NextRequest, cookies: Cookie[]
     // allowance that every visitor's session refresh shares (threat 201).
     to = googleNoticePath(next, "failed");
   } else {
-    to = await exchange(client(settings, cookies, pending), code.data, next, settings.signUpState);
+    const asking = { ...settings, fetch: withoutGoogleTokens(settings.fetch ?? fetch) };
+    to = await exchange(client(asking, cookies, pending), code.data, next, settings.signUpState);
   }
 
   const response = redirect(to);

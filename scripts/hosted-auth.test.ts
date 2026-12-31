@@ -16,7 +16,7 @@ import {
   CODE_STYLE,
   expectedRedirect,
   main,
-  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, subjectProblems, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
+  OTP_PER_5_MINUTES, parseRef, parseToml, payloadProblems, readBack, readToken, SESSION_HOOK, subjectProblems, TOKEN_REFRESH_PER_5_MINUTES, VERIFY_PER_5_MINUTES } from "./hosted-auth.mjs";
 
 // USE-93: the script that applies the sign-in emails and code settings to a
 // hosted project. USE-95: its main routine too, with fetch replaced and fake
@@ -670,6 +670,54 @@ describe("the read-back", () => {
     });
   });
 
+  // USE-409: the hook that keeps a session short, read back only.
+  describe("for the Custom Access Token hook", () => {
+    const lineOf = (lines: string[], key: string) => lines.filter((line) => line.startsWith(`  ${key}:`));
+
+    it("sends nothing of it: it may be on only once its function is there", () => {
+      expect(Object.keys(payload).filter((key) => /hook/.test(key))).toEqual([]);
+    });
+
+    it("shows it on with its function, and marks nothing", () => {
+      const { lines, mismatches } = readBack({ ...held, hook_custom_access_token_enabled: true, hook_custom_access_token_uri: SESSION_HOOK }, payload);
+      expect(mismatches).toEqual([]);
+      expect(lineOf(lines, "hook_custom_access_token_enabled")).toEqual(["  hook_custom_access_token_enabled: true"]);
+      expect(lineOf(lines, "hook_custom_access_token_uri")).toEqual(['  hook_custom_access_token_uri: "pg-functions://postgres/private/short_session"']);
+    });
+
+    // A project where it was never turned on holds null in both.
+    it.each([
+      [false, SESSION_HOOK],
+      [false, null],
+      [null, null],
+    ])("marks it when it is not on (%j, %j), without failing", (enabled, uri) => {
+      const { lines, mismatches } = readBack({ ...held, hook_custom_access_token_enabled: enabled, hook_custom_access_token_uri: uri }, payload);
+      expect(mismatches).toEqual([]);
+      expect(lineOf(lines, "hook_custom_access_token_enabled")).toEqual([`  hook_custom_access_token_enabled: ${enabled}  <- the README asks for true`]);
+      expect(lineOf(lines, "hook_custom_access_token_uri")).toEqual([`  hook_custom_access_token_uri: ${JSON.stringify(uri)}`]);
+    });
+
+    it.each([
+      "pg-functions://postgres/private/refuse_sms",
+      "pg-functions://postgres/public/short_session",
+      "pg-functions://postgres/private/short_session_2",
+      "https://example.com/hook",
+      "",
+      null,
+      undefined,
+    ])("fails when it is on and names %j", (uri) => {
+      const { lines, mismatches } = readBack({ ...held, hook_custom_access_token_enabled: true, hook_custom_access_token_uri: uri }, payload);
+      expect(mismatches).toEqual(["hook_custom_access_token_uri"]);
+      expect(lineOf(lines, "hook_custom_access_token_uri")[0]).toContain('  <- the README asks for "pg-functions://postgres/private/short_session"');
+    });
+
+    it("says what it can't see when the reply leaves it out", () => {
+      const { lines, mismatches } = readBack(held, payload);
+      expect(mismatches).toEqual([]);
+      expect(lineOf(lines, "hook_custom_access_token_enabled")).toEqual(["  hook_custom_access_token_enabled: not in the reply"]);
+    });
+  });
+
   // USE-119, threat 200: "Continue with Google".
   describe("for Google", () => {
     const googleSecret = ["GOCSPX", "z".repeat(28)].join("-");
@@ -1150,6 +1198,20 @@ describe("the script", () => {
     expect(printed).toContain("Gave up waiting after 60 s.");
     expect(printed).toContain(line);
     expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
+    expect(printed).not.toContain("Every setting the script sent reads back as sent.");
+    expectNothingSecretPrinted();
+  });
+
+  // USE-409. Waiting would not change what the dashboard holds.
+  it("fails at once, saying what to do, when the Custom Access Token hook is on and names another function", async () => {
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "PATCH" ? Response.json(patchReply) : Response.json({ ...getReply, hook_custom_access_token_enabled: true, hook_custom_access_token_uri: "pg-functions://postgres/private/refuse_sms" }),
+    );
+    expect(await runWaiting([ref], fromStdin(sampleToken))).toEqual({ code: 1, waited: 0 });
+    expect(printed).toContain("1 setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).");
+    expect(printed.filter((line) => line.includes("nobody can sign in"))).toEqual([
+      "The Custom Access Token hook is on and names another function than private.short_session. If that function is missing or fails, nobody can sign in. In the dashboard, under Authentication > Hooks, select schema private and function short_session, or turn the hook off with its switch, never with \"Delete hook\" (README, \"The session hook\").",
+    ]);
     expect(printed).not.toContain("Every setting the script sent reads back as sent.");
     expectNothingSecretPrinted();
   });

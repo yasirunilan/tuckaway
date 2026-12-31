@@ -8,6 +8,7 @@ import { makeSignUpAccount, SIGN_UP_MARKER, TERMS_RECORD } from "@/lib/auth/sign
 import { readSignUpSettings, type SignUpSettings } from "@/lib/auth/sign-up-settings";
 import { SIGN_UP_HOLD_MS } from "@/lib/auth/sign-up-state";
 
+import { expectShortToken } from "./app-session";
 import { NO_EMAIL_SHARE, readEmailShare, setEmailShare, type EmailShare } from "./email-share";
 import { linkGoogle, returnAccount, returnIdentity, returnReads, returnSteps, serviceRole, startGoogle, WORKSPACE, type GoogleAccount } from "./google-return";
 import { admin, anon, answerWithoutWaitingFor, blockedBy, createAccount, createUserWithData, deleteAccount, deleteUser, parkQueuedJobs, sealedItem, signInWithCode, type TestUser } from "./helpers";
@@ -199,6 +200,8 @@ describe("an account made by the create-account step", () => {
     expect(row.claimed).toBe(true);
     const { data } = await client.auth.getUser();
     expect(data.user?.id).toBe(id);
+    // The account keeps the marker and the terms version, and its session holds neither (USE-409).
+    expectShortToken((await client.auth.getSession()).data.session!.access_token);
   });
 
   it("starts with the same defaults as an account the owner script makes", async () => {

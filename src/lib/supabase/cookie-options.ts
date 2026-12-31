@@ -36,6 +36,19 @@ export function sessionCookieOptions(secure: boolean): CookieOptionsWithName {
 export const cookieOptions: CookieOptionsWithName = sessionCookieOptions(SECURE_COOKIES);
 
 /**
+ * What `@supabase/ssr` writes into the session cookie: the tokens and their
+ * times, without the account's stored details, which it would otherwise put
+ * beside them (USE-409). Every client of the app is made with it, and a cookie
+ * written either way is read by both.
+ *
+ * The library calls the setting experimental, so
+ * src/lib/auth/session-cookie.test.ts looks at the cookie it really writes.
+ * With it, reading `user` on a session from `getSession()` throws. The app
+ * never does: it reads the token's claims, or asks the sign-in service.
+ */
+export const SESSION_CONTENT = "tokens-only";
+
+/**
  * Whether a cookie is part of the session in this mode: the name itself or a
  * numbered chunk of it, exactly as `@supabase/ssr` reads them.
  */

@@ -710,14 +710,14 @@ describe("the details an account keeps about itself in the sign-in service", () 
     expect((await detailsOf(user.id)).size).toBe(size);
     const again = await signInWithCode(user.email);
     expect((await again.auth.refreshSession()).error).toBeNull();
-    // With the session from before: a new one's token carries the details, and a request with that much in its header is refused on the way.
-    expect((await user.client.auth.updateUser({ data: { y: "a" } })).error?.status).toBe(500);
+    // With the session just made and renewed, which holds none of them (USE-409).
+    expect((await again.auth.updateUser({ data: { y: "a" } })).error?.status).toBe(500);
     expect((await detailsOf(user.id)).size).toBe(size);
     // A little smaller first, which is stored also while it is still over 16 KB.
-    expect((await user.client.auth.updateUser({ data: { x: "a".repeat(size - 2000) } })).error).toBeNull();
+    expect((await again.auth.updateUser({ data: { x: "a".repeat(size - 2000) } })).error).toBeNull();
     expect((await detailsOf(user.id)).size).toBeLessThan(size);
-    expect((await user.client.auth.updateUser({ data: { x: "a" } })).error).toBeNull();
-    expect((await user.client.auth.updateUser({ data: { y: "a" } })).error).toBeNull();
+    expect((await again.auth.updateUser({ data: { x: "a" } })).error).toBeNull();
+    expect((await again.auth.updateUser({ data: { y: "a" } })).error).toBeNull();
     expect((await detailsOf(user.id)).details).toMatchObject({ x: "a", y: "a" });
     expect((await user.client.auth.refreshSession()).error).toBeNull();
   });

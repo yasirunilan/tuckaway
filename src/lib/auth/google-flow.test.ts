@@ -37,7 +37,7 @@ function accessToken(aal = "aal1"): string {
 
 function session() {
   const token = accessToken();
-  return { access_token: token, refresh_token: "refresh-x", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: "bearer", user: { id: USER_ID, aud: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "2026-12-09T00:00:00Z" } };
+  return { access_token: token, refresh_token: "refresh-x", expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, token_type: "bearer", user: { id: USER_ID, aud: "authenticated", app_metadata: {}, user_metadata: { name: "Made-up Name", picture: "https://pictures.example.com/made-up" }, created_at: "2026-12-09T00:00:00Z" } };
 }
 
 const fakeFetch: typeof fetch = async (input, init) => {
@@ -267,9 +267,27 @@ describe.each([
     const after_ = jarAfter(response, jar);
     expect(after_.some((cookie) => cookie.name === base || cookie.name === `${base}.0`)).toBe(true);
     expectFlowCleared(response, jar);
-    const sessionLine = setCookies(response).get(base) ?? setCookies(response).get(`${base}.0`) ?? "";
+    const sessionLine = setCookies(response).get(base) ?? "";
+    // The tokens, and neither the name nor the picture Google sent (USE-409).
+    const held = JSON.parse(Buffer.from(sessionLine.slice(`${base}=base64-`.length).split(";")[0], "base64url").toString("utf8")) as Record<string, unknown>;
+    expect(Object.keys(held).sort()).toEqual(["access_token", "expires_at", "expires_in", "refresh_token", "token_type"]);
     expect(sessionLine).toMatch(/; HttpOnly(;|$)/);
     expect(/; Secure(;|$)/.test(sessionLine)).toBe(secure);
+  });
+
+  // USE-409. Supabase passes Google's own tokens on beside the session, and the library would keep them in the cookie.
+  it("keeps Google's own tokens out of the browser, with the session as Supabase gave it", async () => {
+    const given = session();
+    tokenReply = () => Response.json({ ...given, provider_token: "made-up-google-access", provider_refresh_token: "made-up-google-refresh" });
+    const jar = await started(secure);
+    const response = await finishGoogleSignIn(get(`/sign-in/google/callback?code=${CODE}`), jar, settings(secure));
+    expect(location(response)).toBe("/");
+    const written = jarAfter(response, jar).filter((cookie) => cookie.name.startsWith(base));
+    expect(written.map((cookie) => cookie.name)).toEqual([base]);
+    const held = JSON.parse(Buffer.from(written[0].value.slice("base64-".length), "base64url").toString("utf8")) as Record<string, unknown>;
+    expect(Object.keys(held)).not.toContain("user");
+    expect({ ...held, user: given.user }).toEqual(given);
+    expect(errors).toEqual([]);
   });
 
   // USE-389, as after an email code: one left from an earlier session would clear this device again in this one.
@@ -356,6 +374,8 @@ describe.each([
     ["Supabase's rate limit", () => Response.json({ code: "over_request_rate_limit", error_code: "over_request_rate_limit", msg: "x" }, { status: 429 })],
     ["a server error", () => new Response("upstream down", { status: 500 })],
     ["a reply with no session", () => Response.json({})],
+    ["a reply that isn't JSON", () => new Response("made-up page")],
+    ["a reply that is JSON, but no object", () => Response.json("made-up")],
   ])("after %s: says it failed, writes no session, clears every verifier", async (_what, reply) => {
     tokenReply = reply;
     const jar = await started(secure, "/settings");

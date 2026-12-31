@@ -39,7 +39,11 @@
 // (USE-103): its secret goes into the dashboard only, and it must be turned
 // on only after the app sends tokens (README, "The security check"). The
 // read-back shows whether it is on and with which provider, the secret only
-// as "set", and fails if it is on with a provider other than Turnstile.
+// as "set", and fails if it is on with a provider other than Turnstile. Nor
+// does it set the Custom Access Token hook (USE-409): it may be on only once
+// the migrations have made its function, which this script can't see. The
+// read-back marks it when it is off, and fails if it is on and names another
+// function.
 //
 // The personal access token is read from standard input. When standard input
 // is empty or a terminal, on macOS it is read from the clipboard, which is
@@ -195,6 +199,10 @@ const SHOWN = ["site_url", "jwt_exp", "smtp_host", "smtp_port", "smtp_user", "sm
 const PRESENCE = ["external_google_client_id", "external_google_secret", "security_captcha_secret"];
 // The sign-in service's CAPTCHA (USE-103), turned on in the dashboard only.
 const CAPTCHA_PROVIDER = "turnstile";
+// The function the Custom Access Token hook runs (USE-409), as Supabase stores
+// it: from supabase/migrations/20261224000000_short_session.sql, and on in
+// supabase/config.toml (src/lib/auth/config.test.ts holds the two together).
+export const SESSION_HOOK = "pg-functions://postgres/private/short_session";
 // Where Supabase sends the browser back after Google (src/lib/auth/routes.ts).
 export const GOOGLE_CALLBACK_PATH = "/sign-in/google/callback";
 
@@ -554,6 +562,17 @@ export function readBack(config, payload) {
   lines.push(`  security_captcha_enabled: ${show(config.security_captcha_enabled)}${offNote}`);
   lines.push(`  security_captcha_provider: ${show(provider)}${wrongProvider ? `  <- the README asks for ${JSON.stringify(CAPTCHA_PROVIDER)}` : ""}`);
   if (wrongProvider) mismatches.push("security_captcha_provider");
+  // The Custom Access Token hook is not sent either. Not on, which Supabase
+  // may give as null, is marked and does not fail the run: it is turned on in
+  // its own owner step, after the migrations. On with any function but this
+  // one fails it, because while the hook's function is missing or fails,
+  // nobody can sign in.
+  const hookOn = config.hook_custom_access_token_enabled;
+  const hookNames = config.hook_custom_access_token_uri;
+  const wrongHook = hookOn === true && hookNames !== SESSION_HOOK;
+  lines.push(`  hook_custom_access_token_enabled: ${show(hookOn)}${hookOn === true || hookOn === undefined ? "" : "  <- the README asks for true"}`);
+  lines.push(`  hook_custom_access_token_uri: ${show(hookNames)}${wrongHook ? `  <- the README asks for ${JSON.stringify(SESSION_HOOK)}` : ""}`);
+  if (wrongHook) mismatches.push("hook_custom_access_token_uri");
   // The redirect URL is not sent, but a wrong one fails the run like a value
   // that did not read back (QA on PR #117): a wildcard always, and anything
   // but the callback once the Site URL is the app's https address.
@@ -742,6 +761,9 @@ export async function main(argv = process.argv.slice(2), { stdin = readStdin, pl
       console.log(`${mismatches.length} setting(s) did not read back as sent. Stop and tell the team (threats 36 and 148).`);
       if (mismatches.includes("uri_allow_list")) console.log("Redirect URLs must be exactly the Google callback on the Site URL's address, with no wildcard (README, step B5).");
       if (mismatches.includes("security_captcha_provider")) console.log("CAPTCHA protection must use Cloudflare Turnstile, with the same widget's secret as Vercel's (README, \"The security check\").");
+      if (mismatches.includes("hook_custom_access_token_uri")) {
+        console.log("The Custom Access Token hook is on and names another function than private.short_session. If that function is missing or fails, nobody can sign in. In the dashboard, under Authentication > Hooks, select schema private and function short_session, or turn the hook off with its switch, never with \"Delete hook\" (README, \"The session hook\").");
+      }
       return 1;
     }
     console.log("Every setting the script sent reads back as sent.");

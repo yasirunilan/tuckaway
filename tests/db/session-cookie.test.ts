@@ -2,16 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { isSessionCookie, sessionCookieOptions } from "@/lib/supabase/cookie-options";
 
-import { clientWithJar, signIn, type SessionUser } from "./app-session";
+import { BEFORE, clientWithJar, signIn, type SessionUser } from "./app-session";
 import { admin, createUserWithData, deleteUser, parkQueuedJobs, type TestUser } from "./helpers";
 
 // The session cookie as the installed sign-in library really writes it, with
 // real code sign-ins (USE-70, threat 185). A production build writes
-// `__Host-tuckaway-auth-token`, Secure, HttpOnly, Path=/ and no Domain, split
-// into `.0`, `.1`… past about 3 KB, every chunk prefixed. Tests and `next dev`
-// write `tuckaway-auth-token` without Secure. A session written in one mode
-// is not read in the other, so a planted cookie of the other name is no
-// session. Needs the local Supabase stack.
+// `__Host-tuckaway-auth-token`, Secure, HttpOnly, Path=/ and no Domain. Tests
+// and `next dev` write `tuckaway-auth-token` without Secure. A session written
+// in one mode is not read in the other, so a planted cookie of the other name
+// is no session.
+//
+// Since USE-409 the cookie holds none of the account's stored details, so one
+// is enough. Before, a session of more than about 3 KB was split into `.0`,
+// `.1`…, every chunk prefixed, and browsers still hold those. Needs the local
+// Supabase stack.
 
 const PRODUCTION = sessionCookieOptions(true);
 const LOCAL = sessionCookieOptions(false);
@@ -21,9 +25,9 @@ let padded: TestUser;
 
 beforeAll(async () => {
   plain = await createUserWithData("cookie-plain");
-  padded = await createUserWithData("cookie-padded");
+  padded = await createUserWithData("cookie-large");
   await parkQueuedJobs(plain, padded);
-  // About 6 KB of profile data travels in the session, so it must be split.
+  // About 6 KB of the account's own details, with which a session was split before USE-409.
   const { error } = await admin.auth.admin.updateUserById(padded.id, { user_metadata: { padding: "p".repeat(6_000) } });
   if (error) throw new Error(`pad the profile: ${error.message}`);
 });
@@ -60,8 +64,18 @@ describe("a sign-in as a production build makes it", () => {
     expect(await whoseSession(session)).toBe(plain.id);
   });
 
-  it("splits a long session into prefixed chunks that are read back as the user's", async () => {
-    const session = await signIn(padded, { secure: true });
+  it("writes one cookie, no longer for an account with many details than for one with none", async () => {
+    const [none, many] = [await signIn(plain, { secure: true }), await signIn(padded, { secure: true })];
+    expect([...many.jar.keys()]).toEqual(["__Host-tuckaway-auth-token"]);
+    expectWrittenIn(many, PRODUCTION);
+    expect(await whoseSession(many)).toBe(padded.id);
+    // The two addresses are of one length.
+    const [short, long] = [none, many].map((session) => session.jar.get("__Host-tuckaway-auth-token")!.length);
+    expect(long).toBe(short);
+  });
+
+  it("reads a session from before USE-409 back from its prefixed chunks as the user's", async () => {
+    const session = await signIn(padded, { secure: true, encode: BEFORE });
     const names = [...session.jar.keys()].sort();
     expect(names.length).toBeGreaterThanOrEqual(2);
     expect(names.slice(0, 2)).toEqual(["__Host-tuckaway-auth-token.0", "__Host-tuckaway-auth-token.1"]);
@@ -85,8 +99,8 @@ describe("a sign-in under tests and next dev", () => {
     expect(await whoseSession(session)).toBe(plain.id);
   });
 
-  it("splits a long session into unprefixed chunks", async () => {
-    const session = await signIn(padded);
+  it("reads a session from before USE-409 back from its unprefixed chunks", async () => {
+    const session = await signIn(padded, { encode: BEFORE });
     const names = [...session.jar.keys()].sort();
     expect(names.slice(0, 2)).toEqual(["tuckaway-auth-token.0", "tuckaway-auth-token.1"]);
     expectWrittenIn(session, LOCAL);

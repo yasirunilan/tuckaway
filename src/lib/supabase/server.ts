@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
-import { cookieOptions } from "./cookie-options";
+import { cookieOptions, SESSION_CONTENT } from "./cookie-options";
 import { supabaseEnv } from "./env";
 import { watchRefresh } from "./refused-refresh";
 
@@ -19,6 +19,7 @@ export async function createClient() {
     cookieOptions,
     global: { fetch: watch.fetch },
     cookies: {
+      encode: SESSION_CONTENT,
       getAll: () => cookieStore.getAll(),
       setAll(cookiesToSet) {
         // A refresh the sign-in service turned away for its allowance, once
